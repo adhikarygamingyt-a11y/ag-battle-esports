@@ -1,3 +1,4 @@
+import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -41,14 +42,17 @@ import {
   UserProfile,
 } from '../types/ag';
 
-/* ==================== PRIVACY SANITIZATION ==================== */
+/* ==================== AUTHORIZED ADMIN PROJECTION ==================== */
 
 /**
- * Strips personal phone numbers (`mobile`) before any user object enters Admin Panel state or exports.
+ * Returns user account profile fields for authorized Admin Panel use.
+ * Plaintext passwords and private Gmail contents are never stored or accessible.
  */
 export function sanitizeUserForAdmin(u: UserProfile): AdminSafeUser {
-  const { mobile: _hiddenPhone, ...safeUser } = u;
-  return safeUser;
+  return {
+    ...u,
+    registeredPhone: (u.registeredPhone || u.mobile || '').trim(),
+  };
 }
 
 export interface AdminActorMeta {
@@ -424,7 +428,7 @@ export async function adminAdjustUserCoins(params: {
 
 export async function adminModerateUser(params: {
   targetUser: AdminSafeUser;
-  action: 'ban' | 'suspend' | 'restrict' | 'unban';
+  action: 'ban' | 'suspend' | 'restrict' | 'unban' | 'deactivate' | 'delete' | 'restore';
   durationHours?: number;
   reason: string;
   revokeSessions: boolean;
@@ -443,12 +447,19 @@ export async function adminModerateUser(params: {
       ? 'suspended'
       : action === 'restrict'
       ? 'restricted'
+      : action === 'deactivate'
+      ? 'deactivated'
+      : action === 'delete'
+      ? 'deleted'
       : 'active';
 
-  const isBlocked = action === 'ban' || action === 'suspend';
+  const isRestoring = action === 'unban' || action === 'restore';
+  const isBlocked =
+    action === 'ban' || action === 'suspend' || action === 'deactivate' || action === 'delete';
   const safeHours =
     action === 'suspend' ? Math.max(1, Math.min(87600, Number(durationHours) || 24)) : 0;
   const banUntilMs = action === 'suspend' ? Date.now() + safeHours * 3600 * 1000 : 0;
+  const nowMs = Date.now();
 
   const path = `users/${targetUser.uid}`;
   try {
@@ -456,13 +467,19 @@ export async function adminModerateUser(params: {
     const updates: Record<string, unknown> = {
       banned: isBlocked,
       accountStatus: nextStatus,
-      banReason: action === 'unban' ? '' : cleanReason,
+      banReason: isRestoring ? '' : cleanReason,
       banUntilMs,
-      bannedBy: action === 'unban' ? '' : actor.email.slice(0, 120),
+      bannedBy: isRestoring ? '' : actor.email.slice(0, 120),
       updatedAt: serverTimestamp(),
     };
+    if (action === 'deactivate') {
+      updates.deactivatedAtMs = nowMs;
+    } else if (action === 'delete') {
+      updates.deletedAtMs = nowMs;
+    }
     if (revokeSessions || isBlocked) {
-      updates.sessionRevokedAtMs = Date.now();
+      updates.sessionRevokedAtMs = nowMs;
+      updates.sessionStatus = 'revoked';
     }
 
     batch.update(doc(db, 'users', targetUser.uid), updates);
@@ -479,7 +496,29 @@ export async function adminModerateUser(params: {
       createdAt: serverTimestamp(),
     });
 
+    batch.set(doc(collection(db, 'userActivityLogs')), {
+      userId: targetUser.uid,
+      username: safeUsername,
+      email: (targetUser.email || `${targetUser.uid}@player.agbattle`).slice(0, 120),
+      eventType:
+        action === 'delete'
+          ? 'account_deleted'
+          : action === 'deactivate'
+          ? 'account_deactivated'
+          : isRestoring
+          ? 'account_restored'
+          : 'session_revoked',
+      title: `Admin ${action.toUpperCase()} Account`,
+      details: `Account status changed to ${nextStatus} by ${actor.email}: ${cleanReason}`.slice(0, 400),
+      timestampMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+
     await batch.commit();
+
+    if (revokeSessions || isBlocked) {
+      await markActiveSessionsRevoked(targetUser.uid, `Account ${action}: ${cleanReason}`);
+    }
 
     await writeAdminActivityLog(
       {
@@ -493,16 +532,14 @@ export async function adminModerateUser(params: {
       actor
     );
     void dispatchAdminPushQuietly({
-      title:
-        action === 'unban'
-          ? 'Account Restored ✅'
-          : action === 'ban'
-          ? 'Account Notice ⚠️'
-          : `Account ${action.charAt(0).toUpperCase()}${action.slice(1)}ed Notice`,
-      message:
-        action === 'unban'
-          ? `Your AG BATTLE account is active again (${cleanReason}).`
-          : `Account status changed to ${nextStatus}: ${cleanReason}`,
+      title: isRestoring
+        ? 'Account Restored'
+        : action === 'ban'
+        ? 'Account Notice'
+        : `Account ${nextStatus.charAt(0).toUpperCase()}${nextStatus.slice(1)} Notice`,
+      message: isRestoring
+        ? `Your AG BATTLE account is active again (${cleanReason}).`
+        : `Account status changed to ${nextStatus}: ${cleanReason}`,
       category: 'personal',
       targetType: 'user',
       targetUserId: targetUser.uid,
@@ -510,6 +547,141 @@ export async function adminModerateUser(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+async function markActiveSessionsRevoked(userId: string, note: string): Promise<void> {
+  try {
+    const snap = await getDocs(query(collection(db, 'userSessions'), where('userId', '==', userId)));
+    const nowMs = Date.now();
+    const batch = writeBatch(db);
+    let count = 0;
+    snap.docs.forEach((d) => {
+      const data = d.data() as { status?: string; startedAtMs?: number };
+      if (data.status === 'online' || data.status === 'idle') {
+        const started = Number(data.startedAtMs) || nowMs;
+        batch.update(d.ref, {
+          status: 'revoked',
+          endedAtMs: nowMs,
+          durationSec: Math.max(0, Math.min(864000, Math.round((nowMs - started) / 1000))),
+          note: note.slice(0, 200),
+          updatedAt: serverTimestamp(),
+        });
+        count += 1;
+      }
+    });
+    if (count > 0) await batch.commit();
+  } catch {
+    // Non-blocking session cleanup
+  }
+}
+
+export async function adminRevokeUserSessions(
+  targetUser: AdminSafeUser,
+  reason: string,
+  actor: AdminActorMeta
+): Promise<void> {
+  const cleanReason = reason.trim().slice(0, 240) || 'Admin forced session logout';
+  const nowMs = Date.now();
+  const path = `users/${targetUser.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', targetUser.uid), {
+      sessionRevokedAtMs: nowMs,
+      sessionStatus: 'revoked',
+      updatedAt: serverTimestamp(),
+    });
+    await markActiveSessionsRevoked(targetUser.uid, cleanReason);
+    await setDoc(doc(collection(db, 'userActivityLogs')), {
+      userId: targetUser.uid,
+      username: (targetUser.username || targetUser.ign || targetUser.name || 'Player').slice(0, 60),
+      email: (targetUser.email || `${targetUser.uid}@player.agbattle`).slice(0, 120),
+      eventType: 'session_revoked',
+      title: 'All Active Sessions Revoked',
+      details: `Admin ${actor.email} forced logout: ${cleanReason}`.slice(0, 400),
+      timestampMs: nowMs,
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+    await writeAdminActivityLog(
+      {
+        action: 'Revoked User Sessions',
+        category: 'security',
+        targetType: 'user',
+        targetId: targetUser.uid,
+        targetLabel: `${targetUser.ign} (${targetUser.email})`,
+        details: cleanReason,
+      },
+      actor
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminInitiatePasswordReset(params: {
+  targetUser: AdminSafeUser;
+  sendResetEmail: boolean;
+  forceChangeOnNextLogin: boolean;
+  revokeSessions: boolean;
+  reason: string;
+  actor: AdminActorMeta;
+}): Promise<void> {
+  const { targetUser, sendResetEmail, forceChangeOnNextLogin, revokeSessions, reason, actor } = params;
+  const cleanEmail = (targetUser.email || '').trim();
+  const cleanReason = reason.trim().slice(0, 240) || 'Admin-initiated account recovery';
+  const nowMs = Date.now();
+
+  if (sendResetEmail) {
+    if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail.endsWith('@player.agbattle')) {
+      throw new Error('User does not have a real registered email address for Firebase password reset.');
+    }
+    await sendPasswordResetEmail(auth, cleanEmail);
+  }
+
+  const userUpdates: Record<string, unknown> = {
+    passwordResetRequestedAtMs: nowMs,
+    updatedAt: serverTimestamp(),
+  };
+  if (forceChangeOnNextLogin) {
+    userUpdates.forcePasswordReset = true;
+  }
+  if (revokeSessions) {
+    userUpdates.sessionRevokedAtMs = nowMs;
+    userUpdates.sessionStatus = 'revoked';
+  }
+
+  try {
+    await updateDoc(doc(db, 'users', targetUser.uid), userUpdates);
+    if (revokeSessions) {
+      await markActiveSessionsRevoked(targetUser.uid, 'Password reset security revocation');
+    }
+    await setDoc(doc(collection(db, 'userActivityLogs')), {
+      userId: targetUser.uid,
+      username: (targetUser.username || targetUser.ign || targetUser.name || 'Player').slice(0, 60),
+      email: (cleanEmail || `${targetUser.uid}@player.agbattle`).slice(0, 120),
+      eventType: 'password_reset_requested',
+      title: 'Password Recovery Initiated',
+      details: `${sendResetEmail ? 'Reset email dispatched · ' : ''}${
+        forceChangeOnNextLogin ? 'Password update required on next login · ' : ''
+      }${revokeSessions ? 'Active sessions revoked · ' : ''}${cleanReason}`.slice(0, 400),
+      timestampMs: nowMs,
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+
+    await writeAdminActivityLog(
+      {
+        action: 'Password Recovery Initiated',
+        category: 'security',
+        targetType: 'user',
+        targetId: targetUser.uid,
+        targetLabel: `${targetUser.ign} (${cleanEmail})`,
+        details: `Email link: ${sendResetEmail ? 'Yes' : 'No'} · Force update: ${
+          forceChangeOnNextLogin ? 'Yes' : 'No'
+        } · Revoke sessions: ${revokeSessions ? 'Yes' : 'No'} · ${cleanReason}`,
+      },
+      actor
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
   }
 }
 
@@ -1154,8 +1326,11 @@ export function exportSafePlayersCsv(players: AdminSafeUser[]): void {
     'Full Name',
     'IGN',
     'Email',
+    'Registered Phone',
+    'Auth Method',
     'Free Fire UID',
     'Account Status',
+    'Session Status',
     'Verified',
     'Coins',
     'Winning Coins',
@@ -1164,7 +1339,11 @@ export function exportSafePlayersCsv(players: AdminSafeUser[]): void {
     'Matches Played',
     'Tournaments Won',
     'Logins',
-    'Device OS',
+    'IP Address',
+    'Approx Location',
+    'ISP',
+    'Device Model',
+    'Device OS / Browser',
     'Referral Code',
     'Referred By',
   ];
@@ -1174,8 +1353,11 @@ export function exportSafePlayersCsv(players: AdminSafeUser[]): void {
     p.name,
     p.ign,
     p.email,
+    p.registeredPhone || p.mobile || '',
+    p.authMethod || 'email',
     p.ffuid || '',
     p.accountStatus || (p.banned ? 'banned' : 'active'),
+    p.sessionStatus || 'offline',
     p.verified ? 'Yes' : 'No',
     p.coins,
     Math.min(p.coins, Number(p.winningCoins) || 0),
@@ -1184,7 +1366,13 @@ export function exportSafePlayersCsv(players: AdminSafeUser[]): void {
     p.matchesPlayed || 0,
     p.tournamentsWon || 0,
     p.loginCount || 0,
-    `${p.deviceType || ''} ${p.osName || ''}`.trim(),
+    p.ipAddress || '',
+    [p.geoCity, p.geoState, p.geoCountry].filter((v) => v && v !== 'Unknown').join(', ') ||
+      p.approxRegion ||
+      '',
+    p.isp || '',
+    p.deviceModel || '',
+    `${p.deviceType || ''} ${p.osName || ''} ${p.browserName || ''}`.trim(),
     p.refCode,
     p.refBy || '',
   ]);

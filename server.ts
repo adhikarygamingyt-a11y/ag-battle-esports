@@ -717,6 +717,183 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, scheduled: false, ...stats });
   });
 
+  interface ClientGeoResult {
+    ipAddress: string;
+    geoCountry: string;
+    geoState: string;
+    geoCity: string;
+    isp: string;
+  }
+
+  const geoCache = new Map<string, { value: ClientGeoResult; expiresAtMs: number }>();
+
+  function normalizeClientIp(req: Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+    const cfIp = typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : '';
+    const candidate = (
+      cfIp ||
+      (typeof rawForwarded === 'string' ? rawForwarded.split(',')[0] : '') ||
+      req.socket.remoteAddress ||
+      ''
+    )
+      .trim()
+      .replace(/^::ffff:/i, '');
+    return net.isIP(candidate) ? candidate : '';
+  }
+
+  function isPrivateOrLocalIp(ip: string): boolean {
+    if (!ip || !net.isIP(ip)) return true;
+    const lower = ip.toLowerCase();
+    if (lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) {
+      return true;
+    }
+    const parts = lower.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+    const [a, b] = parts;
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+
+  function parseUserAgentDetails(uaRaw: string): {
+    deviceType: string;
+    osName: string;
+    browserName: string;
+    deviceModel: string;
+  } {
+    const ua = uaRaw || '';
+    const isTablet = /iPad|Tablet/i.test(ua);
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const deviceType = isTablet ? 'Tablet' : isMobile ? 'Mobile' : 'Desktop';
+
+    let osName = 'Web';
+    const androidVer = ua.match(/Android\s+([0-9._]+)/i);
+    const iosVer = ua.match(/OS\s+([0-9_]+)\s+like Mac OS X/i);
+    if (androidVer) osName = `Android ${androidVer[1]}`;
+    else if (/Android/i.test(ua)) osName = 'Android';
+    else if (iosVer) osName = `iOS ${iosVer[1].replace(/_/g, '.')}`;
+    else if (/iPhone|iPad|iPod/i.test(ua)) osName = 'iOS';
+    else if (/Windows NT 10\.0/i.test(ua)) osName = 'Windows 10/11';
+    else if (/Windows/i.test(ua)) osName = 'Windows';
+    else if (/Mac OS X/i.test(ua)) osName = 'macOS';
+    else if (/CrOS/i.test(ua)) osName = 'ChromeOS';
+    else if (/Linux/i.test(ua)) osName = 'Linux';
+
+    let browserName = 'Unknown Browser';
+    if (/; wv\)/i.test(ua) || /Version\/[0-9.]+\s+Chrome\//i.test(ua)) browserName = 'Android WebView';
+    else if (/EdgA?\/([0-9.]+)/i.test(ua)) browserName = `Edge`;
+    else if (/OPR\/([0-9.]+)/i.test(ua)) browserName = `Opera`;
+    else if (/SamsungBrowser/i.test(ua)) browserName = `Samsung Internet`;
+    else if (/Firefox\/([0-9.]+)/i.test(ua)) browserName = `Firefox`;
+    else if (/CriOS\//i.test(ua)) browserName = `Chrome iOS`;
+    else if (/Chrome\/([0-9.]+)/i.test(ua)) browserName = `Chrome`;
+    else if (/Safari\/([0-9.]+)/i.test(ua) && !/Chrome/i.test(ua)) browserName = `Safari`;
+
+    let deviceModel = deviceType === 'Desktop' ? 'Desktop Browser' : deviceType;
+    const androidModelMatch = ua.match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build\/|;|\))/i);
+    if (androidModelMatch?.[1]) {
+      const cleaned = androidModelMatch[1].replace(/\bwv\b/gi, '').trim();
+      if (cleaned && cleaned.toLowerCase() !== 'k') {
+        deviceModel = cleaned.slice(0, 60);
+      }
+    } else if (/iPhone/i.test(ua)) {
+      deviceModel = 'Apple iPhone';
+    } else if (/iPad/i.test(ua)) {
+      deviceModel = 'Apple iPad';
+    } else if (/Macintosh/i.test(ua)) {
+      deviceModel = 'Apple Mac';
+    } else if (/Windows/i.test(ua)) {
+      deviceModel = 'Windows PC';
+    }
+
+    return {
+      deviceType: deviceType.slice(0, 40),
+      osName: osName.slice(0, 40),
+      browserName: browserName.slice(0, 40),
+      deviceModel: deviceModel.slice(0, 60),
+    };
+  }
+
+  async function resolveIpGeo(ip: string): Promise<ClientGeoResult> {
+    if (!ip || isPrivateOrLocalIp(ip)) {
+      return {
+        ipAddress: ip || 'Local Network',
+        geoCountry: 'Local / Private Network',
+        geoState: 'Private',
+        geoCity: 'Localhost',
+        isp: 'Private Network',
+      };
+    }
+
+    const cached = geoCache.get(ip);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.value;
+    }
+
+    const fallback: ClientGeoResult = {
+      ipAddress: ip,
+      geoCountry: 'Unknown',
+      geoState: 'Unknown',
+      geoCity: 'Unknown',
+      isp: 'Unknown ISP',
+    };
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 2000);
+      const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      }).finally(() => clearTimeout(timeout));
+
+      if (!res.ok) return fallback;
+      const data = (await res.json()) as {
+        success?: boolean;
+        country?: string;
+        region?: string;
+        city?: string;
+        connection?: { isp?: string; org?: string };
+      };
+      if (data && data.success !== false) {
+        const result: ClientGeoResult = {
+          ipAddress: ip.slice(0, 64),
+          geoCountry: String(data.country || 'Unknown').slice(0, 60),
+          geoState: String(data.region || 'Unknown').slice(0, 60),
+          geoCity: String(data.city || 'Unknown').slice(0, 60),
+          isp: String(data.connection?.isp || data.connection?.org || 'Unknown ISP').slice(0, 80),
+        };
+        if (geoCache.size > 500) {
+          geoCache.clear();
+        }
+        geoCache.set(ip, { value: result, expiresAtMs: Date.now() + 30 * 60_000 });
+        return result;
+      }
+    } catch {
+      // Non-blocking fallback
+    }
+    return fallback;
+  }
+
+  app.get('/api/session/client-context', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const clientIp = normalizeClientIp(req);
+    const uaInfo = parseUserAgentDetails(String(req.headers['user-agent'] || ''));
+    const geo = await resolveIpGeo(clientIp);
+    res.json({
+      ...geo,
+      ...uaInfo,
+      resolvedAtMs: Date.now(),
+    });
+  });
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found' });
   });

@@ -46,6 +46,7 @@ export type AdminTab =
   | 'results'
   | 'pay'
   | 'users'
+  | 'monitor'
   | 'logins'
   | 'coins'
   | 'support'

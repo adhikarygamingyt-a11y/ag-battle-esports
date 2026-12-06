@@ -32,7 +32,7 @@ export function HomeBannerCarousel({ pubSet, onOpenSupport }: HomeBannerCarousel
       accentBorder: string;
       badgeColor: string;
       href: string | null;
-      kind: 'support' | 'whatsapp' | 'instagram';
+      kind: 'support' | 'whatsapp' | 'instagram' | 'youtube';
     }[] = [
       {
         id: 'support',
@@ -47,33 +47,39 @@ export function HomeBannerCarousel({ pubSet, onOpenSupport }: HomeBannerCarousel
         href: null,
         kind: 'support',
       },
-      {
+    ];
+
+    if (pubSet.whatsappBannerEnabled !== false) {
+      base.push({
         id: 'whatsapp',
         badge: 'FOR DAILY UPDATES',
         headlineTop: 'JOIN OUR OFFICIAL',
         headlineBottom: 'WHATSAPP CHANNEL',
         subtitle: pubSet.promoSubtitle || 'Daily Free Fire custom rooms & instant results',
-        bg: getDefaultModeImage('Clash Squad'),
+        bg: pubSet.whatsappBannerUrl?.trim() || getDefaultModeImage('Clash Squad'),
         gradient: 'from-[#041f18]/95 via-[#064e3b]/80 to-[#16a34a]/45',
         accentBorder: 'border-emerald-400/40',
         badgeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
         href: whatsappHref,
         kind: 'whatsapp',
-      },
-      {
+      });
+    }
+
+    if (pubSet.instagramBannerEnabled !== false) {
+      base.push({
         id: 'instagram',
         badge: 'DAILY HIGHLIGHTS & CLIPS',
         headlineTop: 'FOLLOW OUR',
         headlineBottom: 'INSTAGRAM PAGE',
         subtitle: `Official ${appLabel} Reels, MVP & giveaways`,
-        bg: getDefaultModeImage('CS Headshot'),
+        bg: pubSet.instagramBannerUrl?.trim() || getDefaultModeImage('CS Headshot'),
         gradient: 'from-[#1f0826]/95 via-[#581c87]/80 to-[#db2777]/45',
         accentBorder: 'border-pink-400/40',
         badgeColor: 'bg-pink-500/20 text-pink-200 border-pink-400/40',
         href: instagramHref,
         kind: 'instagram',
-      },
-    ];
+      });
+    }
 
     if (pubSet.promoBannerUrl?.trim()) {
       base.unshift({
@@ -91,28 +97,34 @@ export function HomeBannerCarousel({ pubSet, onOpenSupport }: HomeBannerCarousel
       });
     }
 
-    if (youtubeHref) {
+    if (pubSet.youtubeBannerEnabled !== false && (youtubeHref || pubSet.youtubeBannerUrl?.trim())) {
       base.push({
         id: 'youtube',
         badge: 'OFFICIAL STREAMS',
         headlineTop: 'SUBSCRIBE OUR',
         headlineBottom: 'YOUTUBE CHANNEL',
         subtitle: `${appLabel} live tournaments & highlights`,
-        bg: getDefaultModeImage('Full Map'),
+        bg: pubSet.youtubeBannerUrl?.trim() || getDefaultModeImage('Full Map'),
         gradient: 'from-[#23070b]/95 via-[#7f1d1d]/80 to-[#dc2626]/45',
         accentBorder: 'border-red-400/40',
         badgeColor: 'bg-red-500/20 text-red-200 border-red-400/40',
-        href: youtubeHref,
-        kind: 'support',
+        href: youtubeHref || 'https://www.youtube.com',
+        kind: 'youtube',
       });
     }
     return base;
   }, [
     appLabel,
     instagramHref,
+    pubSet.instagramBannerEnabled,
+    pubSet.instagramBannerUrl,
     pubSet.promoBannerUrl,
     pubSet.promoSubtitle,
     pubSet.promoTitle,
+    pubSet.whatsappBannerEnabled,
+    pubSet.whatsappBannerUrl,
+    pubSet.youtubeBannerEnabled,
+    pubSet.youtubeBannerUrl,
     whatsappHref,
     youtubeHref,
   ]);
@@ -212,6 +224,8 @@ export function HomeBannerCarousel({ pubSet, onOpenSupport }: HomeBannerCarousel
                             ? 'bg-emerald-500 text-white'
                             : slide.kind === 'instagram'
                             ? 'bg-gradient-to-tr from-amber-400 via-pink-500 to-purple-600 text-white'
+                            : slide.kind === 'youtube'
+                            ? 'bg-red-600 text-white'
                             : 'bg-sky-500 text-white'
                         }`}
                       >
@@ -231,6 +245,10 @@ export function HomeBannerCarousel({ pubSet, onOpenSupport }: HomeBannerCarousel
                             <rect x="2" y="2" width="20" height="20" rx="5" ry="5" />
                             <circle cx="12" cy="12" r="4" />
                             <line x1="17.5" y1="6.5" x2="17.51" y2="6.5" />
+                          </svg>
+                        ) : slide.kind === 'youtube' ? (
+                          <svg viewBox="0 0 24 24" className="w-4 h-4 fill-current" aria-hidden="true">
+                            <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2C0 8.1 0 12 0 12s0 3.9.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z" />
                           </svg>
                         ) : (
                           <Headphones className="w-4 h-4" />

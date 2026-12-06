@@ -57,6 +57,8 @@ import {
 } from '../firebase';
 import { loadMyAdminGrant } from '../services/adminManagementService';
 import {
+  changePlayerPassword,
+  confirmForcedPasswordResetViaEmail,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_PUBLIC_SETTINGS,
   DEFAULT_TOURNAMENT_RULES,
@@ -67,6 +69,7 @@ import {
   joinTournamentSlot,
   loginPlayerWithEmail,
   parseHiddenModes,
+  recordBlockedLoginAttempt,
   recordLoginSuccess,
   recordLogoutEvent,
   registerPlayerWithEmail,
@@ -124,6 +127,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [enteringArena, setEnteringArena] = useState(false);
   const wasSignedOutRef = useRef(true);
   const sessionStartRef = useRef(Date.now());
+  const sessionIdRef = useRef<string | undefined>(undefined);
   const recordedLoginUidRef = useRef<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
@@ -135,7 +139,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [pubSet, setPubSet] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const [paySet, setPaySet] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
-  const [modeBanners, setModeBanners] = useState<Record<string, string>>({});
+  const [modeCardBanners, setModeCardBanners] = useState<Record<string, string>>({});
+  const [modeMatchBanners, setModeMatchBanners] = useState<Record<string, string>>({});
   const [myPayments, setMyPayments] = useState<PaymentRequest[]>([]);
   const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
@@ -198,6 +203,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [takenSlots, setTakenSlots] = useState<TournamentSlot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [joiningSlot, setJoiningSlot] = useState(false);
+
+  // Forced Password Reset modal state
+  const [resetCurPass, setResetCurPass] = useState('');
+  const [resetNewPass, setResetNewPass] = useState('');
+  const [resetConfPass, setResetConfPass] = useState('');
+  const [busyResetPass, setBusyResetPass] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     let cleanMsg = msg;
@@ -288,7 +299,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           if (recordedLoginUidRef.current !== user.uid) {
             recordedLoginUidRef.current = user.uid;
             sessionStartRef.current = Date.now();
-            void recordLoginSuccess(user, ensured, pubData.appVersion || '2.4.0');
+            const isBlockedAccount =
+              ensured.banned ||
+              ensured.accountStatus === 'banned' ||
+              ensured.accountStatus === 'deactivated' ||
+              ensured.accountStatus === 'deleted' ||
+              Boolean(
+                ensured.accountStatus === 'suspended' &&
+                  ensured.banUntilMs &&
+                  ensured.banUntilMs > Date.now()
+              );
+            if (isBlockedAccount) {
+              void recordBlockedLoginAttempt(
+                user,
+                ensured,
+                `Account status: ${ensured.accountStatus || 'banned'}${ensured.banReason ? ` (${ensured.banReason})` : ''}`,
+                pubData.appVersion || '2.4.0'
+              );
+            } else {
+              void recordLoginSuccess(user, ensured, pubData.appVersion || '2.4.0').then((sid) => {
+                sessionIdRef.current = sid;
+              });
+            }
           }
         }
       } catch (err) {
@@ -323,6 +355,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       } else {
         wasSignedOutRef.current = true;
         recordedLoginUidRef.current = null;
+        sessionIdRef.current = undefined;
         setCanAccessAdmin(false);
         setEnteringArena(false);
         setProfile(null);
@@ -384,12 +417,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const unsubBanners = onSnapshot(
       query(collection(db, 'modeBanners'), where('mode', 'in', [...TOURNAMENT_MODES])),
       (snap) => {
-        const map: Record<string, string> = {};
+        const cardMap: Record<string, string> = {};
+        const matchMap: Record<string, string> = {};
         snap.docs.forEach((d) => {
           const data = d.data() as ModeBanner;
-          if (data.mode && data.imageUrl) map[data.mode] = data.imageUrl;
+          if (!data.mode) return;
+          const cardUrl = (data.card_image_url ?? data.imageUrl ?? '').trim();
+          const matchUrl = (data.match_banner_url ?? '').trim();
+          if (cardUrl) cardMap[data.mode] = cardUrl;
+          if (matchUrl) matchMap[data.mode] = matchUrl;
         });
-        setModeBanners(map);
+        setModeCardBanners(cardMap);
+        setModeMatchBanners(matchMap);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'modeBanners')
     );
@@ -514,11 +553,24 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const presenceInterval = window.setInterval(() => {
-      void updateOnlinePresence(fbUser.uid);
-    }, 60_000);
+      const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
+      void updateOnlinePresence(fbUser.uid, sessionIdRef.current, visible);
+    }, 30_000);
+
+    const onVisibilityChange = () => {
+      const visible = document.visibilityState === 'visible';
+      void updateOnlinePresence(fbUser.uid, sessionIdRef.current, visible);
+    };
+    const onPageHide = () => {
+      void updateOnlinePresence(fbUser.uid, sessionIdRef.current, false);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
 
     return () => {
       window.clearInterval(presenceInterval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       unsubUser();
       unsubPaySet();
       unsubBanners();
@@ -718,7 +770,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       if (idToken) {
         await unsubscribeDevicePush(idToken);
       }
-      await recordLogoutEvent(fbUser.uid, profile, sessionStartRef.current);
+      await recordLogoutEvent(fbUser.uid, profile, sessionStartRef.current, sessionIdRef.current, 'logged_out');
+      sessionIdRef.current = undefined;
     }
     setGmailAccessToken(null);
     await signOut(auth);
@@ -1211,11 +1264,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
   }
 
-  // Banned / Temporarily Suspended gate
+  // Banned / Temporarily Suspended / Deactivated / Deleted gate
   const isTempSuspended = Boolean(
     profile.accountStatus === 'suspended' && profile.banUntilMs && profile.banUntilMs > Date.now()
   );
-  if (profile.banned || profile.accountStatus === 'banned' || isTempSuspended) {
+  const isDeactivated = profile.accountStatus === 'deactivated';
+  const isDeletedAcc = profile.accountStatus === 'deleted';
+  if (
+    profile.banned ||
+    profile.accountStatus === 'banned' ||
+    isTempSuspended ||
+    isDeactivated ||
+    isDeletedAcc
+  ) {
     return (
       <div className="ag-wrap">
         <div className="ag-top">
@@ -1223,7 +1284,13 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         </div>
         <div className="ag-card text-center" style={{ borderColor: '#ef4444' }}>
           <h2 className="ag-h2" style={{ color: '#ef4444' }}>
-            {isTempSuspended ? 'Account Temporarily Suspended' : 'Account Banned'}
+            {isDeletedAcc
+              ? 'Account Deleted'
+              : isDeactivated
+              ? 'Account Deactivated'
+              : isTempSuspended
+              ? 'Account Temporarily Suspended'
+              : 'Account Banned'}
           </h2>
           <p className="text-[13px] text-[#cbd5e1] mb-2">
             Account <span className="font-mono">{profile.email}</span> cannot access matches right now.
@@ -1241,6 +1308,94 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           <button type="button" className="ag-btn ghost" onClick={handleLogout}>
             Logout
           </button>
+        </div>
+        <ToastBar message={toastMsg} />
+      </div>
+    );
+  }
+
+  // Forced Password Reset Gate for Email/Password accounts
+  const usesEmailPasswordProvider = fbUser.providerData.some((p) => p.providerId === 'password');
+  if (profile.forcePasswordReset && usesEmailPasswordProvider) {
+    return (
+      <div className="ag-wrap">
+        <div className="ag-top">
+          <BrandHeader appName={pubSet.appName} logoUrl={pubSet.logoUrl} />
+        </div>
+        <div className="ag-card space-y-3" style={{ borderColor: '#f59e0b' }}>
+          <h2 className="ag-h2 text-amber-400">Password Update Required</h2>
+          <p className="text-xs text-[#cbd5e1] leading-relaxed">
+            An administrator required a security password update for{' '}
+            <span className="font-mono text-white">{profile.email}</span> before continuing.
+          </p>
+          <form
+            className="space-y-2.5"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!resetCurPass || resetNewPass.length < 6) {
+                return showToast('Enter current password and a 6+ char new password');
+              }
+              if (resetNewPass !== resetConfPass) {
+                return showToast('New password confirmation does not match');
+              }
+              setBusyResetPass(true);
+              try {
+                await changePlayerPassword(fbUser, resetCurPass, resetNewPass);
+                setResetCurPass('');
+                setResetNewPass('');
+                setResetConfPass('');
+                showToast('Password updated. Welcome back!');
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Failed to update password');
+              } finally {
+                setBusyResetPass(false);
+              }
+            }}
+          >
+            <input
+              type="password"
+              value={resetCurPass}
+              onChange={(e) => setResetCurPass(e.target.value)}
+              placeholder="Current password"
+              className="ag-in"
+            />
+            <input
+              type="password"
+              value={resetNewPass}
+              onChange={(e) => setResetNewPass(e.target.value)}
+              placeholder="New password (min 6 characters)"
+              className="ag-in"
+            />
+            <input
+              type="password"
+              value={resetConfPass}
+              onChange={(e) => setResetConfPass(e.target.value)}
+              placeholder="Confirm new password"
+              className="ag-in"
+            />
+            <button type="submit" disabled={busyResetPass} className="ag-btn">
+              {busyResetPass ? 'Updating Password...' : 'Update Password & Continue'}
+            </button>
+          </form>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="ag-btn ghost flex-1"
+              onClick={async () => {
+                try {
+                  await confirmForcedPasswordResetViaEmail(fbUser);
+                  showToast(`Password reset email sent to ${fbUser.email}`);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Could not send reset email');
+                }
+              }}
+            >
+              Send Reset Email
+            </button>
+            <button type="button" className="ag-btn ghost flex-1" onClick={handleLogout}>
+              Logout
+            </button>
+          </div>
         </div>
         <ToastBar message={toastMsg} />
       </div>
@@ -1385,7 +1540,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             title={matchView.title}
             onlyMine={matchView.onlyMine}
             tournaments={displayedMatches}
-            modeBanners={modeBanners}
+            modeBanners={modeMatchBanners}
             myRegistrations={myRegistrations}
             myCredentials={myCredentials}
             pubSet={pubSet}
@@ -1570,8 +1725,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
               <div className="grid grid-cols-3 lg:grid-cols-5 gap-2.5">
                 {visibleModeCards.map((cat) => {
+                  const firstModeCard = tournaments.find(
+                    (t) => t.mode === cat.mode && Boolean(t.card_image_url?.trim())
+                  )?.card_image_url?.trim();
                   const customImg =
-                    modeBanners[cat.mode] || modeBanners[modeToBannerId(cat.mode)] || cat.image;
+                    modeCardBanners[cat.mode] ||
+                    modeCardBanners[modeToBannerId(cat.mode)] ||
+                    firstModeCard ||
+                    cat.image;
                   const count = categoryCounts[cat.mode] || 0;
                   return (
                     <button
@@ -1751,6 +1912,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               setEarnSubView('watch');
             }}
             onOpenAdmin={onOpenAdmin}
+            sessionId={sessionIdRef.current}
             onLogout={handleLogout}
             showToast={showToast}
           />

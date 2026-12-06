@@ -21,6 +21,8 @@ import {
   SupportTicket,
   Tournament,
   TournamentSlot,
+  UserActivityEvent,
+  UserSessionRecord,
   WithdrawalRequest,
 } from '../types/ag';
 import { formatFirestoreTime } from '../utils/imageUtils';
@@ -29,7 +31,9 @@ import { formatAccountStatusBadge } from './AdminUsersPanel';
 export type UserDetailTab =
   | 'overview'
   | 'account'
+  | 'sessions'
   | 'logins'
+  | 'activity'
   | 'wallet'
   | 'coin_tx'
   | 'tournaments'
@@ -37,12 +41,15 @@ export type UserDetailTab =
   | 'rewards'
   | 'support'
   | 'bans'
+  | 'recovery'
   | 'admin_activity';
 
 interface AdminUserDetailModalProps {
   user: AdminSafeUser;
   initialTab?: UserDetailTab;
   loginLogs: LoginActivityLog[];
+  userSessions?: UserSessionRecord[];
+  userActivityLogs?: UserActivityEvent[];
   coinTransactions: CoinTransaction[];
   tournaments: Tournament[];
   slotsByTournament: Record<string, TournamentSlot[]>;
@@ -63,11 +70,16 @@ interface AdminUserDetailModalProps {
   }) => Promise<void>;
   onModerateUser: (params: {
     targetUser: AdminSafeUser;
-    action: 'ban' | 'suspend' | 'restrict' | 'unban';
+    action: 'ban' | 'suspend' | 'restrict' | 'unban' | 'deactivate' | 'delete' | 'restore';
     durationHours?: number;
     reason: string;
     revokeSessions: boolean;
   }) => Promise<void>;
+  onRevokeSessions?: (user: AdminSafeUser) => Promise<void>;
+  onPasswordReset?: (
+    user: AdminSafeUser,
+    action: 'send_reset_email' | 'force_reset_next_login' | 'clear_force_reset'
+  ) => Promise<void>;
   onToggleVerified: (user: AdminSafeUser, verified: boolean) => Promise<void>;
   onToggleSuspicious: (
     user: AdminSafeUser,
@@ -76,7 +88,7 @@ interface AdminUserDetailModalProps {
   ) => Promise<void>;
 }
 
-const ONLINE_WINDOW_MS = 120_000;
+const ONLINE_WINDOW_MS = 90_000;
 
 function formatMs(ms?: number): string {
   if (!ms) return '—';
@@ -93,6 +105,8 @@ export function AdminUserDetailModal({
   user,
   initialTab = 'overview',
   loginLogs,
+  userSessions = [],
+  userActivityLogs = [],
   coinTransactions,
   tournaments,
   slotsByTournament,
@@ -106,6 +120,8 @@ export function AdminUserDetailModal({
   onClose,
   onAdjustCoins,
   onModerateUser,
+  onRevokeSessions,
+  onPasswordReset,
   onToggleVerified,
   onToggleSuspicious,
 }: AdminUserDetailModalProps) {
@@ -123,14 +139,15 @@ export function AdminUserDetailModal({
   const [busyCoins, setBusyCoins] = useState(false);
 
   // Moderation form state
-  const [modAction, setModAction] = useState<'ban' | 'suspend' | 'restrict' | 'unban'>(
-    user.banned ? 'unban' : 'suspend'
-  );
+  const [modAction, setModAction] = useState<
+    'ban' | 'suspend' | 'restrict' | 'unban' | 'deactivate' | 'delete' | 'restore'
+  >(user.banned ? 'unban' : 'suspend');
   const [durationHours, setDurationHours] = useState('24');
   const [modReason, setModReason] = useState('');
   const [revokeSessions, setRevokeSessions] = useState(true);
   const [confirmModStep, setConfirmModStep] = useState(false);
   const [busyMod, setBusyMod] = useState(false);
+  const [busySecurity, setBusySecurity] = useState(false);
 
   // Suspicious flag note
   const [susNote, setSusNote] = useState(user.suspiciousReason || 'Suspicious account review');
@@ -199,21 +216,38 @@ export function AdminUserDetailModal({
     [adminLogs, user.uid]
   );
 
+  const thisUserSessions = useMemo(
+    () => userSessions.filter((s) => s.userId === user.uid),
+    [userSessions, user.uid]
+  );
+  const thisUserActivities = useMemo(
+    () => userActivityLogs.filter((a) => a.userId === user.uid),
+    [userActivityLogs, user.uid]
+  );
+
   const statusBadge = formatAccountStatusBadge(user);
-  const online = !user.banned && Boolean(user.lastSeenMs && Date.now() - user.lastSeenMs <= ONLINE_WINDOW_MS);
+  const online =
+    !user.banned &&
+    user.accountStatus !== 'deactivated' &&
+    user.accountStatus !== 'deleted' &&
+    (user.sessionStatus === 'online' || !user.sessionStatus) &&
+    Boolean(user.lastSeenMs && Date.now() - user.lastSeenMs <= ONLINE_WINDOW_MS);
   const winningCoins = Math.min(user.coins, Math.max(0, Number(user.winningCoins) || 0));
 
   const tabs: { id: UserDetailTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
     { id: 'account', label: 'Account Details' },
+    { id: 'sessions', label: `Sessions & Devices (${thisUserSessions.length})` },
     { id: 'logins', label: `Login History (${userLogins.length})` },
+    { id: 'activity', label: `Activity Timeline (${thisUserActivities.length})` },
     { id: 'wallet', label: 'Coin Wallet' },
     { id: 'coin_tx', label: `Coin Ledger (${userCoinTxs.length})` },
     { id: 'tournaments', label: `Tournaments (${userTournaments.length})` },
     { id: 'payments', label: `Payments (${userPayments.length + userWithdrawals.length})` },
     { id: 'rewards', label: `Rewards (${rewardLogs.length})` },
     { id: 'support', label: `Support (${userTickets.length})` },
-    { id: 'bans', label: `Ban History (${userBans.length})` },
+    { id: 'bans', label: `Moderation (${userBans.length})` },
+    { id: 'recovery', label: 'Security & Recovery' },
     { id: 'admin_activity', label: `Admin Activity (${userAdminLogs.length})` },
   ];
 
@@ -337,7 +371,7 @@ export function AdminUserDetailModal({
           <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] px-3.5 py-2.5 flex items-center gap-2 text-[11px] text-[#94a3b8]">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>
-              Privacy Protection: Personal phone numbers, passwords, and payment PINs are hidden and inaccessible to administrators.
+              Security Policy: Account credentials, passwords, payment PINs, and private Gmail messages are never stored in plain text or accessible to admins.
             </span>
           </div>
 
@@ -424,24 +458,44 @@ export function AdminUserDetailModal({
                 { k: 'User ID (UID)', v: user.uid },
                 { k: 'Full Name', v: user.name || '—' },
                 { k: 'Username', v: user.username ? `@${user.username}` : '—' },
+                { k: 'Registered Phone', v: user.registeredPhone || user.mobile || 'Not provided' },
                 { k: 'Gmail / Email', v: user.email },
+                { k: 'Auth Method', v: (user.authMethod || 'email').toUpperCase() },
                 { k: 'Free Fire IGN', v: user.ign || '—' },
                 { k: 'Free Fire UID', v: user.ffuid || 'Not added' },
-                { k: 'Registered At', v: formatFirestoreTime(user.createdAt) },
+                { k: 'Account Created', v: formatFirestoreTime(user.createdAt) },
+                { k: 'Account Status', v: statusBadge.label },
+                { k: 'Session Status', v: online ? 'ONLINE NOW' : (user.sessionStatus || 'offline').toUpperCase() },
+                { k: 'Last Active Time', v: formatMs(user.lastActiveAtMs || user.lastSeenMs) },
                 { k: 'Last Login Time', v: formatMs(user.lastLoginAtMs) },
                 { k: 'Last Logout Time', v: formatMs(user.lastLogoutAtMs) },
+                {
+                  k: 'Current Session Duration',
+                  v:
+                    online && user.currentSessionStartMs
+                      ? `${Math.max(0, Math.round((Date.now() - user.currentSessionStartMs) / 60000))}m`
+                      : '—',
+                },
                 { k: 'Total Logins', v: String(user.loginCount || 0) },
-                { k: 'Referral Code', v: user.refCode },
-                { k: 'Referred By', v: user.refBy || 'None' },
-                { k: 'Device Type & OS', v: `${user.deviceType || '—'} · ${user.osName || '—'}` },
+                { k: 'IP Address', v: user.ipAddress || 'Unavailable' },
+                {
+                  k: 'Approx Geo (Country/State/City)',
+                  v: [user.geoCity, user.geoState, user.geoCountry].filter(Boolean).join(', ') || user.approxRegion || '—',
+                },
+                { k: 'Internet Service Provider (ISP)', v: user.isp || 'Unavailable' },
+                {
+                  k: 'Device Model / OS / Browser',
+                  v: `${user.deviceModel || user.deviceType || '—'} · ${user.osName || '—'} · ${user.browserName || '—'}`,
+                },
                 { k: 'App Version', v: user.appVersion || '—' },
-                { k: 'Approx Region / TZ', v: user.approxRegion || '—' },
                 { k: 'Device Signature', v: user.deviceSignature || '—' },
+                { k: 'Fair-Play Camera Check', v: user.cameraSessionActive ? 'Camera Live (Local Opt-In)' : user.cameraConsentGranted ? `Consented (${formatMs(user.cameraLastActiveAtMs)})` : 'Not enabled' },
                 { k: 'Verification Status', v: user.verified ? 'Verified' : 'Unverified' },
+                { k: 'Matches Played', v: String(user.matchesPlayed || userTournaments.length) },
+                { k: 'Tournaments Won', v: String(user.tournamentsWon || 0) },
                 { k: 'Total Coins Earned', v: `${user.totalCoinsEarned || 0} 𝐀𝐆` },
                 { k: 'Total Coins Spent', v: `${user.totalCoinsSpent || 0} 𝐀𝐆` },
-                { k: 'Rewards Claimed', v: `${user.rewardsEarned || 0} 𝐀𝐆` },
-                { k: 'Total Kills', v: String(user.totalKills || 0) },
+                { k: 'Referral Code / Referred By', v: `${user.refCode} / ${user.refBy || 'None'}` },
               ].map((item) => (
                 <div
                   key={item.k}
@@ -458,6 +512,68 @@ export function AdminUserDetailModal({
             </div>
           )}
 
+          {/* 2B. SESSIONS & DEVICES */}
+          {tab === 'sessions' && (
+            <div className="space-y-3">
+              {canModerate && onRevokeSessions ? (
+                <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-white">Real-Time Session Control</p>
+                    <p className="text-[11px] text-[#94a3b8]">
+                      Force signs out all active sessions on AG BATTLE immediately via session revocation timestamp.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busySecurity}
+                    onClick={async () => {
+                      setBusySecurity(true);
+                      try {
+                        await onRevokeSessions(user);
+                      } finally {
+                        setBusySecurity(false);
+                      }
+                    }}
+                    className="ag-btn sm bad"
+                  >
+                    Revoke All Sessions
+                  </button>
+                </div>
+              ) : null}
+              {thisUserSessions.length > 0 ? (
+                thisUserSessions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="px-2 py-0.5 rounded bg-[#152447] text-[10px] font-extrabold uppercase text-sky-300">
+                          {s.status}
+                        </span>
+                        <span className="font-bold text-white uppercase">{s.method}</span>
+                        <span className="text-[11px] font-mono text-[#7d8db0]">ID: {s.id}</span>
+                      </div>
+                      <p className="text-[11px] font-mono text-[#cbd5e1]">
+                        {s.deviceModel || s.deviceType} · {s.osName} · {s.browserName || 'Browser'} · v{s.appVersion}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#94a3b8]">
+                        IP: {s.ipAddress || '—'} · {[s.geoCity, s.geoState, s.geoCountry].filter(Boolean).join(', ') || '—'} · ISP: {s.isp || '—'}
+                      </p>
+                    </div>
+                    <div className="text-right font-mono text-[11px] text-[#7d8db0]">
+                      <div>Started: {formatMs(s.startedAtMs)}</div>
+                      <div>Heartbeat: {formatMs(s.lastHeartbeatMs)}</div>
+                      {s.endedAtMs ? <div>Ended: {formatMs(s.endedAtMs)}</div> : null}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-[#7d8db0]">No recorded session documents yet for this player.</p>
+              )}
+            </div>
+          )}
+
           {/* 3. LOGIN HISTORY */}
           {tab === 'logins' && (
             <div className="space-y-2.5">
@@ -468,7 +584,7 @@ export function AdminUserDetailModal({
                     className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
                             l.status === 'success'
@@ -479,6 +595,11 @@ export function AdminUserDetailModal({
                           {l.status}
                         </span>
                         <span className="font-bold text-white uppercase">{l.method}</span>
+                        {l.eventType ? (
+                          <span className="px-2 py-0.5 rounded bg-[#152447] text-[10px] font-bold uppercase text-sky-300">
+                            {l.eventType}
+                          </span>
+                        ) : null}
                         {l.suspicious ? (
                           <span className="text-[10px] font-extrabold text-amber-300">
                             · SUSPICIOUS
@@ -486,13 +607,19 @@ export function AdminUserDetailModal({
                         ) : null}
                       </div>
                       <p className="text-[11px] text-[#94a3b8] mt-1 font-mono">
-                        {l.deviceType} · {l.osName} · v{l.appVersion} · {l.approxRegion || '—'} ·{' '}
-                        {l.deviceSignature}
+                        Email: {l.email} {l.phoneNumber ? `· Phone: ${l.phoneNumber}` : ''}
+                      </p>
+                      <p className="text-[11px] text-[#cbd5e1] mt-0.5 font-mono">
+                        {l.deviceModel || l.deviceType} · {l.osName} · {l.browserName || 'Browser'} · v{l.appVersion}
+                      </p>
+                      <p className="text-[11px] text-[#7d8db0] mt-0.5 font-mono">
+                        IP: {l.ipAddress || '—'} · {[l.geoCity, l.geoState, l.geoCountry].filter(Boolean).join(', ') || l.approxRegion || '—'} {l.isp ? `· ISP: ${l.isp}` : ''}
                       </p>
                       {l.note ? <p className="text-[11px] text-[#cbd5e1] mt-0.5">{l.note}</p> : null}
                     </div>
                     <div className="text-right font-mono text-[11px] text-[#7d8db0]">
                       <div>{formatFirestoreTime(l.createdAt)}</div>
+                      {l.logoutAtMs ? <div>Logout: {formatMs(l.logoutAtMs)}</div> : null}
                       {l.sessionDurationSec !== undefined ? (
                         <div className="text-sky-300">{l.sessionDurationSec}s session</div>
                       ) : null}
@@ -501,6 +628,40 @@ export function AdminUserDetailModal({
                 ))
               ) : (
                 <p className="text-xs text-[#7d8db0]">No login activity recorded yet for this player.</p>
+              )}
+            </div>
+          )}
+
+          {/* 3B. USER ACTIVITY TIMELINE */}
+          {tab === 'activity' && (
+            <div className="space-y-2.5">
+              {thisUserActivities.length > 0 ? (
+                thisUserActivities.map((ev) => (
+                  <div
+                    key={ev.id}
+                    className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-[#152447] text-[10px] font-extrabold uppercase text-sky-300">
+                          {ev.eventType.replace(/_/g, ' ')}
+                        </span>
+                        <span className="font-bold text-white">{ev.title}</span>
+                      </div>
+                      <p className="text-[#cbd5e1]">{ev.details}</p>
+                      {(ev.ipAddress || ev.geoLocation || ev.deviceInfo) ? (
+                        <p className="text-[10.5px] font-mono text-[#7d8db0]">
+                          {[ev.deviceInfo, ev.ipAddress, ev.geoLocation].filter(Boolean).join(' · ')}
+                        </p>
+                      ) : null}
+                    </div>
+                    <span className="text-[11px] font-mono text-[#7d8db0] shrink-0">
+                      {formatMs(ev.timestampMs)}
+                    </span>
+                  </div>
+                ))
+              ) : (
+                <p className="text-xs text-[#7d8db0]">No detailed activity events recorded yet for this user.</p>
               )}
             </div>
           )}
@@ -806,6 +967,9 @@ export function AdminUserDetailModal({
                         <option value="suspend">Temporarily Suspend</option>
                         <option value="ban">Permanently Ban</option>
                         <option value="restrict">Restrict Tournament Access</option>
+                        <option value="deactivate">Deactivate Account</option>
+                        <option value="delete">Soft-Delete Account</option>
+                        <option value="restore">Restore Deactivated / Deleted Account</option>
                         <option value="unban">Unban / Restore Active Status</option>
                       </select>
                     </div>
@@ -912,6 +1076,81 @@ export function AdminUserDetailModal({
                 ) : (
                   <p className="text-xs text-[#7d8db0]">Clean record — no prior bans or suspensions.</p>
                 )}
+              </div>
+            </div>
+          )}
+
+          {/* 10B. SECURITY & PASSWORD RECOVERY */}
+          {tab === 'recovery' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+                <h3 className="text-sm font-extrabold text-white">Authentication &amp; Recovery Controls</h3>
+                <p className="text-xs text-[#94a3b8] leading-relaxed">
+                  Auth Method: <strong className="text-white uppercase">{user.authMethod || 'email'}</strong> · Passwords are managed securely via Firebase Auth hashes and are never visible in plaintext.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onPasswordReset && canModerate ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busySecurity}
+                        onClick={async () => {
+                          setBusySecurity(true);
+                          try {
+                            await onPasswordReset(user, 'send_reset_email');
+                          } finally {
+                            setBusySecurity(false);
+                          }
+                        }}
+                        className="ag-btn sm"
+                      >
+                        Send Password Reset Email
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busySecurity}
+                        onClick={async () => {
+                          setBusySecurity(true);
+                          try {
+                            await onPasswordReset(
+                              user,
+                              user.forcePasswordReset ? 'clear_force_reset' : 'force_reset_next_login'
+                            );
+                          } finally {
+                            setBusySecurity(false);
+                          }
+                        }}
+                        className={`ag-btn sm ${user.forcePasswordReset ? 'ok' : 'ghost'}`}
+                      >
+                        {user.forcePasswordReset
+                          ? 'Clear Forced Password Reset'
+                          : 'Force Password Reset on Next Login'}
+                      </button>
+                    </>
+                  ) : null}
+                  {onRevokeSessions && canModerate ? (
+                    <button
+                      type="button"
+                      disabled={busySecurity}
+                      onClick={async () => {
+                        setBusySecurity(true);
+                        try {
+                          await onRevokeSessions(user);
+                        } finally {
+                          setBusySecurity(false);
+                        }
+                      }}
+                      className="ag-btn sm bad"
+                    >
+                      Revoke All Active Sessions
+                    </button>
+                  ) : null}
+                </div>
+                {user.passwordResetRequestedAtMs ? (
+                  <p className="text-[11px] font-mono text-sky-300">
+                    Last password reset triggered: {formatMs(user.passwordResetRequestedAtMs)}
+                  </p>
+                ) : null}
               </div>
             </div>
           )}

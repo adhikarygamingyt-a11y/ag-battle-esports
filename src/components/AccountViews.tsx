@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
+  Camera,
   ChevronRight,
   Clock,
   Copy,
@@ -38,6 +39,7 @@ import { useEffect, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import { formatFirestoreTime, readCompressedImage } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
+import { CameraConsentModal } from './CameraConsentModal';
 import { GmailWorkspacePanel } from './GmailWorkspacePanel';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import {
@@ -115,6 +117,7 @@ interface AccountViewsProps {
   onOpenAnnouncement?: () => void;
   onOpenWatchAds?: () => void;
   onOpenAdmin?: () => void;
+  sessionId?: string;
   onLogout: () => void;
   showToast: (msg: string) => void;
 }
@@ -141,6 +144,7 @@ export function AccountViews({
   setSubView,
   onOpenWatchAds,
   onOpenAdmin,
+  sessionId,
   onLogout,
   showToast,
 }: AccountViewsProps) {
@@ -187,9 +191,10 @@ export function AccountViews({
   // Referral state
   const [claimCodeInput, setClaimCodeInput] = useState('');
 
-  // Delete Account modal
+  // Delete Account modal & Camera Verification Check modal
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deletingAcc, setDeletingAcc] = useState(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
 
   const unclaimedReferrals = referralClaims.filter((c) => !c.claimedByReferrer);
 
@@ -347,7 +352,7 @@ export function AccountViews({
   const handleConfirmDeleteAccount = async () => {
     setDeletingAcc(true);
     try {
-      await deleteMyPlayerAccount(fbUser);
+      await deleteMyPlayerAccount(fbUser, profile, sessionId);
       showToast('Account deleted');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not delete account');
@@ -1349,6 +1354,19 @@ export function AccountViews({
               </span>
               <ChevronRight className="w-4 h-4 text-emerald-600" />
             </a>
+            <button
+              type="button"
+              onClick={() => setCameraModalOpen(true)}
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <Camera className="w-4 h-4 text-[#0ea5e9]" />
+                <span>Fair-Play Camera Check</span>
+              </span>
+              <span className="text-[11px] font-bold text-sky-600">
+                {profile.cameraSessionActive ? 'Live' : 'Opt-in'}
+              </span>
+            </button>
             <PWAInstallButton appName={pubSet.appName} />
           </div>
         </div>
@@ -1493,6 +1511,14 @@ export function AccountViews({
           </div>
         </div>
       ) : null}
+
+      <CameraConsentModal
+        open={cameraModalOpen}
+        uid={fbUser.uid}
+        profile={profile}
+        onClose={() => setCameraModalOpen(false)}
+        showToast={showToast}
+      />
     </div>
   );
 }

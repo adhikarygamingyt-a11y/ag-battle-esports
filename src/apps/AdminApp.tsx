@@ -11,6 +11,8 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -31,6 +33,7 @@ import {
   LogOut,
   Mail,
   Megaphone,
+  Radio,
   Send,
   Shield,
   ShieldAlert,
@@ -40,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminBannerManager } from '../components/AdminBannerManager';
 import { AdminCustomizer } from '../components/AdminCustomizer';
 import { AdminDashboard, AdminTab } from '../components/AdminDashboard';
 import {
@@ -51,6 +55,7 @@ import {
   NotificationsAdminView,
   ReauthModal,
   SupportManagementView,
+  UserMonitoringView,
 } from '../components/AdminSecurityOpsTabs';
 import { AdminUserDetailModal, UserDetailTab } from '../components/AdminUserDetailModal';
 import { AdminUsersPanel } from '../components/AdminUsersPanel';
@@ -71,7 +76,9 @@ import {
   AdminActorMeta,
   adminAdjustUserCoins,
   adminCancelTournamentWithRefunds,
+  adminInitiatePasswordReset,
   adminModerateUser,
+  adminRevokeUserSessions,
   adminToggleUserVerified,
   adminUpdateSlotApproval,
   adminUpdateSuspiciousFlag,
@@ -102,10 +109,9 @@ import {
   processPaymentRequest,
   processWithdrawalRequest,
   publishTournamentRoom,
-  removeModeBanner,
   resolvePublicSettings,
   saveAppSettings,
-  saveModeBanner,
+  saveTournamentImage,
   seedInitialAdminData,
   updateTournamentDetails,
 } from '../services/agBattleService';
@@ -131,10 +137,12 @@ import {
   TournamentSlot,
   TournamentStatus,
   TournamentVersion,
+  UserActivityEvent,
   UserProfile,
+  UserSessionRecord,
   WithdrawalRequest,
 } from '../types/ag';
-import { formatFirestoreTime, modeToBannerId, readCompressedImage } from '../utils/imageUtils';
+import { formatFirestoreTime, modeToBannerId, readCroppedImage } from '../utils/imageUtils';
 
 type PayFilter = 'pending' | 'approved' | 'rejected' | 'refunded' | 'all';
 
@@ -157,9 +165,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [payments, setPayments] = useState<PaymentRequest[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [modeBanners, setModeBanners] = useState<Record<string, string>>({});
+  const [modeBannersRaw, setModeBannersRaw] = useState<Record<string, ModeBanner>>({});
+  const [modeMatchBanners, setModeMatchBanners] = useState<Record<string, string>>({});
 
   const [loginLogs, setLoginLogs] = useState<LoginActivityLog[]>([]);
+  const [userSessions, setUserSessions] = useState<UserSessionRecord[]>([]);
+  const [userActivityLogs, setUserActivityLogs] = useState<UserActivityEvent[]>([]);
   const [coinTransactions, setCoinTransactions] = useState<CoinTransaction[]>([]);
   const [banLogs, setBanLogs] = useState<BanHistoryLog[]>([]);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
@@ -211,6 +222,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [newSlots, setNewSlots] = useState('48');
   const [newInitialStatus, setNewInitialStatus] = useState<'open' | 'upcoming'>('open');
   const [newRules, setNewRules] = useState('');
+  const [newCardImage, setNewCardImage] = useState('');
   const [newBanner, setNewBanner] = useState('');
 
   // Room drafts & edit drafts
@@ -376,12 +388,22 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubBanners = onSnapshot(
       query(collection(db, 'modeBanners'), where('mode', 'in', [...TOURNAMENT_MODES])),
       (snap) => {
-        const map: Record<string, string> = {};
+        const rawMap: Record<string, ModeBanner> = {};
+        const matchMap: Record<string, string> = {};
         snap.docs.forEach((d) => {
-          const data = d.data() as ModeBanner;
-          if (data.mode && data.imageUrl) map[data.mode] = data.imageUrl;
+          const data = { id: d.id, ...(d.data() as Omit<ModeBanner, 'id'>) };
+          if (data.mode) {
+            rawMap[data.mode] = data;
+            rawMap[d.id] = data;
+            const mUrl = (data.match_banner_url ?? '').trim();
+            if (mUrl) {
+              matchMap[data.mode] = mUrl;
+              matchMap[d.id] = mUrl;
+            }
+          }
         });
-        setModeBanners(map);
+        setModeBannersRaw(rawMap);
+        setModeMatchBanners(matchMap);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, 'modeBanners')
     );
@@ -515,6 +537,26 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       (error) => handleFirestoreError(error, OperationType.LIST, 'admins')
     );
 
+    const unsubSessions = onSnapshot(
+      query(collection(db, 'userSessions'), orderBy('startedAtMs', 'desc')),
+      (snap) => {
+        setUserSessions(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserSessionRecord, 'id'>) }))
+        );
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'userSessions')
+    );
+
+    const unsubUserActivity = onSnapshot(
+      query(collection(db, 'userActivityLogs'), orderBy('timestampMs', 'desc')),
+      (snap) => {
+        setUserActivityLogs(
+          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserActivityEvent, 'id'>) }))
+        );
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, 'userActivityLogs')
+    );
+
     return () => {
       unsubPaySet();
       unsubBanners();
@@ -530,6 +572,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       unsubNotifs();
       unsubAdminLogs();
       unsubAdmins();
+      unsubSessions();
+      unsubUserActivity();
     };
   }, [authReady, authorizedAdmin]);
 
@@ -610,7 +654,11 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   };
 
   const bannerOf = (t: Tournament) =>
-    t.banner || modeBanners[t.mode] || modeBanners[modeToBannerId(t.mode)] || '';
+    t.match_banner_url?.trim() ||
+    t.banner?.trim() ||
+    modeMatchBanners[t.mode] ||
+    modeMatchBanners[modeToBannerId(t.mode)] ||
+    '';
 
   const handleCreateTournament = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -631,6 +679,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         slots: Number(newSlots) || 48,
         rules: newRules,
         banner: newBanner,
+        card_image_url: newCardImage || undefined,
+        match_banner_url: newBanner || undefined,
         status: newInitialStatus,
       });
       await writeAdminActivityLog(
@@ -646,6 +696,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       );
       setNewTitle('');
       setNewRules('');
+      setNewCardImage('');
       setNewBanner('');
       showToast('Tournament created');
     } catch (err) {
@@ -964,13 +1015,16 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
   const handleAdminModerate = async (params: {
     targetUser: AdminSafeUser;
-    action: 'ban' | 'suspend' | 'restrict' | 'unban';
+    action: 'ban' | 'suspend' | 'restrict' | 'unban' | 'deactivate' | 'delete' | 'restore';
     durationHours?: number;
     reason: string;
     revokeSessions: boolean;
   }) => {
     const needsReauth =
-      params.action === 'ban' || (params.action === 'suspend' && (params.durationHours || 0) >= 24);
+      params.action === 'ban' ||
+      params.action === 'delete' ||
+      params.action === 'deactivate' ||
+      (params.action === 'suspend' && (params.durationHours || 0) >= 24);
     const execute = async () => {
       await adminModerateUser({
         ...params,
@@ -983,6 +1037,50 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       return;
     }
     await execute();
+  };
+
+  const handleRevokeSessions = async (targetUser: AdminSafeUser) => {
+    requestReauth(`Force sign out active sessions for ${targetUser.ign}`, async () => {
+      await adminRevokeUserSessions(targetUser, 'Revoked from Admin Panel', actorMeta);
+      showToast(`Active sessions revoked for ${targetUser.ign}`);
+    });
+  };
+
+  const handlePasswordReset = async (
+    targetUser: AdminSafeUser,
+    action: 'send_reset_email' | 'force_reset_next_login' | 'clear_force_reset'
+  ) => {
+    if (action === 'clear_force_reset') {
+      await updateDoc(doc(db, 'users', targetUser.uid), {
+        forcePasswordReset: false,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(`Cleared forced password reset for ${targetUser.ign}`);
+      return;
+    }
+    requestReauth(
+      action === 'send_reset_email'
+        ? `Send Firebase password reset email to ${targetUser.email}`
+        : `Require password update on next login for ${targetUser.ign}`,
+      async () => {
+        await adminInitiatePasswordReset({
+          targetUser,
+          sendResetEmail: action === 'send_reset_email',
+          forceChangeOnNextLogin: action === 'force_reset_next_login',
+          revokeSessions: true,
+          reason:
+            action === 'send_reset_email'
+              ? 'Admin dispatched Firebase password reset email'
+              : 'Admin required password update on next login',
+          actor: actorMeta,
+        });
+        showToast(
+          action === 'send_reset_email'
+            ? `Password reset email sent to ${targetUser.email}`
+            : `Password update required for ${targetUser.ign} on next sign-in`
+        );
+      }
+    );
   };
 
   const handleSaveAllSettings = async (e: React.FormEvent) => {
@@ -1232,6 +1330,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   }[] = [
     { id: 'dash', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" />, perm: 'dashboard' },
     { id: 'users', label: 'User Management', icon: <Users className="w-4 h-4 shrink-0" />, perm: 'users_view' },
+    { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'users_view' },
     { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'users_view' },
     { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
     { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
@@ -1259,7 +1358,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     { id: 'gmail', label: 'Gmail Inbox', icon: <Mail className="w-4 h-4 shrink-0" />, perm: 'support' },
     { id: 'push', label: 'Push Alerts', icon: <Bell className="w-4 h-4 shrink-0" />, perm: 'notifications' },
     { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'notifications' },
-    { id: 'ban', label: 'Mode Banners', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
+    { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
     { id: 'rbac', label: 'Admin Roles', icon: <Shield className="w-4 h-4 shrink-0" />, perm: 'rbac' },
     { id: 'logs', label: 'Activity Logs', icon: <FileText className="w-4 h-4 shrink-0" />, perm: 'logs' },
     { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
@@ -1510,21 +1609,63 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                 value={newRules}
                 onChange={(e) => setNewRules(e.target.value)}
               />
-              <span className="ag-lbl">
-                Banner image (optional, else the mode banner is used)
-              </span>
-              <input
-                type="file"
-                accept="image/*"
-                className="ag-input text-xs"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const compressed = await readCompressedImage(file, 760);
-                  setNewBanner(compressed);
-                }}
-              />
-              <button type="submit" className="ag-btn">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Outer Card Image (Home Screen, optional)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    className="ag-input text-xs"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const cropped = await readCroppedImage(file, 520, 520);
+                        setNewCardImage(cropped);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Invalid card image');
+                      }
+                    }}
+                  />
+                  {newCardImage ? (
+                    <img
+                      src={newCardImage}
+                      alt="Card preview"
+                      className="w-16 h-16 rounded-lg object-cover border border-[#22345c] mt-1.5"
+                    />
+                  ) : null}
+                </div>
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Inner Match Banner (Details Screen, optional)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                    className="ag-input text-xs"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const cropped = await readCroppedImage(file, 960, 420);
+                        setNewBanner(cropped);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : 'Invalid match banner');
+                      }
+                    }}
+                  />
+                  {newBanner ? (
+                    <img
+                      src={newBanner}
+                      alt="Match banner preview"
+                      className="w-full h-14 rounded-lg object-cover border border-[#22345c] mt-1.5"
+                    />
+                  ) : null}
+                </div>
+              </div>
+              <button type="submit" className="ag-btn mt-2">
                 Create tournament
               </button>
             </form>
@@ -1844,57 +1985,70 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                             <option value="done">Completed (Results)</option>
                             <option value="cancelled">Cancelled</option>
                           </select>
-                          <span className="ag-lbl">Banner</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="ag-input text-xs"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              const img = await readCompressedImage(file, 760);
-                              await updateTournamentDetails(t.id, {
-                                title: t.title,
-                                mode: t.mode,
-                                map: t.map,
-                                time: t.time,
-                                fee: t.fee,
-                                prize: t.prize,
-                                perKill: t.perKill,
-                                matchType: t.matchType,
-                                version: t.version,
-                                slots: t.slots,
-                                status: t.status,
-                                banner: img,
-                              });
-                              showToast('Banner updated');
-                            }}
-                          />
-                          {t.banner ? (
-                            <button
-                              type="button"
-                              className="ag-btn sm ghost mt-1"
-                              onClick={async () => {
-                                await updateTournamentDetails(t.id, {
-                                  title: t.title,
-                                  mode: t.mode,
-                                  map: t.map,
-                                  time: t.time,
-                                  fee: t.fee,
-                                  prize: t.prize,
-                                  perKill: t.perKill,
-                                  matchType: t.matchType,
-                                  version: t.version,
-                                  slots: t.slots,
-                                  status: t.status,
-                                  banner: '',
-                                });
-                                showToast('Banner removed');
-                              }}
-                            >
-                              Remove banner
-                            </button>
-                          ) : null}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-1">
+                            <div>
+                              <span className="ag-lbl">Outer Card Image (Home Screen)</span>
+                              <input
+                                type="file"
+                                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                className="ag-input text-xs"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const img = await readCroppedImage(file, 520, 520);
+                                    await saveTournamentImage(t.id, 'card', img);
+                                    showToast('Outer Card Image updated');
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : 'Invalid image');
+                                  }
+                                }}
+                              />
+                              {t.card_image_url ? (
+                                <button
+                                  type="button"
+                                  className="ag-btn sm ghost mt-1"
+                                  onClick={async () => {
+                                    await saveTournamentImage(t.id, 'card', '');
+                                    showToast('Outer Card Image restored to default');
+                                  }}
+                                >
+                                  Restore default card
+                                </button>
+                              ) : null}
+                            </div>
+                            <div>
+                              <span className="ag-lbl">Inner Match Banner (Details Screen)</span>
+                              <input
+                                type="file"
+                                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                className="ag-input text-xs"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const img = await readCroppedImage(file, 960, 420);
+                                    await saveTournamentImage(t.id, 'match', img);
+                                    showToast('Inner Match Banner updated');
+                                  } catch (err) {
+                                    showToast(err instanceof Error ? err.message : 'Invalid banner');
+                                  }
+                                }}
+                              />
+                              {t.match_banner_url || t.banner ? (
+                                <button
+                                  type="button"
+                                  className="ag-btn sm ghost mt-1"
+                                  onClick={async () => {
+                                    await saveTournamentImage(t.id, 'match', '');
+                                    showToast('Inner Match Banner restored to default');
+                                  }}
+                                >
+                                  Restore default banner
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
                           <button
                             type="button"
                             className="ag-btn"
@@ -2395,6 +2549,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           />
         )}
 
+        {/* REAL-TIME USER MONITORING & ACTIVITY TAB */}
+        {atab === 'monitor' && (
+          <UserMonitoringView
+            players={players}
+            userSessions={userSessions}
+            userActivityLogs={userActivityLogs}
+            onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'sessions' })}
+            onRevokeSessions={handleRevokeSessions}
+          />
+        )}
+
         {/* LOGIN & DEVICE ACTIVITY TAB */}
         {atab === 'logins' && <LoginActivityView loginLogs={loginLogs} />}
 
@@ -2534,54 +2699,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           </main>
         )}
 
-        {/* BANNERS TAB */}
+        {/* BANNERS & TOURNAMENT IMAGES TAB */}
         {atab === 'ban' && (
-          <main>
-            <p className="text-[12.5px] text-[#7d8db0] mb-3">
-              Upload one banner per game mode. It is used for every tournament of that mode unless
-              the tournament has its own banner.
-            </p>
-            <div className="ag-cols">
-              {TOURNAMENT_MODES.map((m) => {
-                const img = modeBanners[m];
-                return (
-                  <div key={m} className="ag-card">
-                    <h3 className="text-[15px] font-bold mb-1.5">{m}</h3>
-                    <div
-                      className="h-20 rounded-md bg-[#060a14] bg-cover bg-center border border-dashed border-[#22345c] flex items-center justify-center text-xs text-[#7d8db0] my-1.5"
-                      style={img ? { backgroundImage: `url('${img}')` } : undefined}
-                    >
-                      {!img ? 'No banner uploaded' : ''}
-                    </div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="ag-input text-xs"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const compressed = await readCompressedImage(file, 760);
-                        await saveModeBanner(m, compressed);
-                        showToast(`${m} banner updated`);
-                      }}
-                    />
-                    {img ? (
-                      <button
-                        type="button"
-                        className="ag-btn sm ghost mt-2"
-                        onClick={async () => {
-                          await removeModeBanner(m);
-                          showToast(`${m} banner removed`);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </main>
+          <AdminBannerManager
+            setDraft={setDraft}
+            setSetDraft={setSetDraft}
+            upiDraft={upiDraft}
+            paySet={paySet}
+            modeBannersRaw={modeBannersRaw}
+            tournaments={tournaments}
+            showToast={showToast}
+          />
         )}
 
         {/* SETTINGS / A-TO-Z CUSTOMIZER TAB */}
@@ -2784,12 +2912,14 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         </div>
       ) : null}
 
-      {/* Full 11-Tab User Detail Inspector Modal */}
+      {/* Full 14-Tab User Detail Inspector Modal */}
       {inspectedUser ? (
         <AdminUserDetailModal
           user={inspectedUser}
           initialTab={inspectedUserState?.tab || 'overview'}
           loginLogs={loginLogs}
+          userSessions={userSessions}
+          userActivityLogs={userActivityLogs}
           coinTransactions={coinTransactions}
           tournaments={tournaments}
           slotsByTournament={slotsByTournament}
@@ -2803,6 +2933,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           onClose={() => setInspectedUserState(null)}
           onAdjustCoins={handleAdminCoinAdjust}
           onModerateUser={handleAdminModerate}
+          onRevokeSessions={handleRevokeSessions}
+          onPasswordReset={handlePasswordReset}
           onToggleVerified={async (u, verified) => {
             await adminToggleUserVerified(u, verified, actorMeta);
             showToast(verified ? `${u.ign} verified` : `${u.ign} unverified`);

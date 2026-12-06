@@ -86,3 +86,11 @@ export function getDefaultModeImage(mode: string): string {
   if (mode === 'CS Rank' || mode === 'Squad') return agModeClashSquad;
   return agModeSurvival;
 }
+
+export function getDefaultMatchBannerImage(mode: string): string {
+  if (mode === 'Full Map' || mode === 'Full Map 2' || mode === 'BR Rank') return agPromoBanner;
+  if (mode === 'Clash Squad' || mode === 'CS Rank' || mode === 'CS Headshot') return agModeHeadshot;
+  if (mode === 'Lone Wolf' || mode === 'LW Headshot') return agModeLoneWolf;
+  if (mode === 'Survival' || mode === 'Survival 2') return agModeSurvival;
+  return agPromoBanner;
+}

@@ -1,6 +1,6 @@
 import { ArrowLeft, Copy, Play, Trophy } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { getDefaultModeImage } from '../assets/modeArtwork';
+import { getDefaultMatchBannerImage } from '../assets/modeArtwork';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import {
   PublicSettings,
@@ -82,7 +82,11 @@ export function MatchBrowser({
   });
 
   const bannerOf = (t: Tournament) =>
-    t.banner || modeBanners[t.mode] || modeBanners[modeToBannerId(t.mode)] || getDefaultModeImage(t.mode);
+    t.match_banner_url?.trim() ||
+    t.banner?.trim() ||
+    modeBanners[t.mode] ||
+    modeBanners[modeToBannerId(t.mode)] ||
+    getDefaultMatchBannerImage(t.mode);
 
   return (
     <div className="space-y-4 pb-10 relative">
@@ -141,8 +145,8 @@ export function MatchBrowser({
                 key={t.id}
                 className="rounded-2xl bg-white text-slate-900 overflow-hidden shadow-lg border border-slate-200 flex flex-col"
               >
-                {/* Show banner for upcoming matches or custom banner */}
-                {activeTab === 'upcoming' || t.banner ? (
+                {/* Show inner match banner (never uses outer card_image_url) */}
+                {activeTab === 'upcoming' || t.match_banner_url || t.banner ? (
                   <div className="relative h-44 bg-[#08122b] overflow-hidden">
                     <img
                       src={bImg}

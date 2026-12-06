@@ -34,11 +34,13 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  AuthMethod,
   PaymentRequest,
   PaymentSettings,
   PublicSettings,
   ReferralClaim,
   RewardLogType,
+  SessionStatus,
   Tournament,
   TournamentCredentials,
   TournamentMatchType,
@@ -46,6 +48,7 @@ import {
   TournamentSlot,
   TournamentStatus,
   TournamentVersion,
+  UserActivityEventType,
   UserProfile,
   WithdrawalMethod,
   WithdrawalRequest,
@@ -729,6 +732,12 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   minSupportedVersion: '2.0.0',
   updateNoticeText: '',
   adminIdleTimeoutMinutes: 30,
+  whatsappBannerUrl: '',
+  whatsappBannerEnabled: true,
+  instagramBannerUrl: '',
+  instagramBannerEnabled: true,
+  youtubeBannerUrl: '',
+  youtubeBannerEnabled: true,
 };
 
 export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSettings {
@@ -817,6 +826,9 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   if (merged.referralEnabled === undefined) merged.referralEnabled = true;
   if (merged.rulesCardEnabled === undefined) merged.rulesCardEnabled = true;
   if (merged.myContestsEnabled === undefined) merged.myContestsEnabled = true;
+  if (merged.whatsappBannerEnabled === undefined) merged.whatsappBannerEnabled = true;
+  if (merged.instagramBannerEnabled === undefined) merged.instagramBannerEnabled = true;
+  if (merged.youtubeBannerEnabled === undefined) merged.youtubeBannerEnabled = true;
 
   merged.dailyLoginCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.dailyLoginCoins ?? 5))));
   merged.dailyCheckInCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.dailyCheckInCoins ?? 5))));
@@ -1326,9 +1338,11 @@ async function ensureUserProfileInternal(
     lastName,
     username: usernameBase,
     mobile,
+    registeredPhone: mobile,
     ign,
     ffuid,
     email: userEmail,
+    authMethod: detectAuthMethod(fbUser),
     coins: 0,
     winningCoins: 0,
     totalCoinsEarned: 0,
@@ -1344,6 +1358,7 @@ async function ensureUserProfileInternal(
     totalKills: 0,
     rewardsEarned: 0,
     loginCount: 0,
+    sessionStatus: 'online',
     importanceNotice: true,
     dailyStreak: 0,
     spinsUsedToday: 0,
@@ -1422,12 +1437,14 @@ export async function updateFullUserProfile(
   const cleanLast = payload.lastName.trim().slice(0, 40);
   const fullName = (`${cleanFirst} ${cleanLast}`.trim() || payload.ign.trim() || 'Player').slice(0, 80);
   const cleanIgn = payload.ign.trim().slice(0, 60);
+  const cleanMobile = payload.mobile.trim().slice(0, 20);
   try {
     await updateDoc(doc(db, 'users', uid), {
       name: fullName,
       firstName: cleanFirst,
       lastName: cleanLast,
-      mobile: payload.mobile.trim().slice(0, 20),
+      mobile: cleanMobile,
+      registeredPhone: cleanMobile,
       ign: cleanIgn,
       ffuid: payload.ffuid.trim().slice(0, 20),
       updatedAt: serverTimestamp(),
@@ -1436,6 +1453,14 @@ export async function updateFullUserProfile(
       ign: cleanIgn,
       updatedAt: serverTimestamp(),
     }).catch(() => {});
+    void recordUserActivity({
+      userId: uid,
+      username: cleanIgn || fullName,
+      email: auth.currentUser?.email || `${uid}@player.agbattle`,
+      eventType: 'profile_updated',
+      title: 'Profile Updated',
+      details: `Updated IGN (${cleanIgn})${cleanMobile ? ' & contact phone' : ''}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1447,6 +1472,14 @@ export async function updateImportanceNotice(uid: string, enabled: boolean): Pro
     await updateDoc(doc(db, 'users', uid), {
       importanceNotice: enabled,
       updatedAt: serverTimestamp(),
+    });
+    void recordUserActivity({
+      userId: uid,
+      username: auth.currentUser?.displayName || 'Player',
+      email: auth.currentUser?.email || `${uid}@player.agbattle`,
+      eventType: 'settings_changed',
+      title: 'Notification Preference Changed',
+      details: `Importance notices turned ${enabled ? 'ON' : 'OFF'}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -1468,12 +1501,69 @@ export async function changePlayerPassword(
   const credential = EmailAuthProvider.credential(user.email, currentPassword);
   await reauthenticateWithCredential(user, credential);
   await updatePassword(user, newPassword);
+  await updateDoc(doc(db, 'users', user.uid), {
+    forcePasswordReset: false,
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+  void recordUserActivity({
+    userId: user.uid,
+    username: user.displayName || user.email.split('@')[0] || 'Player',
+    email: user.email,
+    eventType: 'password_changed',
+    title: 'Password Updated',
+    details: 'User completed password update via security verification',
+  });
 }
 
-export async function deleteMyPlayerAccount(user: User): Promise<void> {
+export async function confirmForcedPasswordResetViaEmail(user: User): Promise<void> {
+  await sendPasswordResetEmail(auth, (user.email || '').trim());
+  await updateDoc(doc(db, 'users', user.uid), {
+    passwordResetRequestedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+}
+
+export async function deleteMyPlayerAccount(
+  user: User,
+  profile?: UserProfile | null,
+  sessionId?: string
+): Promise<void> {
   const uid = user.uid;
+  const nowMs = Date.now();
+  const safeUsername = (profile?.username || profile?.ign || user.displayName || 'Player').slice(0, 60);
+  const safeEmail = (profile?.email || user.email || `${uid}@player.agbattle`).slice(0, 120);
+
+  await updateDoc(doc(db, 'users', uid), {
+    accountStatus: 'deleted',
+    deletedAtMs: nowMs,
+    banned: true,
+    banReason: 'Account deleted by user',
+    sessionStatus: 'logged_out',
+    lastLogoutAtMs: nowMs,
+    lastSeenMs: nowMs,
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+
+  if (sessionId) {
+    await updateDoc(doc(db, 'userSessions', sessionId), {
+      status: 'logged_out',
+      endedAtMs: nowMs,
+      note: 'User deleted account',
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }
+
+  await recordUserActivity({
+    userId: uid,
+    username: safeUsername,
+    email: safeEmail,
+    eventType: 'account_deleted',
+    title: 'Account Deleted by User',
+    details: 'Player confirmed permanent account deletion; status marked Deleted for audit compliance.',
+    sessionId,
+  });
+
   await deleteDoc(doc(db, 'leaderboard', uid)).catch(() => {});
-  await deleteDoc(doc(db, 'users', uid)).catch(() => {});
   await deleteUser(user);
 }
 
@@ -1812,6 +1902,15 @@ async function executeDailyRewardClaim(params: {
         // Ignore non-fatal leaderboard sync failure
       }
     })();
+
+    void recordUserActivity({
+      userId: activeUid,
+      username: playerIgn,
+      email: auth.currentUser?.email || `${activeUid}@player.agbattle`,
+      eventType: 'coins_received',
+      title: resolvedParams.label,
+      details: `+${amount} AG coins credited (${resolvedParams.type})`,
+    });
 
     return amount;
   } catch (error) {
@@ -2168,6 +2267,14 @@ export async function joinTournamentSlot(
         // Ignore optional leaderboard sync errors
       }
     })();
+    void recordUserActivity({
+      userId: user.uid,
+      username: user.ign || user.name || 'Player',
+      email: user.email,
+      eventType: 'tournament_joined',
+      title: `Joined ${tournament.title}`,
+      details: `Booked Slot #${slotNumber} · Entry fee ${tournament.fee} AG coins`,
+    });
   } catch (error) {
     if (
       error instanceof Error &&
@@ -2236,6 +2343,14 @@ export async function submitUtrPayment(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    void recordUserActivity({
+      userId: user.uid,
+      username: user.ign || user.name || 'Player',
+      email: user.email,
+      eventType: 'wallet_deposit',
+      title: 'Wallet Top-up Requested',
+      details: `Submitted Rs. ${amount} UPI deposit (UTR: ${cleanUtr})`,
+    });
   } catch (error) {
     if (
       error instanceof Error &&
@@ -2262,12 +2377,15 @@ export async function createTournament(input: {
   version: TournamentVersion;
   slots: number;
   banner: string;
+  card_image_url?: string;
+  match_banner_url?: string;
   rules?: string;
   status?: 'upcoming' | 'open';
 }): Promise<void> {
   try {
     const ref = doc(collection(db, 'tournaments'));
     const shortId = `#${Math.floor(1000 + Math.random() * 9000)}`;
+    const matchBanner = input.match_banner_url !== undefined ? input.match_banner_url : input.banner;
     await setDoc(ref, {
       title: input.title.trim().slice(0, 100),
       mode: input.mode,
@@ -2280,7 +2398,9 @@ export async function createTournament(input: {
       version: input.version,
       slots: Math.min(100, Math.max(2, input.slots)),
       filledSlots: 0,
-      banner: input.banner,
+      banner: matchBanner,
+      ...(input.card_image_url !== undefined ? { card_image_url: input.card_image_url } : {}),
+      ...(matchBanner !== undefined ? { match_banner_url: matchBanner } : {}),
       rules: (input.rules || '').trim().slice(0, 1000),
       shortId,
       status: input.status === 'upcoming' ? 'upcoming' : 'open',
@@ -2307,11 +2427,15 @@ export async function updateTournamentDetails(
     slots: number;
     status: TournamentStatus;
     banner: string;
+    card_image_url?: string;
+    match_banner_url?: string;
   }
 ): Promise<void> {
   const path = `tournaments/${tournamentId}`;
   try {
-    await updateDoc(doc(db, 'tournaments', tournamentId), {
+    const matchBanner =
+      updates.match_banner_url !== undefined ? updates.match_banner_url : updates.banner;
+    const payload: Record<string, unknown> = {
       title: updates.title.trim().slice(0, 100),
       mode: updates.mode,
       map: updates.map.trim().slice(0, 60),
@@ -2323,9 +2447,16 @@ export async function updateTournamentDetails(
       version: updates.version ?? 'TPP',
       slots: Math.min(100, Math.max(2, updates.slots)),
       status: updates.status,
-      banner: updates.banner,
+      banner: matchBanner,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.card_image_url !== undefined) {
+      payload.card_image_url = updates.card_image_url;
+    }
+    if (updates.match_banner_url !== undefined) {
+      payload.match_banner_url = updates.match_banner_url;
+    }
+    await updateDoc(doc(db, 'tournaments', tournamentId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2545,16 +2676,75 @@ export async function toggleBanPlayer(user: UserProfile): Promise<void> {
 }
 
 export async function saveModeBanner(mode: TournamentMode, imageUrl: string): Promise<void> {
+  await saveModeBannerImage(mode, 'card', imageUrl);
+}
+
+export async function saveModeBannerImage(
+  mode: TournamentMode,
+  slot: 'card' | 'match',
+  url: string
+): Promise<void> {
   const id = modeToBannerId(mode);
   const path = `modeBanners/${id}`;
   try {
-    await setDoc(doc(db, 'modeBanners', id), {
+    const payload: Record<string, unknown> = {
       mode,
-      imageUrl,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (slot === 'card') {
+      payload.card_image_url = url;
+      payload.imageUrl = url;
+    } else {
+      payload.match_banner_url = url;
+    }
+    await setDoc(doc(db, 'modeBanners', id), payload, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function restoreModeBannerDefault(
+  mode: TournamentMode,
+  slot: 'card' | 'match'
+): Promise<void> {
+  const id = modeToBannerId(mode);
+  const path = `modeBanners/${id}`;
+  try {
+    const payload: Record<string, unknown> = {
+      mode,
+      updatedAt: serverTimestamp(),
+    };
+    if (slot === 'card') {
+      payload.card_image_url = '';
+      payload.imageUrl = '';
+    } else {
+      payload.match_banner_url = '';
+    }
+    await setDoc(doc(db, 'modeBanners', id), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveTournamentImage(
+  tournamentId: string,
+  slot: 'card' | 'match',
+  url: string
+): Promise<void> {
+  const path = `tournaments/${tournamentId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (slot === 'card') {
+      payload.card_image_url = url;
+    } else {
+      payload.match_banner_url = url;
+      payload.banner = url;
+    }
+    await updateDoc(doc(db, 'tournaments', tournamentId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -2680,6 +2870,14 @@ export async function submitWithdrawalRequest(
     await auth.currentUser?.getIdToken().catch(() => {});
     try {
       await executeWithdrawalTx();
+      void recordUserActivity({
+        userId: activeUid,
+        username: user.ign || user.name || 'Player',
+        email: user.email,
+        eventType: 'withdrawal_requested',
+        title: 'Withdrawal Requested',
+        details: `Requested Rs. ${cleanAmountRs} (${coinsRequested} Win AG) via ${method.toUpperCase()}`,
+      });
     } catch (firstErr) {
       const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       if (msg.toLowerCase().includes('permission')) {
@@ -2788,29 +2986,45 @@ export async function deleteAnnouncementItem(id: string): Promise<void> {
   }
 }
 
-/* ==================== DEVICE TELEMETRY & LOGIN TRACKING ==================== */
+/* ==================== DEVICE TELEMETRY, IP GEO & SESSION TRACKING ==================== */
 
 export interface DeviceTelemetry {
   deviceType: string;
+  deviceModel: string;
   osName: string;
+  browserName: string;
   appVersion: string;
   approxRegion: string;
+  ipAddress: string;
+  geoCountry: string;
+  geoState: string;
+  geoCity: string;
+  isp: string;
   deviceSignature: string;
 }
+
+let cachedServerContext: { data: Partial<DeviceTelemetry>; fetchedAtMs: number } | null = null;
 
 export function collectDeviceTelemetry(appVersion = '2.4.0'): DeviceTelemetry {
   if (typeof navigator === 'undefined') {
     return {
       deviceType: 'Unknown',
+      deviceModel: 'Unknown',
       osName: 'Unknown',
+      browserName: 'Unknown',
       appVersion,
       approxRegion: 'Unknown',
+      ipAddress: 'Unknown',
+      geoCountry: 'Unknown',
+      geoState: 'Unknown',
+      geoCity: 'Unknown',
+      isp: 'Unknown',
       deviceSignature: 'server',
     };
   }
   const ua = navigator.userAgent || '';
-  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   const isTablet = /iPad|Tablet/i.test(ua);
+  const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
   const deviceType = isTablet ? 'Tablet' : isMobile ? 'Mobile' : 'Desktop';
 
   let osName = 'Web';
@@ -2819,6 +3033,24 @@ export function collectDeviceTelemetry(appVersion = '2.4.0'): DeviceTelemetry {
   else if (/Windows/i.test(ua)) osName = 'Windows';
   else if (/Mac OS X/i.test(ua)) osName = 'macOS';
   else if (/Linux/i.test(ua)) osName = 'Linux';
+
+  let browserName = 'Browser';
+  if (/; wv\)/i.test(ua)) browserName = 'Android WebView';
+  else if (/Edg/i.test(ua)) browserName = 'Edge';
+  else if (/Firefox/i.test(ua)) browserName = 'Firefox';
+  else if (/Chrome/i.test(ua)) browserName = 'Chrome';
+  else if (/Safari/i.test(ua)) browserName = 'Safari';
+
+  const androidModelMatch = ua.match(/Android[^;)]*;\s*([^;)]+?)(?:\s+Build\/|;|\))/i);
+  const deviceModel =
+    androidModelMatch?.[1]?.trim().slice(0, 60) ||
+    (/iPhone/i.test(ua)
+      ? 'Apple iPhone'
+      : /iPad/i.test(ua)
+      ? 'Apple iPad'
+      : deviceType === 'Desktop'
+      ? 'Desktop Browser'
+      : deviceType);
 
   let tz = 'UTC';
   try {
@@ -2843,30 +3075,109 @@ export function collectDeviceTelemetry(appVersion = '2.4.0'): DeviceTelemetry {
 
   return {
     deviceType: deviceType.slice(0, 40),
+    deviceModel: deviceModel.slice(0, 60),
     osName: osName.slice(0, 40),
+    browserName: browserName.slice(0, 40),
     appVersion: appVersion.slice(0, 32),
     approxRegion,
+    ipAddress: cachedServerContext?.data.ipAddress || 'Pending',
+    geoCountry: cachedServerContext?.data.geoCountry || 'Unknown',
+    geoState: cachedServerContext?.data.geoState || 'Unknown',
+    geoCity: cachedServerContext?.data.geoCity || 'Unknown',
+    isp: cachedServerContext?.data.isp || 'Unknown',
     deviceSignature,
   };
 }
 
-export function detectAuthMethod(user: User): 'google' | 'email' | 'facebook' | 'discord' {
+export async function fetchClientSessionContext(
+  fbUser: User,
+  appVersion = '2.4.0'
+): Promise<DeviceTelemetry> {
+  const localTel = collectDeviceTelemetry(appVersion);
+  if (cachedServerContext && Date.now() - cachedServerContext.fetchedAtMs < 15 * 60_000) {
+    return { ...localTel, ...cachedServerContext.data };
+  }
+  try {
+    const idToken = await fbUser.getIdToken();
+    const res = await fetch('/api/session/client-context', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (res.ok) {
+      const serverData = (await res.json()) as Partial<DeviceTelemetry>;
+      cachedServerContext = { data: serverData, fetchedAtMs: Date.now() };
+      const cityState = [serverData.geoCity, serverData.geoState, serverData.geoCountry]
+        .filter((v) => v && v !== 'Unknown' && v !== 'Localhost' && v !== 'Private')
+        .join(', ');
+      return {
+        ...localTel,
+        ...serverData,
+        approxRegion: (cityState || localTel.approxRegion).slice(0, 80),
+      };
+    }
+  } catch {
+    // Non-blocking fallback to local telemetry
+  }
+  return localTel;
+}
+
+export function detectAuthMethod(user: User): AuthMethod {
   const providers = user.providerData.map((p) => p.providerId);
   if (providers.includes('google.com')) return 'google';
+  if (providers.includes('phone')) return 'phone';
   if (providers.includes('facebook.com')) return 'facebook';
   if (providers.some((p) => p.includes('discord'))) return 'discord';
   return 'email';
+}
+
+export async function recordUserActivity(input: {
+  userId: string;
+  username: string;
+  email: string;
+  eventType: UserActivityEventType;
+  title: string;
+  details: string;
+  sessionId?: string;
+  ipAddress?: string;
+  geoLocation?: string;
+  deviceInfo?: string;
+}): Promise<void> {
+  if (!input.userId) return;
+  try {
+    const nowMs = Date.now();
+    await setDoc(doc(collection(db, 'userActivityLogs')), {
+      userId: input.userId.slice(0, 128),
+      username: (input.username || 'Player').slice(0, 60),
+      email: (input.email || `${input.userId}@player.agbattle`).slice(0, 120),
+      eventType: input.eventType,
+      title: input.title.trim().slice(0, 100),
+      details: input.details.trim().slice(0, 400),
+      ...(input.sessionId ? { sessionId: input.sessionId.slice(0, 128) } : {}),
+      ...(input.ipAddress ? { ipAddress: input.ipAddress.slice(0, 64) } : {}),
+      ...(input.geoLocation ? { geoLocation: input.geoLocation.slice(0, 120) } : {}),
+      ...(input.deviceInfo ? { deviceInfo: input.deviceInfo.slice(0, 120) } : {}),
+      timestampMs: nowMs,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking audit log
+  }
 }
 
 export async function recordLoginSuccess(
   fbUser: User,
   profile: UserProfile,
   appVersion = '2.4.0'
-): Promise<void> {
-  const tel = collectDeviceTelemetry(appVersion);
+): Promise<string> {
+  const nowMs = Date.now();
+  const sessionId = `sess_${fbUser.uid.slice(0, 10)}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+  const tel = await fetchClientSessionContext(fbUser, appVersion);
   const prevSig = profile.deviceSignature || '';
   const multiDevice = Boolean(prevSig && prevSig !== tel.deviceSignature);
-  const nowMs = Date.now();
+  const authMethod = detectAuthMethod(fbUser);
+  const phoneNumber = (profile.mobile || profile.registeredPhone || fbUser.phoneNumber || '')
+    .trim()
+    .slice(0, 20);
+
   const safeUsername = (profile.username || profile.ign || profile.name || 'Player')
     .trim()
     .slice(0, 60) || 'Player';
@@ -2874,15 +3185,33 @@ export async function recordLoginSuccess(
     .trim()
     .slice(0, 120);
 
+  const geoSummary = [tel.geoCity, tel.geoState, tel.geoCountry]
+    .filter((v) => v && v !== 'Unknown')
+    .join(', ');
+  const deviceSummary = `${tel.deviceModel} · ${tel.osName} · ${tel.browserName}`.slice(0, 120);
+
   try {
     const userPayload: Record<string, unknown> = {
       loginCount: Math.max(0, Number(profile.loginCount) || 0) + 1,
       lastLoginAtMs: nowMs,
       lastSeenMs: nowMs,
+      lastActiveAtMs: nowMs,
+      currentSessionId: sessionId,
+      currentSessionStartMs: nowMs,
+      sessionStatus: 'online',
+      authMethod,
+      ...(phoneNumber ? { registeredPhone: phoneNumber } : {}),
       deviceType: tel.deviceType,
+      deviceModel: tel.deviceModel,
       osName: tel.osName,
+      browserName: tel.browserName,
       appVersion: tel.appVersion,
       approxRegion: tel.approxRegion,
+      ipAddress: tel.ipAddress,
+      geoCountry: tel.geoCountry,
+      geoState: tel.geoState,
+      geoCity: tel.geoCity,
+      isp: tel.isp,
       deviceSignature: tel.deviceSignature,
       updatedAt: serverTimestamp(),
     };
@@ -2892,39 +3221,160 @@ export async function recordLoginSuccess(
     }
     await updateDoc(doc(db, 'users', fbUser.uid), userPayload).catch(() => {});
 
+    await setDoc(doc(db, 'userSessions', sessionId), {
+      userId: fbUser.uid,
+      username: safeUsername,
+      email: safeEmail,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      method: authMethod,
+      status: 'online',
+      startedAtMs: nowMs,
+      lastHeartbeatMs: nowMs,
+      ipAddress: tel.ipAddress,
+      geoCountry: tel.geoCountry,
+      geoState: tel.geoState,
+      geoCity: tel.geoCity,
+      isp: tel.isp,
+      deviceType: tel.deviceType,
+      deviceModel: tel.deviceModel,
+      osName: tel.osName,
+      browserName: tel.browserName,
+      appVersion: tel.appVersion,
+      deviceSignature: tel.deviceSignature,
+      note: multiDevice ? `New device signature (${tel.deviceSignature})` : 'Active session',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
     const logRef = doc(collection(db, 'loginLogs'));
     await setDoc(logRef, {
       userId: fbUser.uid,
       username: safeUsername,
       email: safeEmail,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      eventType: 'login',
+      sessionId,
       status: 'success',
-      method: detectAuthMethod(fbUser),
+      method: authMethod,
       deviceType: tel.deviceType,
+      deviceModel: tel.deviceModel,
       osName: tel.osName,
+      browserName: tel.browserName,
       appVersion: tel.appVersion,
       approxRegion: tel.approxRegion,
+      ipAddress: tel.ipAddress,
+      geoCountry: tel.geoCountry,
+      geoState: tel.geoState,
+      geoCity: tel.geoCity,
+      isp: tel.isp,
       deviceSignature: tel.deviceSignature,
       suspicious: multiDevice,
       note: multiDevice ? `Multiple device login (${tel.deviceSignature})` : 'Normal sign-in',
       createdAt: serverTimestamp(),
     }).catch(() => {});
+
+    void recordUserActivity({
+      userId: fbUser.uid,
+      username: safeUsername,
+      email: safeEmail,
+      eventType: 'login_completed',
+      title: `Signed in via ${authMethod.toUpperCase()}`,
+      details: `${deviceSummary} · IP ${tel.ipAddress}${geoSummary ? ` (${geoSummary})` : ''}`,
+      sessionId,
+      ipAddress: tel.ipAddress,
+      geoLocation: geoSummary || tel.approxRegion,
+      deviceInfo: deviceSummary,
+    });
   } catch {
     // Non-blocking telemetry
   }
+  return sessionId;
 }
 
-export async function updateOnlinePresence(uid: string): Promise<void> {
+export async function recordBlockedLoginAttempt(
+  fbUser: User,
+  profile: UserProfile,
+  reason: string,
+  appVersion = '2.4.0'
+): Promise<void> {
+  const tel = await fetchClientSessionContext(fbUser, appVersion);
+  const authMethod = detectAuthMethod(fbUser);
+  const safeUsername = (profile.username || profile.ign || profile.name || 'Player')
+    .trim()
+    .slice(0, 60) || 'Player';
+  const safeEmail = (profile.email || fbUser.email || `${fbUser.uid}@player.agbattle`)
+    .trim()
+    .slice(0, 120);
+  const phoneNumber = (profile.mobile || profile.registeredPhone || '').trim().slice(0, 20);
+
+  await setDoc(doc(collection(db, 'loginLogs')), {
+    userId: fbUser.uid,
+    username: safeUsername,
+    email: safeEmail,
+    ...(phoneNumber ? { phoneNumber } : {}),
+    eventType: 'failed_login',
+    status: 'failed',
+    method: authMethod,
+    deviceType: tel.deviceType,
+    deviceModel: tel.deviceModel,
+    osName: tel.osName,
+    browserName: tel.browserName,
+    appVersion: tel.appVersion,
+    approxRegion: tel.approxRegion,
+    ipAddress: tel.ipAddress,
+    geoCountry: tel.geoCountry,
+    geoState: tel.geoState,
+    geoCity: tel.geoCity,
+    isp: tel.isp,
+    deviceSignature: tel.deviceSignature,
+    suspicious: true,
+    note: reason.slice(0, 200),
+    createdAt: serverTimestamp(),
+  }).catch(() => {});
+
+  void recordUserActivity({
+    userId: fbUser.uid,
+    username: safeUsername,
+    email: safeEmail,
+    eventType: 'login_failed',
+    title: 'Blocked Login Attempt',
+    details: reason.slice(0, 350),
+    ipAddress: tel.ipAddress,
+    geoLocation: [tel.geoCity, tel.geoState, tel.geoCountry].filter(Boolean).join(', '),
+    deviceInfo: `${tel.deviceModel} · ${tel.osName}`,
+  });
+}
+
+export async function updateOnlinePresence(
+  uid: string,
+  sessionId?: string | null,
+  isForeground = true
+): Promise<void> {
   if (!uid) return;
+  const nowMs = Date.now();
+  const nextStatus: SessionStatus = isForeground ? 'online' : 'idle';
   await updateDoc(doc(db, 'users', uid), {
-    lastSeenMs: Date.now(),
+    lastSeenMs: nowMs,
+    ...(isForeground ? { lastActiveAtMs: nowMs } : {}),
+    sessionStatus: nextStatus,
     updatedAt: serverTimestamp(),
   }).catch(() => {});
+
+  if (sessionId) {
+    await updateDoc(doc(db, 'userSessions', sessionId), {
+      lastHeartbeatMs: nowMs,
+      status: nextStatus,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }
 }
 
 export async function recordLogoutEvent(
   uid: string,
   profile: UserProfile | null,
-  sessionStartMs: number
+  sessionStartMs: number,
+  sessionId?: string | null,
+  endStatus: 'logged_out' | 'expired' | 'revoked' = 'logged_out'
 ): Promise<void> {
   if (!uid) return;
   const nowMs = Date.now();
@@ -2932,8 +3382,25 @@ export async function recordLogoutEvent(
   await updateDoc(doc(db, 'users', uid), {
     lastLogoutAtMs: nowMs,
     lastSeenMs: nowMs,
+    sessionStatus: endStatus,
     updatedAt: serverTimestamp(),
   }).catch(() => {});
+
+  if (sessionId) {
+    await updateDoc(doc(db, 'userSessions', sessionId), {
+      status: endStatus,
+      endedAtMs: nowMs,
+      lastHeartbeatMs: nowMs,
+      durationSec,
+      note:
+        endStatus === 'revoked'
+          ? 'Session revoked by admin'
+          : endStatus === 'expired'
+          ? 'Session expired due to inactivity'
+          : `Signed out cleanly (${durationSec}s)`,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }
 
   if (profile) {
     const tel = collectDeviceTelemetry(profile.appVersion || '2.4.0');
@@ -2941,22 +3408,95 @@ export async function recordLogoutEvent(
       .trim()
       .slice(0, 60) || 'Player';
     const safeEmail = (profile.email || `${uid}@player.agbattle`).trim().slice(0, 120);
+    const phoneNumber = (profile.mobile || profile.registeredPhone || '').trim().slice(0, 20);
+    const authMethod: AuthMethod = profile.authMethod || 'email';
     await setDoc(doc(collection(db, 'loginLogs')), {
       userId: uid,
       username: safeUsername,
       email: safeEmail,
+      ...(phoneNumber ? { phoneNumber } : {}),
+      eventType:
+        endStatus === 'revoked'
+          ? 'session_revoked'
+          : endStatus === 'expired'
+          ? 'session_expired'
+          : 'logout',
+      ...(sessionId ? { sessionId } : {}),
       status: 'success',
-      method: 'email',
+      method: authMethod,
       deviceType: tel.deviceType,
-      osName: tel.osName,
+      deviceModel: profile.deviceModel || tel.deviceModel,
+      osName: profile.osName || tel.osName,
+      browserName: profile.browserName || tel.browserName,
       appVersion: tel.appVersion,
-      approxRegion: tel.approxRegion,
+      approxRegion: profile.approxRegion || tel.approxRegion,
+      ipAddress: profile.ipAddress || tel.ipAddress,
+      geoCountry: profile.geoCountry || tel.geoCountry,
+      geoState: profile.geoState || tel.geoState,
+      geoCity: profile.geoCity || tel.geoCity,
+      isp: profile.isp || tel.isp,
       deviceSignature: tel.deviceSignature,
+      logoutAtMs: nowMs,
       sessionDurationSec: durationSec,
-      suspicious: false,
-      note: `Session ended (${durationSec}s)`,
+      suspicious: endStatus === 'revoked',
+      note:
+        endStatus === 'revoked'
+          ? `Admin revoked session (${durationSec}s)`
+          : endStatus === 'expired'
+          ? `Session expired (${durationSec}s)`
+          : `Session ended (${durationSec}s)`,
       createdAt: serverTimestamp(),
     }).catch(() => {});
+
+    void recordUserActivity({
+      userId: uid,
+      username: safeUsername,
+      email: safeEmail,
+      eventType:
+        endStatus === 'revoked'
+          ? 'session_revoked'
+          : endStatus === 'expired'
+          ? 'session_expired'
+          : 'logout_completed',
+      title:
+        endStatus === 'revoked'
+          ? 'Session Revoked'
+          : endStatus === 'expired'
+          ? 'Session Expired'
+          : 'Signed Out',
+      details: `Session ended after ${Math.floor(durationSec / 60)}m ${durationSec % 60}s`,
+      sessionId: sessionId || undefined,
+    });
+  }
+}
+
+export async function updateCameraSessionState(
+  uid: string,
+  profile: UserProfile | null,
+  active: boolean,
+  purpose = 'Optional Tournament Identity Check'
+): Promise<void> {
+  if (!uid) return;
+  const nowMs = Date.now();
+  await updateDoc(doc(db, 'users', uid), {
+    cameraConsentGranted: true,
+    cameraSessionActive: active,
+    cameraConsentPurpose: purpose.slice(0, 100),
+    cameraLastActiveAtMs: nowMs,
+    updatedAt: serverTimestamp(),
+  }).catch(() => {});
+
+  if (profile) {
+    void recordUserActivity({
+      userId: uid,
+      username: profile.username || profile.ign || profile.name || 'Player',
+      email: profile.email,
+      eventType: active ? 'camera_started' : 'camera_stopped',
+      title: active ? 'Camera Check Started' : 'Camera Check Stopped',
+      details: active
+        ? `User explicitly consented to local camera preview (${purpose})`
+        : 'User stopped camera access and released hardware stream',
+    });
   }
 }
 

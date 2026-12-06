@@ -61,6 +61,8 @@ import {
   SupportTicket,
   SupportTicketCategory,
   SupportTicketStatus,
+  UserActivityEvent,
+  UserSessionRecord,
 } from '../types/ag';
 import { formatFirestoreTime } from '../utils/imageUtils';
 
@@ -85,9 +87,19 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
         if (iso !== dateFilter) return false;
       }
       if (q) {
-        const match = [l.userId, l.username, l.email, l.deviceSignature, l.approxRegion].some((f) =>
-          String(f || '').toLowerCase().includes(q)
-        );
+        const match = [
+          l.userId,
+          l.username,
+          l.email,
+          l.phoneNumber,
+          l.ipAddress,
+          l.geoCity,
+          l.geoCountry,
+          l.deviceModel,
+          l.browserName,
+          l.deviceSignature,
+          l.approxRegion,
+        ].some((f) => String(f || '').toLowerCase().includes(q));
         if (!match) return false;
       }
       return true;
@@ -100,7 +112,7 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
         <div>
           <h2 className="text-base font-extrabold text-white">User Login &amp; Device Activity</h2>
           <p className="text-xs text-[#94a3b8]">
-            Monitor login timestamps, auth method, session duration, OS/app version, approximate region, and multi-device alerts.
+            Monitor login &amp; logout timestamps, auth method, phone/email, IP address, country/state/city/ISP, device model, browser/WebView, and multi-device alerts.
           </p>
         </div>
 
@@ -110,7 +122,7 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
             <input
               className="ag-input pl-9 text-xs"
               style={{ marginTop: 0 }}
-              placeholder="Filter UID, username, email, device..."
+              placeholder="Filter UID, username, email, phone, IP, city..."
               value={userSearch}
               onChange={(e) => setUserSearch(e.target.value)}
             />
@@ -130,7 +142,7 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
           >
             <option value="all">All Events ({loginLogs.length})</option>
             <option value="success">Successful Logins</option>
-            <option value="failed">Failed Attempts</option>
+            <option value="failed">Failed / Blocked Attempts</option>
             <option value="suspicious">Suspicious / Multi-Device</option>
           </select>
         </div>
@@ -158,6 +170,11 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
                   <span className="px-2 py-0.5 rounded bg-[#152447] text-[10px] font-bold uppercase text-sky-300">
                     {l.method}
                   </span>
+                  {l.eventType ? (
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-bold uppercase text-slate-300">
+                      {l.eventType}
+                    </span>
+                  ) : null}
                   {l.suspicious ? (
                     <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-extrabold inline-flex items-center gap-1">
                       <AlertTriangle className="w-3 h-3" />
@@ -166,18 +183,25 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
                   ) : null}
                 </div>
                 <p className="text-xs text-[#94a3b8] font-mono truncate">
-                  {l.email} · UID: {l.userId}
+                  {l.email} {l.phoneNumber ? `· Phone: ${l.phoneNumber}` : ''} · UID: {l.userId}
                 </p>
                 <p className="text-[11px] text-[#cbd5e1] font-mono">
                   <Smartphone className="w-3 h-3 inline mr-1 text-[#38bdf8]" />
-                  {l.deviceType} · {l.osName} · v{l.appVersion} · {l.approxRegion || 'Unknown'} ·{' '}
-                  {l.deviceSignature}
+                  {l.deviceModel || l.deviceType} · {l.osName} · {l.browserName || 'Browser'} · v{l.appVersion}
+                </p>
+                <p className="text-[11px] text-[#7d8db0] font-mono">
+                  IP: {l.ipAddress || '—'} · {[l.geoCity, l.geoState, l.geoCountry].filter(Boolean).join(', ') || l.approxRegion || 'Unknown'} {l.isp ? `· ISP: ${l.isp}` : ''}
                 </p>
                 {l.note ? <p className="text-[11px] text-[#7d8db0]">{l.note}</p> : null}
               </div>
 
               <div className="text-right font-mono text-xs shrink-0">
                 <div className="text-white font-bold">{formatFirestoreTime(l.createdAt)}</div>
+                {l.logoutAtMs ? (
+                  <div className="text-[11px] text-[#94a3b8] mt-0.5">
+                    Logout: {new Date(l.logoutAtMs).toLocaleTimeString('en-IN')}
+                  </div>
+                ) : null}
                 {l.sessionDurationSec !== undefined ? (
                   <div className="text-[11px] text-sky-300 mt-0.5">
                     Duration: {Math.floor(l.sessionDurationSec / 60)}m {l.sessionDurationSec % 60}s
@@ -191,6 +215,209 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
             No login activity records match these filters.
           </div>
         )}
+      </div>
+    </main>
+  );
+}
+
+/* ==================== 1B. REAL-TIME USER MONITORING & ACTIVITY VIEW ==================== */
+
+export function UserMonitoringView({
+  players,
+  userSessions,
+  userActivityLogs,
+  onInspectUser,
+  onRevokeSessions,
+}: {
+  players: AdminSafeUser[];
+  userSessions: UserSessionRecord[];
+  userActivityLogs: UserActivityEvent[];
+  onInspectUser: (u: AdminSafeUser) => void;
+  onRevokeSessions: (u: AdminSafeUser) => Promise<void>;
+}) {
+  const [search, setSearch] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const stats = useMemo(() => {
+    let online = 0;
+    let idle = 0;
+    let offlineExpired = 0;
+    let deactivatedDeleted = 0;
+    players.forEach((p) => {
+      if (p.accountStatus === 'deactivated' || p.accountStatus === 'deleted') {
+        deactivatedDeleted += 1;
+        return;
+      }
+      const fresh = Boolean(p.lastSeenMs && nowMs - p.lastSeenMs <= 90_000);
+      if (fresh && p.sessionStatus === 'online') online += 1;
+      else if (fresh && p.sessionStatus === 'idle') idle += 1;
+      else offlineExpired += 1;
+    });
+    return { online, idle, offlineExpired, deactivatedDeleted };
+  }, [players, nowMs]);
+
+  const q = search.trim().toLowerCase();
+  const filteredSessions = useMemo(
+    () =>
+      userSessions
+        .filter((s) =>
+          !q
+            ? true
+            : [s.userId, s.username, s.email, s.phoneNumber, s.ipAddress, s.geoCity, s.deviceModel].some(
+                (v) => String(v || '').toLowerCase().includes(q)
+              )
+        )
+        .slice(0, 60),
+    [userSessions, q]
+  );
+
+  const filteredActivities = useMemo(
+    () =>
+      userActivityLogs
+        .filter((a) =>
+          !q
+            ? true
+            : [a.userId, a.username, a.email, a.title, a.details, a.ipAddress].some((v) =>
+                String(v || '').toLowerCase().includes(q)
+              )
+        )
+        .slice(0, 80),
+    [userActivityLogs, q]
+  );
+
+  return (
+    <main className="space-y-4">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="ag-card">
+          <p className="text-[11px] uppercase tracking-wider text-[#7d8db0] font-bold">Online Now</p>
+          <p className="text-2xl font-black text-emerald-400 mt-1 tabular-nums">{stats.online}</p>
+        </div>
+        <div className="ag-card">
+          <p className="text-[11px] uppercase tracking-wider text-[#7d8db0] font-bold">Background / Idle</p>
+          <p className="text-2xl font-black text-amber-300 mt-1 tabular-nums">{stats.idle}</p>
+        </div>
+        <div className="ag-card">
+          <p className="text-[11px] uppercase tracking-wider text-[#7d8db0] font-bold">Offline / Expired</p>
+          <p className="text-2xl font-black text-slate-300 mt-1 tabular-nums">{stats.offlineExpired}</p>
+        </div>
+        <div className="ag-card">
+          <p className="text-[11px] uppercase tracking-wider text-[#7d8db0] font-bold">Deactivated / Deleted</p>
+          <p className="text-2xl font-black text-rose-400 mt-1 tabular-nums">{stats.deactivatedDeleted}</p>
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[#7d8db0] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            className="ag-input pl-9 text-xs"
+            style={{ marginTop: 0 }}
+            placeholder="Filter sessions & activity by UID, username, email, phone, IP, city, or event..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+          <h3 className="text-sm font-extrabold text-white">
+            Active &amp; Recent Sessions ({filteredSessions.length})
+          </h3>
+          <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
+            {filteredSessions.length > 0 ? (
+              filteredSessions.map((s) => {
+                const matchedUser = players.find((p) => p.uid === s.userId);
+                const fresh = nowMs - s.lastHeartbeatMs <= 90_000;
+                const displayState =
+                  s.status === 'logged_out' || s.status === 'revoked'
+                    ? s.status.toUpperCase()
+                    : fresh
+                    ? s.status.toUpperCase()
+                    : 'EXPIRED';
+                return (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-[#1a2e5a] bg-[#081024] p-3 flex items-start justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => matchedUser && onInspectUser(matchedUser)}
+                          className="font-extrabold text-white hover:text-[#38bdf8] truncate"
+                        >
+                          {s.username}
+                        </button>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[9.5px] font-extrabold ${
+                            displayState === 'ONLINE'
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : displayState === 'IDLE'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {displayState}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-[#94a3b8] truncate">
+                        {s.deviceModel || s.deviceType} · {s.osName} · {s.browserName}
+                      </p>
+                      <p className="text-[10.5px] font-mono text-[#7d8db0] truncate">
+                        IP: {s.ipAddress || '—'} · {[s.geoCity, s.geoCountry].filter(Boolean).join(', ') || '—'}
+                      </p>
+                    </div>
+                    {matchedUser && (displayState === 'ONLINE' || displayState === 'IDLE') ? (
+                      <button
+                        type="button"
+                        onClick={() => void onRevokeSessions(matchedUser)}
+                        className="ag-btn sm bad shrink-0"
+                      >
+                        Force Logout
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <p className="text-xs text-[#7d8db0]">No session telemetry recorded yet.</p>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+          <h3 className="text-sm font-extrabold text-white">
+            Live User Activity Feed ({filteredActivities.length})
+          </h3>
+          <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
+            {filteredActivities.length > 0 ? (
+              filteredActivities.map((a) => (
+                <div
+                  key={a.id}
+                  className="rounded-xl border border-[#1a2e5a] bg-[#081024] p-3 text-xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold text-white truncate">
+                      {a.username} · <span className="text-[#38bdf8]">{a.title}</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-[#7d8db0] shrink-0">
+                      {new Date(a.timestampMs).toLocaleTimeString('en-IN')}
+                    </span>
+                  </div>
+                  <p className="text-[#cbd5e1]">{a.details}</p>
+                </div>
+              ))
+            ) : (
+              <p className="text-xs text-[#7d8db0]">No user activity events recorded yet.</p>
+            )}
+          </div>
+        </div>
       </div>
     </main>
   );

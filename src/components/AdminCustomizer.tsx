@@ -2,6 +2,7 @@ import {
   Coins,
   FileText,
   Globe,
+  Image as ImageIcon,
   Layers,
   Palette,
   RotateCcw,
@@ -36,9 +37,11 @@ import {
 import { FEATURED_CATEGORIES, PaymentSettings, PublicSettings } from '../types/ag';
 import { readCompressedImage } from '../utils/imageUtils';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
+import { SocialMediaBannerManager } from './AdminBannerManager';
 
 type CustomizeSubTab =
   | 'brand'
+  | 'banners'
   | 'modules'
   | 'economy'
   | 'wallet'
@@ -76,6 +79,7 @@ export function AdminCustomizer({
 
   const subTabs: { id: CustomizeSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'brand', label: 'Brand & Home', icon: <Palette className="w-4 h-4" /> },
+    { id: 'banners', label: 'Social Banners', icon: <ImageIcon className="w-4 h-4" /> },
     { id: 'modules', label: 'Modules (A–Z)', icon: <Layers className="w-4 h-4" /> },
     { id: 'economy', label: 'Earn & Spin', icon: <Coins className="w-4 h-4" /> },
     { id: 'wallet', label: 'Wallet & Payouts', icon: <Wallet className="w-4 h-4" /> },
@@ -471,6 +475,17 @@ export function AdminCustomizer({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 1B. SOCIAL MEDIA BANNER MANAGEMENT */}
+      {subTab === 'banners' && (
+        <SocialMediaBannerManager
+          setDraft={setDraft}
+          setSetDraft={setSetDraft}
+          upiDraft={upiDraft}
+          paySet={paySet}
+          showToast={showToast}
+        />
       )}
 
       {/* 2. MODULES (A-Z FEATURE SWITCHES) */}

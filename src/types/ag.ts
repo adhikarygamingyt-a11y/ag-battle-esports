@@ -38,7 +38,16 @@ export type TournamentMatchType = 'Solo' | 'Duo' | 'Squad';
 export type TournamentVersion = 'TPP' | 'FPP';
 export type PaymentStatus = 'pending' | 'approved' | 'rejected' | 'refunded';
 
-export type AccountStatus = 'active' | 'suspended' | 'banned' | 'restricted';
+export type AccountStatus =
+  | 'active'
+  | 'suspended'
+  | 'banned'
+  | 'restricted'
+  | 'deactivated'
+  | 'deleted';
+
+export type AuthMethod = 'google' | 'email' | 'phone' | 'facebook' | 'discord';
+export type SessionStatus = 'online' | 'idle' | 'logged_out' | 'expired' | 'revoked';
 
 export type AdminRole =
   | 'super_admin'
@@ -126,6 +135,12 @@ export interface PublicSettings {
   minSupportedVersion?: string;
   updateNoticeText?: string;
   adminIdleTimeoutMinutes?: number;
+  whatsappBannerUrl?: string;
+  whatsappBannerEnabled?: boolean;
+  instagramBannerUrl?: string;
+  instagramBannerEnabled?: boolean;
+  youtubeBannerUrl?: string;
+  youtubeBannerEnabled?: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -137,7 +152,9 @@ export interface PaymentSettings {
 export interface ModeBanner {
   id: string;
   mode: string;
-  imageUrl: string;
+  imageUrl?: string;
+  card_image_url?: string;
+  match_banner_url?: string;
   updatedAt?: Timestamp;
 }
 
@@ -148,11 +165,12 @@ export interface UserProfile {
   lastName?: string;
   username?: string;
   photoUrl?: string;
-  /** Stored only for owner self-edit compatibility; NEVER exposed or read in Admin Panel. */
   mobile?: string;
+  registeredPhone?: string;
   ign: string;
   ffuid: string;
   email: string;
+  authMethod?: AuthMethod;
   coins: number;
   winningCoins?: number;
   totalCoinsEarned?: number;
@@ -164,6 +182,10 @@ export interface UserProfile {
   banUntilMs?: number;
   bannedBy?: string;
   sessionRevokedAtMs?: number;
+  forcePasswordReset?: boolean;
+  passwordResetRequestedAtMs?: number;
+  deactivatedAtMs?: number;
+  deletedAtMs?: number;
   refCode: string;
   refBy: string;
   lastRefClaimId: string;
@@ -175,13 +197,28 @@ export interface UserProfile {
   lastLoginAtMs?: number;
   lastLogoutAtMs?: number;
   lastSeenMs?: number;
+  lastActiveAtMs?: number;
+  currentSessionId?: string;
+  currentSessionStartMs?: number;
+  sessionStatus?: SessionStatus;
   deviceType?: string;
+  deviceModel?: string;
   osName?: string;
+  browserName?: string;
   appVersion?: string;
   approxRegion?: string;
+  ipAddress?: string;
+  geoCountry?: string;
+  geoState?: string;
+  geoCity?: string;
+  isp?: string;
   deviceSignature?: string;
   suspiciousFlag?: boolean;
   suspiciousReason?: string;
+  cameraConsentGranted?: boolean;
+  cameraSessionActive?: boolean;
+  cameraConsentPurpose?: string;
+  cameraLastActiveAtMs?: number;
   importanceNotice?: boolean;
   dailyStreak?: number;
   lastDailyLoginDate?: string;
@@ -202,8 +239,8 @@ export interface UserProfile {
   updatedAt?: Timestamp;
 }
 
-/** Sanitized user type for Admin Panel — guaranteed free of personal phone numbers or credentials. */
-export type AdminSafeUser = Omit<UserProfile, 'mobile'>;
+/** Authorized admin projection — never includes plaintext passwords or private Gmail inbox contents. */
+export type AdminSafeUser = UserProfile;
 
 export interface RewardLog {
   id: string;
@@ -248,6 +285,8 @@ export interface Tournament {
   filledSlots: number;
   time: string;
   banner: string;
+  card_image_url?: string;
+  match_banner_url?: string;
   rules?: string;
   shortId?: string;
   status: TournamentStatus;
@@ -347,16 +386,94 @@ export interface LoginActivityLog {
   userId: string;
   username: string;
   email: string;
+  phoneNumber?: string;
+  eventType?: 'login' | 'failed_login' | 'logout' | 'session_expired' | 'session_revoked';
+  sessionId?: string;
   status: 'success' | 'failed';
-  method: 'google' | 'email' | 'facebook' | 'discord';
+  method: AuthMethod;
   deviceType: string;
+  deviceModel?: string;
   osName: string;
+  browserName?: string;
   appVersion: string;
   approxRegion: string;
+  ipAddress?: string;
+  geoCountry?: string;
+  geoState?: string;
+  geoCity?: string;
+  isp?: string;
   deviceSignature: string;
+  logoutAtMs?: number;
   sessionDurationSec?: number;
   suspicious?: boolean;
   note?: string;
+  createdAt?: Timestamp;
+}
+
+export interface UserSessionRecord {
+  id: string;
+  userId: string;
+  username: string;
+  email: string;
+  phoneNumber?: string;
+  method: AuthMethod;
+  status: SessionStatus;
+  startedAtMs: number;
+  lastHeartbeatMs: number;
+  endedAtMs?: number;
+  durationSec?: number;
+  ipAddress?: string;
+  geoCountry?: string;
+  geoState?: string;
+  geoCity?: string;
+  isp?: string;
+  deviceType: string;
+  deviceModel?: string;
+  osName: string;
+  browserName?: string;
+  appVersion: string;
+  deviceSignature: string;
+  note?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type UserActivityEventType =
+  | 'app_opened'
+  | 'login_completed'
+  | 'login_failed'
+  | 'logout_completed'
+  | 'session_expired'
+  | 'session_revoked'
+  | 'tournament_joined'
+  | 'match_completed'
+  | 'wallet_deposit'
+  | 'withdrawal_requested'
+  | 'coins_received'
+  | 'coins_spent'
+  | 'profile_updated'
+  | 'settings_changed'
+  | 'password_reset_requested'
+  | 'password_changed'
+  | 'account_deactivated'
+  | 'account_deleted'
+  | 'account_restored'
+  | 'camera_started'
+  | 'camera_stopped';
+
+export interface UserActivityEvent {
+  id: string;
+  userId: string;
+  username: string;
+  email: string;
+  eventType: UserActivityEventType;
+  title: string;
+  details: string;
+  sessionId?: string;
+  ipAddress?: string;
+  geoLocation?: string;
+  deviceInfo?: string;
+  timestampMs: number;
   createdAt?: Timestamp;
 }
 
@@ -392,7 +509,7 @@ export interface BanHistoryLog {
   id: string;
   userId: string;
   username: string;
-  action: 'ban' | 'suspend' | 'restrict' | 'unban';
+  action: 'ban' | 'suspend' | 'restrict' | 'unban' | 'deactivate' | 'delete' | 'restore';
   durationHours?: number;
   expiresAtMs?: number;
   reason: string;
@@ -468,7 +585,8 @@ export type AdminLogCategory =
   | 'rbac'
   | 'support'
   | 'notification'
-  | 'settings';
+  | 'settings'
+  | 'security';
 
 export interface AdminActivityLog {
   id: string;

@@ -8,7 +8,7 @@ import {
   ShieldBan,
   ShieldCheck,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { detectSuspiciousClusters, exportSafePlayersCsv } from '../services/adminManagementService';
 import { AccountStatus, AdminSafeUser } from '../types/ag';
 
@@ -16,8 +16,10 @@ export type UserListFilter =
   | 'all'
   | 'active'
   | 'banned_suspended'
+  | 'deactivated_deleted'
   | 'recent'
   | 'online'
+  | 'expired_offline'
   | 'high_coins'
   | 'joined_tournaments'
   | 'suspicious_duplicate';
@@ -31,7 +33,7 @@ interface AdminUsersPanelProps {
   showToast: (msg: string) => void;
 }
 
-const ONLINE_WINDOW_MS = 120_000;
+const ONLINE_WINDOW_MS = 90_000;
 const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
 
 export function formatAccountStatusBadge(u: AdminSafeUser): {
@@ -40,6 +42,20 @@ export function formatAccountStatusBadge(u: AdminSafeUser): {
   classes: string;
 } {
   const raw = u.accountStatus || (u.banned ? 'banned' : 'active');
+  if (raw === 'deleted') {
+    return {
+      status: 'deleted',
+      label: 'Deleted',
+      classes: 'bg-rose-950/80 text-rose-300 border-rose-500/50',
+    };
+  }
+  if (raw === 'deactivated') {
+    return {
+      status: 'deactivated',
+      label: 'Deactivated',
+      classes: 'bg-slate-800 text-slate-300 border-slate-600',
+    };
+  }
   if (raw === 'banned') {
     return {
       status: 'banned',
@@ -78,12 +94,21 @@ export function AdminUsersPanel({
 }: AdminUsersPanelProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<UserListFilter>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const clusters = useMemo(() => detectSuspiciousClusters(players), [players]);
-  const nowMs = Date.now();
 
   const isUserOnline = (u: AdminSafeUser) =>
-    !u.banned && Boolean(u.lastSeenMs && nowMs - u.lastSeenMs <= ONLINE_WINDOW_MS);
+    !u.banned &&
+    u.accountStatus !== 'deactivated' &&
+    u.accountStatus !== 'deleted' &&
+    (u.sessionStatus === 'online' || !u.sessionStatus) &&
+    Boolean(u.lastSeenMs && nowMs - u.lastSeenMs <= ONLINE_WINDOW_MS);
 
   const isUserSuspicious = (u: AdminSafeUser) =>
     Boolean(u.suspiciousFlag) ||
@@ -95,9 +120,18 @@ export function AdminUsersPanel({
     return players
       .filter((u) => {
         if (q) {
-          const matchesSearch = [u.uid, u.username, u.name, u.email, u.ffuid, u.ign].some((field) =>
-            String(field || '').toLowerCase().includes(q)
-          );
+          const matchesSearch = [
+            u.uid,
+            u.username,
+            u.name,
+            u.email,
+            u.ffuid,
+            u.ign,
+            u.registeredPhone,
+            u.mobile,
+            u.ipAddress,
+            u.geoCity,
+          ].some((field) => String(field || '').toLowerCase().includes(q));
           if (!matchesSearch) return false;
         }
         const status = u.accountStatus || (u.banned ? 'banned' : 'active');
@@ -105,10 +139,14 @@ export function AdminUsersPanel({
         if (filter === 'banned_suspended') {
           return u.banned || status === 'banned' || status === 'suspended' || status === 'restricted';
         }
+        if (filter === 'deactivated_deleted') {
+          return status === 'deactivated' || status === 'deleted';
+        }
         if (filter === 'recent') {
           return Boolean(u.createdAt && nowMs - u.createdAt.toMillis() <= SEVEN_DAYS_MS);
         }
         if (filter === 'online') return isUserOnline(u);
+        if (filter === 'expired_offline') return !isUserOnline(u);
         if (filter === 'high_coins') return (u.coins || 0) >= 500;
         if (filter === 'joined_tournaments') {
           return joinedUserIds.has(u.uid) || (u.matchesPlayed || 0) > 0;
@@ -126,10 +164,12 @@ export function AdminUsersPanel({
     { id: 'all', label: `All (${players.length})` },
     { id: 'active', label: 'Active' },
     { id: 'online', label: 'Online Now' },
+    { id: 'expired_offline', label: 'Offline / Expired' },
     { id: 'recent', label: 'Recently Registered' },
     { id: 'high_coins', label: 'High Coin Balance' },
     { id: 'joined_tournaments', label: 'Tournament Players' },
-    { id: 'banned_suspended', label: 'Banned / Restricted' },
+    { id: 'banned_suspended', label: 'Banned / Suspended' },
+    { id: 'deactivated_deleted', label: 'Deactivated / Deleted' },
     { id: 'suspicious_duplicate', label: 'Suspicious / Duplicates' },
   ];
 
@@ -142,7 +182,7 @@ export function AdminUsersPanel({
             <input
               className="ag-input pl-10"
               style={{ marginTop: 0 }}
-              placeholder="Search UID, @username, full name, Gmail/email, FF UID, or IGN..."
+              placeholder="Search UID, @username, name, Gmail/email, phone number, FF UID, or IGN..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -151,7 +191,7 @@ export function AdminUsersPanel({
             type="button"
             onClick={() => {
               exportSafePlayersCsv(filteredPlayers);
-              showToast(`Exported ${filteredPlayers.length} sanitized players (no phone numbers)`);
+              showToast(`Exported ${filteredPlayers.length} monitored player records`);
             }}
             className="h-10 px-3.5 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-xs font-extrabold text-white inline-flex items-center gap-2 shrink-0 whitespace-nowrap"
           >
@@ -180,7 +220,7 @@ export function AdminUsersPanel({
         <p className="text-[11px] text-[#7d8db0] flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>
-            Privacy Mode Active: Personal phone numbers and account credentials are hidden from admin views and exports.
+            Security Policy: Passwords, payment PINs, and private Gmail inboxes are never readable by administrators.
           </span>
         </p>
       </div>
@@ -265,20 +305,25 @@ export function AdminUsersPanel({
                   <div className="rounded-xl bg-[#070d1f] border border-[#17274d] p-2.5 text-[11px] space-y-1 text-[#94a3b8] font-mono">
                     <div className="truncate text-[#cbd5e1]">{u.email}</div>
                     <div className="flex items-center justify-between gap-2">
-                      <span>FF UID: {u.ffuid || 'Not set'}</span>
+                      <span>Phone: {u.registeredPhone || u.mobile || 'Not provided'}</span>
                       <span>Logins: {u.loginCount || 0}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[10px] text-[#7d8db0]">
-                      <span>UID: {u.uid.slice(0, 12)}...</span>
                       <span>
-                        {u.lastLoginAtMs
-                          ? new Date(u.lastLoginAtMs).toLocaleDateString('en-IN', {
+                        FF UID: {u.ffuid || 'Not set'} ·{' '}
+                        {u.geoCity && u.geoCity !== 'Unknown'
+                          ? `${u.geoCity}, ${u.geoCountry || ''}`
+                          : u.deviceModel || 'Web'}
+                      </span>
+                      <span>
+                        {u.lastSeenMs
+                          ? new Date(u.lastSeenMs).toLocaleDateString('en-IN', {
                               day: '2-digit',
                               month: 'short',
                               hour: '2-digit',
                               minute: '2-digit',
                             })
-                          : 'No recent login'}
+                          : 'No activity'}
                       </span>
                     </div>
                   </div>
@@ -291,7 +336,7 @@ export function AdminUsersPanel({
                     className="flex-1 h-9 px-3 rounded-xl bg-[#162752] hover:bg-[#1e356e] text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>Inspect (11 Tabs)</span>
+                    <span>Inspect Profile</span>
                   </button>
                   {canManageCoins ? (
                     <button
