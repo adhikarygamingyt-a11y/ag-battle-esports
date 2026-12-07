@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { detectSuspiciousClusters, exportSafePlayersCsv } from '../services/adminManagementService';
 import { AccountStatus, AdminSafeUser } from '../types/ag';
+import { formatRelativeTimeAgo } from '../utils/imageUtils';
 
 export type UserListFilter =
   | 'all'
@@ -315,14 +316,14 @@ export function AdminUsersPanel({
                           ? `${u.geoCity}, ${u.geoCountry || ''}`
                           : u.deviceModel || 'Web'}
                       </span>
-                      <span>
+                      <span title={u.lastSeenMs ? new Date(u.lastSeenMs).toLocaleString('en-IN') : ''}>
                         {u.lastSeenMs
-                          ? new Date(u.lastSeenMs).toLocaleDateString('en-IN', {
+                          ? `${formatRelativeTimeAgo(u.lastSeenMs, nowMs)} (${new Date(u.lastSeenMs).toLocaleDateString('en-IN', {
                               day: '2-digit',
                               month: 'short',
                               hour: '2-digit',
                               minute: '2-digit',
-                            })
+                            })})`
                           : 'No activity'}
                       </span>
                     </div>

@@ -40,7 +40,6 @@ import { DEFAULT_LOGO_URL } from '../firebase';
 import { formatFirestoreTime, readCompressedImage } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
 import { CameraConsentModal } from './CameraConsentModal';
-import { GmailWorkspacePanel } from './GmailWorkspacePanel';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import {
   AnnouncementsView,
@@ -86,7 +85,6 @@ export type AccountSubView =
   | 'stats'
   | 'leaderboard'
   | 'refer'
-  | 'gmail'
   | 'support'
   | 'announcements'
   | 'about'
@@ -1108,27 +1106,6 @@ export function AccountViews({
     );
   }
 
-  /* ==================== SUBVIEW: GMAIL INBOX & SUPPORT MAIL ==================== */
-  if (subView === 'gmail') {
-    const resolvedSupport =
-      !pubSet.supportEmail || isAdminEmail(pubSet.supportEmail)
-        ? DEFAULT_SUPPORT_EMAIL
-        : pubSet.supportEmail;
-    return (
-      <div className="pb-8">
-        <GmailWorkspacePanel
-          title="Gmail Inbox"
-          subtitle="Read & send emails with your Google account"
-          defaultToEmail={resolvedSupport}
-          defaultSubject={`${pubSet.appName} Support Inquiry (${profile.ign || profile.name})`}
-          mode="player"
-          onBack={() => setSubView('menu')}
-          showToast={showToast}
-        />
-      </div>
-    );
-  }
-
   /* ==================== SUBVIEW: SUPPORT CENTER ==================== */
   if (subView === 'support') {
     return (
@@ -1137,7 +1114,6 @@ export function AccountViews({
         profile={profile}
         myTickets={mySupportTickets}
         onBack={() => setSubView('menu')}
-        onOpenGmail={() => setSubView('gmail')}
         onCopy={copyText}
         showToast={showToast}
       />
@@ -1378,11 +1354,6 @@ export function AccountViews({
           </p>
           <div className="space-y-2.5">
             {[
-              {
-                label: 'Gmail Inbox',
-                icon: <Mail className="w-4 h-4 text-rose-500" />,
-                onClick: () => setSubView('gmail'),
-              },
               {
                 label: 'Contact Us',
                 icon: <Headphones className="w-4 h-4 text-[#0ea5e9]" />,

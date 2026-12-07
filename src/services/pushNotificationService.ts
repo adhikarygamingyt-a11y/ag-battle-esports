@@ -467,6 +467,60 @@ export function markNotificationDelivered(uid: string, notifId: string): void {
   writeSeenSet(uid, seen);
 }
 
+const READ_IDS_KEY_PREFIX = 'ag_notif_read_';
+const ACTIVITY_FEED_KEY_PREFIX = 'ag_activity_feed_';
+
+export interface StoredActivityAlert {
+  id: string;
+  title: string;
+  body: string;
+  senderLabel: string;
+  timestampMs: number;
+  kind: 'room' | 'wallet' | 'reward' | 'support' | 'tournament' | 'announcement' | 'push';
+  destination: 'contests' | 'wallet' | 'support' | 'announcements';
+  url?: string;
+  category?: string;
+}
+
+export function loadReadNotificationIds(uid: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(`${READ_IDS_KEY_PREFIX}${uid}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveReadNotificationIds(uid: string, ids: Set<string>): void {
+  try {
+    const trimmed = Array.from(ids).slice(-200);
+    localStorage.setItem(`${READ_IDS_KEY_PREFIX}${uid}`, JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function loadStoredActivityAlerts(uid: string): StoredActivityAlert[] {
+  try {
+    const raw = localStorage.getItem(`${ACTIVITY_FEED_KEY_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StoredActivityAlert[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoredActivityAlerts(uid: string, items: StoredActivityAlert[]): void {
+  try {
+    localStorage.setItem(`${ACTIVITY_FEED_KEY_PREFIX}${uid}`, JSON.stringify(items.slice(0, 40)));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 export async function initFcmForegroundIfConfigured(
   firebaseApp: FirebaseApp,
   onForegroundMessage: (payload: {

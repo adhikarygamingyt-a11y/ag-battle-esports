@@ -1,5 +1,4 @@
 import {
-  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -60,7 +59,6 @@ import {
 import { AdminUserDetailModal, UserDetailTab } from '../components/AdminUserDetailModal';
 import { AdminUsersPanel } from '../components/AdminUsersPanel';
 import { BrandHeader } from '../components/BrandHeader';
-import { GmailWorkspacePanel } from '../components/GmailWorkspacePanel';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { RedeemCodePhoto, UpiMethodPhoto } from '../components/PaymentMethodArtwork';
 import { ToastBar } from '../components/ToastBar';
@@ -70,7 +68,6 @@ import {
   googleProvider,
   handleFirestoreError,
   OperationType,
-  setGmailAccessToken,
 } from '../firebase';
 import {
   AdminActorMeta,
@@ -621,11 +618,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const handleGoogleSignIn = async () => {
     setBusyAuth(true);
     try {
-      const res = await signInWithPopup(auth, googleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(res);
-      if (credential?.accessToken) {
-        setGmailAccessToken(credential.accessToken);
-      }
+      await signInWithPopup(auth, googleProvider);
     } catch (err) {
       showToast(formatAuthError(err));
     } finally {
@@ -649,7 +642,6 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   };
 
   const handleLogout = async () => {
-    setGmailAccessToken(null);
     await signOut(auth);
   };
 
@@ -1355,7 +1347,6 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       badge: pendingSupportCount,
       perm: 'support',
     },
-    { id: 'gmail', label: 'Gmail Inbox', icon: <Mail className="w-4 h-4 shrink-0" />, perm: 'support' },
     { id: 'push', label: 'Push Alerts', icon: <Bell className="w-4 h-4 shrink-0" />, perm: 'notifications' },
     { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'notifications' },
     { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
@@ -2576,18 +2567,6 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         {/* SUPPORT TICKETS & CHEAT REPORTS TAB */}
         {atab === 'support' && (
           <SupportManagementView tickets={supportTickets} actor={actorMeta} showToast={showToast} />
-        )}
-
-        {/* GMAIL INBOX TAB */}
-        {atab === 'gmail' && (
-          <main>
-            <GmailWorkspacePanel
-              title="AG BATTLE Gmail Console"
-              subtitle="Read player support emails, compose announcements, and manage drafts via Google Gmail"
-              mode="admin"
-              showToast={showToast}
-            />
-          </main>
         )}
 
         {/* TARGETED PUSH NOTIFICATIONS TAB */}

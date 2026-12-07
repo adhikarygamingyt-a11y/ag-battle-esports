@@ -1,5 +1,4 @@
 import {
-  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -9,6 +8,7 @@ import {
   collection,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   query,
   where,
@@ -37,9 +37,16 @@ import { AgCoinIcon } from '../components/AgCoinIcon';
 import { AuthPortal } from '../components/AuthPortal';
 import { BrandHeader } from '../components/BrandHeader';
 import { EarnSubView, EarnViews } from '../components/EarnViews';
+import {
+  HeadsUpAlertItem,
+  HeadsUpKind,
+  HeadsUpNotificationBanner,
+  playNotificationCue,
+} from '../components/HeadsUpNotificationBanner';
 import { HomeBannerCarousel } from '../components/HomeBannerCarousel';
 import { LoginSplashAnimation } from '../components/LoginSplashAnimation';
 import { MatchBrowser, MatchFilterTab } from '../components/MatchBrowser';
+import { ActivityFeedItem, NotificationActivitySheet } from '../components/NotificationActivitySheet';
 import { PlayStoreBannerAd } from '../components/PlayStoreAdCard';
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
 import { ToastBar } from '../components/ToastBar';
@@ -53,7 +60,6 @@ import {
   googleProvider,
   handleFirestoreError,
   OperationType,
-  setGmailAccessToken,
 } from '../firebase';
 import { loadMyAdminGrant } from '../services/adminManagementService';
 import {
@@ -63,6 +69,7 @@ import {
   DEFAULT_PUBLIC_SETTINGS,
   DEFAULT_TOURNAMENT_RULES,
   ensureUserProfile,
+  expireUserCoinsIfDue,
   fetchTournamentCredentials,
   formatAuthError,
   isAdminEmail,
@@ -72,6 +79,7 @@ import {
   recordBlockedLoginAttempt,
   recordLoginSuccess,
   recordLogoutEvent,
+  recordUserActivity,
   registerPlayerWithEmail,
   resolvePublicSettings,
   updateOnlinePresence,
@@ -87,17 +95,23 @@ import {
   initFcmForegroundIfConfigured,
   isNotificationRelevantToUser,
   isPushSupported,
+  loadReadNotificationIds,
+  loadStoredActivityAlerts,
   markNotificationBaselineInitialized,
   markNotificationDelivered,
   markPushPromptDismissed,
   requestPushPermission,
   resolvePushDestination,
+  saveReadNotificationIds,
+  saveStoredActivityAlerts,
+  StoredActivityAlert,
   syncRawPushSubscription,
   unsubscribeDevicePush,
 } from '../services/pushNotificationService';
 import {
   AnnouncementItem,
   AppNotification,
+  CoinTransaction,
   LeaderboardEntry,
   ModeBanner,
   PaymentRequest,
@@ -153,20 +167,27 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [rewardLogs, setRewardLogs] = useState<RewardLog[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
 
-  // Push Notification State
+  // Push & In-App Mobile Heads-Up Notification State
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermission()
   );
   const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
   const handledInitialDestRef = useRef(false);
-  const [headsUpNotif, setHeadsUpNotif] = useState<{
-    id: string;
-    title: string;
-    body: string;
-    timeLabel: string;
-    url?: string;
-    category?: string;
-  } | null>(null);
+  const [headsUpQueue, setHeadsUpQueue] = useState<HeadsUpAlertItem[]>([]);
+  const [activitySheetOpen, setActivitySheetOpen] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
+  const [liveActivityAlerts, setLiveActivityAlerts] = useState<StoredActivityAlert[]>([]);
+  const [myCoinTxs, setMyCoinTxs] = useState<CoinTransaction[]>([]);
+  const [notifClockMs, setNotifClockMs] = useState(() => Date.now());
+
+  const paymentsStatusRef = useRef<Map<string, string> | null>(null);
+  const withdrawalsStatusRef = useRef<Map<string, string> | null>(null);
+  const ticketsStateRef = useRef<Map<string, { status: string; replyText: string }> | null>(null);
+  const announcementsIdsRef = useRef<Set<string> | null>(null);
+  const coinTxIdsRef = useRef<Set<string> | null>(null);
+  const credsSnapshotRef = useRef<Record<string, string>>({});
+  const tournamentsRef = useRef<Tournament[]>([]);
+  tournamentsRef.current = tournaments;
 
   // Navigation state
   const [bottomTab, setBottomTab] = useState<BottomTab>('home');
@@ -195,8 +216,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
   // Modals
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
-  const [noticeModalOpen, setNoticeModalOpen] = useState(false);
-  const [noticeSeen, setNoticeSeen] = useState(false);
 
   // Slot picker modal state
   const [slotModalTournament, setSlotModalTournament] = useState<Tournament | null>(null);
@@ -319,6 +338,23 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             } else {
               void recordLoginSuccess(user, ensured, pubData.appVersion || '2.4.0').then((sid) => {
                 sessionIdRef.current = sid;
+                try {
+                  const guardKey = `ag_app_open_logged_${user.uid}`;
+                  if (!window.sessionStorage.getItem(guardKey)) {
+                    window.sessionStorage.setItem(guardKey, '1');
+                    void recordUserActivity({
+                      userId: user.uid,
+                      username: ensured.username || ensured.ign || ensured.name || 'Player',
+                      email: ensured.email || user.email || `${user.uid}@player.agbattle`,
+                      eventType: 'app_opened',
+                      title: 'Opened AG BATTLE',
+                      details: `App launched (v${pubData.appVersion || '2.4.0'})`,
+                      sessionId: sid,
+                    });
+                  }
+                } catch {
+                  // Ignore sessionStorage restrictions
+                }
               });
             }
           }
@@ -552,6 +588,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       (error) => handleFirestoreError(error, OperationType.LIST, 'supportTickets')
     );
 
+    const unsubCoinTxs = onSnapshot(
+      query(collection(db, 'coinTransactions'), where('userId', '==', fbUser.uid), limit(15)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<CoinTransaction, 'id'>) }))
+          .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+        setMyCoinTxs(list);
+      },
+      (err) => {
+        console.warn('Coin transactions listener:', err);
+      }
+    );
+
     const presenceInterval = window.setInterval(() => {
       const visible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
       void updateOnlinePresence(fbUser.uid, sessionIdRef.current, visible);
@@ -560,6 +609,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const onVisibilityChange = () => {
       const visible = document.visibilityState === 'visible';
       void updateOnlinePresence(fbUser.uid, sessionIdRef.current, visible);
+      if (visible) {
+        void expireUserCoinsIfDue(fbUser.uid);
+      }
     };
     const onPageHide = () => {
       void updateOnlinePresence(fbUser.uid, sessionIdRef.current, false);
@@ -584,8 +636,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       unsubSharedNotifs();
       unsubPersonalNotifs();
       unsubSupportTickets();
+      unsubCoinTxs();
     };
   }, [authReady, fbUser, hasProfile, showToast]);
+
+  // Silent 24-hour AG Coins automatic reset (zero visible UI timer or countdown)
+  useEffect(() => {
+    const uid = fbUser?.uid;
+    const expiresAtMs = Number(profile?.coinExpiresAtMs) || 0;
+    if (!uid || expiresAtMs <= 0) return undefined;
+
+    const delayMs = expiresAtMs + 1000 - Date.now();
+    if (delayMs <= 0) {
+      void expireUserCoinsIfDue(uid);
+      return undefined;
+    }
+
+    const timerId = window.setTimeout(() => {
+      void expireUserCoinsIfDue(uid);
+    }, delayMs);
+
+    return () => window.clearTimeout(timerId);
+  }, [fbUser?.uid, profile?.coinExpiresAtMs]);
 
   const refreshMyRegistrations = useCallback(async () => {
     if (!fbUser || tournaments.length === 0) {
@@ -711,10 +783,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     setBusyAuth(true);
     try {
       const res = await signInWithPopup(auth, googleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(res);
-      if (credential?.accessToken) {
-        setGmailAccessToken(credential.accessToken);
-      }
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
         await syncSignedInUser(res.user);
@@ -773,7 +841,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       await recordLogoutEvent(fbUser.uid, profile, sessionStartRef.current, sessionIdRef.current, 'logged_out');
       sessionIdRef.current = undefined;
     }
-    setGmailAccessToken(null);
     await signOut(auth);
     setProfile(null);
     setAuthError(null);
@@ -861,10 +928,24 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     [myRegistrations]
   );
 
+  const markItemRead = useCallback(
+    (id: string) => {
+      const uid = profile?.uid;
+      if (!uid) return;
+      setReadNotifIds((prev) => {
+        if (prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.add(id);
+        saveReadNotificationIds(uid, next);
+        return next;
+      });
+    },
+    [profile?.uid]
+  );
+
   const navigateToPushDestination = useCallback(
     (input?: { url?: string; destination?: string; category?: string }) => {
       const dest = resolvePushDestination(input);
-      setNoticeSeen(true);
       if (dest === 'contests') {
         setMatchView({
           open: true,
@@ -889,6 +970,99 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     },
     []
   );
+
+  const pushHeadsUpAlert = useCallback(
+    (
+      input: {
+        id: string;
+        title: string;
+        body: string;
+        senderLabel: string;
+        kind: HeadsUpKind;
+        destination: 'contests' | 'wallet' | 'support' | 'announcements';
+        url?: string;
+        category?: string;
+        timestampMs?: number;
+      },
+      options?: { showBanner?: boolean; recordFeed?: boolean }
+    ) => {
+      const uid = profile?.uid;
+      const showBanner = options?.showBanner !== false && profile?.importanceNotice !== false;
+      const recordFeed = options?.recordFeed !== false;
+      const ts = input.timestampMs || Date.now();
+
+      if (recordFeed && uid) {
+        const entry: StoredActivityAlert = {
+          id: input.id,
+          title: input.title,
+          body: input.body,
+          senderLabel: input.senderLabel,
+          timestampMs: ts,
+          kind: input.kind,
+          destination: input.destination,
+          url: input.url,
+          category: input.category,
+        };
+        setLiveActivityAlerts((prev) => {
+          const deduped = [entry, ...prev.filter((item) => item.id !== entry.id)].slice(0, 40);
+          saveStoredActivityAlerts(uid, deduped);
+          return deduped;
+        });
+      }
+
+      if (showBanner) {
+        setHeadsUpQueue((prev) => {
+          if (prev.some((q) => q.id === input.id)) return prev;
+          playNotificationCue();
+          return [
+            ...prev,
+            {
+              id: input.id,
+              title: input.title,
+              body: input.body,
+              senderLabel: input.senderLabel,
+              timeLabel: 'now',
+              kind: input.kind,
+              url: input.url,
+              category: input.category,
+              destination: input.destination,
+            },
+          ];
+        });
+      }
+    },
+    [profile?.uid, profile?.importanceNotice]
+  );
+
+  // Hydrate / reset per-user notification state & run 15s clock tick for scheduled notifications
+  useEffect(() => {
+    const uid = profile?.uid;
+    paymentsStatusRef.current = null;
+    withdrawalsStatusRef.current = null;
+    ticketsStateRef.current = null;
+    announcementsIdsRef.current = null;
+    coinTxIdsRef.current = null;
+    credsSnapshotRef.current = {};
+    setHeadsUpQueue([]);
+
+    if (!uid) {
+      setReadNotifIds(new Set());
+      setLiveActivityAlerts([]);
+      setMyCoinTxs([]);
+      setActivitySheetOpen(false);
+      return undefined;
+    }
+
+    setReadNotifIds(loadReadNotificationIds(uid));
+    setLiveActivityAlerts(loadStoredActivityAlerts(uid));
+    setNotifClockMs(Date.now());
+
+    const clockId = window.setInterval(() => {
+      setNotifClockMs(Date.now());
+    }, 15_000);
+
+    return () => window.clearInterval(clockId);
+  }, [profile?.uid]);
 
   // Sync per-user prompt dismissal and handle notification launch query param (?dest=...)
   useEffect(() => {
@@ -918,18 +1092,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   useEffect(() => {
     if (!profile) return undefined;
     let unsubFcm = () => {};
+    const appName = pubSet.appName || 'AG BATTLE';
     void initFcmForegroundIfConfigured(app, (payload) => {
       const destUrl = payload.url || '/';
-      if (profile.importanceNotice !== false) {
-        setHeadsUpNotif({
-          id: payload.tag || `fcm_${Date.now()}`,
-          title: payload.title,
-          body: payload.body,
-          timeLabel: 'now',
-          url: destUrl,
-          category: payload.category,
-        });
-      }
+      const destination = resolvePushDestination({ url: destUrl, category: payload.category });
+      const kind: HeadsUpKind =
+        payload.category === 'tournament'
+          ? 'tournament'
+          : payload.category === 'reward'
+          ? 'reward'
+          : payload.category === 'announcement'
+          ? 'announcement'
+          : 'push';
+      pushHeadsUpAlert({
+        id: payload.tag || `fcm_${Date.now()}`,
+        title: payload.title,
+        body: payload.body,
+        senderLabel: `${appName} · Live Alert`,
+        kind,
+        destination,
+        url: destUrl,
+        category: payload.category,
+      });
       void deliverLocalOsNotification({
         title: payload.title,
         body: payload.body,
@@ -945,29 +1129,72 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       unsubFcm = fn;
     });
     return () => unsubFcm();
-  }, [profile?.uid, profile?.importanceNotice, pubSet.logoUrl, navigateToPushDestination]);
+  }, [
+    profile?.uid,
+    pubSet.appName,
+    pubSet.logoUrl,
+    pushHeadsUpAlert,
+    navigateToPushDestination,
+  ]);
 
+  // Deliver Firestore notifications (including scheduled ones firing on clock tick & recent <15m alerts on load)
   useEffect(() => {
     if (!profile || mergedNotifications.length === 0) return;
     const relevant = mergedNotifications.filter((n) =>
-      isNotificationRelevantToUser(n, profile, hasAnyRegistration)
+      isNotificationRelevantToUser(n, profile, hasAnyRegistration, notifClockMs)
     );
     if (relevant.length === 0) return;
 
     if (!hasInitializedNotificationBaseline(profile.uid)) {
-      markNotificationBaselineInitialized(
-        profile.uid,
-        relevant.map((n) => n.id)
-      );
-      return;
+      const recentCutoffMs = Date.now() - 15 * 60_000;
+      const oldIds = relevant
+        .filter((n) => (n.scheduledForMs || n.createdAt?.toMillis() || 0) < recentCutoffMs)
+        .map((n) => n.id);
+      markNotificationBaselineInitialized(profile.uid, oldIds);
+      if (oldIds.length === relevant.length) return;
     }
 
     const unseen = relevant.filter((n) => !hasDeliveredNotification(profile.uid, n.id));
     if (unseen.length === 0) return;
 
+    const appName = pubSet.appName || 'AG BATTLE';
     unseen.forEach((n) => {
       markNotificationDelivered(profile.uid, n.id);
       const destUrl = getDefaultPushDestinationUrl(n.category);
+      const destination = resolvePushDestination({ url: destUrl, category: n.category });
+      const kind: HeadsUpKind =
+        n.category === 'tournament'
+          ? 'tournament'
+          : n.category === 'reward'
+          ? 'reward'
+          : n.category === 'maintenance' || n.category === 'app_update'
+          ? 'announcement'
+          : 'push';
+      const senderSuffix =
+        n.category === 'tournament'
+          ? 'Match Alert'
+          : n.category === 'reward'
+          ? 'Rewards'
+          : n.category === 'app_update'
+          ? 'App Update'
+          : n.category === 'maintenance'
+          ? 'Notice'
+          : n.category === 'personal'
+          ? 'Personal Alert'
+          : 'Official';
+
+      pushHeadsUpAlert({
+        id: n.id,
+        title: n.title,
+        body: n.message,
+        senderLabel: `${appName} · ${senderSuffix}`,
+        kind,
+        destination,
+        url: destUrl,
+        category: n.category,
+        timestampMs: n.scheduledForMs || n.createdAt?.toMillis() || Date.now(),
+      });
+
       void deliverLocalOsNotification({
         title: n.title,
         body: n.message,
@@ -981,20 +1208,382 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         onTap: () => navigateToPushDestination({ url: destUrl, category: n.category }),
       });
     });
+  }, [
+    mergedNotifications,
+    profile,
+    hasAnyRegistration,
+    notifClockMs,
+    pubSet.appName,
+    pubSet.logoUrl,
+    pushHeadsUpAlert,
+    navigateToPushDestination,
+  ]);
 
-    const latest = unseen[0];
-    setNoticeSeen(false);
-    if (profile.importanceNotice !== false) {
-      setHeadsUpNotif({
-        id: latest.id,
-        title: latest.title,
-        body: latest.message,
-        timeLabel: 'now',
-        url: getDefaultPushDestinationUrl(latest.category),
-        category: latest.category,
-      });
+  // Live Room ID & Password listeners for joined active matches
+  const activeJoinedTournamentIdsKey = useMemo(
+    () =>
+      tournaments
+        .filter(
+          (t) =>
+            Boolean(myRegistrations[t.id]) &&
+            (t.status === 'upcoming' || t.status === 'open' || t.status === 'ongoing')
+        )
+        .map((t) => t.id)
+        .sort()
+        .join(','),
+    [tournaments, myRegistrations]
+  );
+
+  useEffect(() => {
+    if (!fbUser || !profile?.uid || !activeJoinedTournamentIdsKey) return undefined;
+    const ids = activeJoinedTournamentIdsKey.split(',').filter(Boolean);
+    const appName = pubSet.appName || 'AG BATTLE';
+    const unsubs = ids.map((tid) =>
+      onSnapshot(
+        doc(db, 'tournaments', tid, 'private', 'credentials'),
+        (snap) => {
+          const data = snap.exists() ? (snap.data() as TournamentCredentials) : null;
+          setMyCredentials((prev) => ({ ...prev, [tid]: data }));
+
+          const sig = data ? `${(data.room || '').trim()}::${(data.rpass || '').trim()}` : '';
+          const prevSig = credsSnapshotRef.current[tid];
+          credsSnapshotRef.current[tid] = sig;
+
+          if (!data?.room?.trim()) return;
+          const updatedMs = data.updatedAt?.toMillis() || 0;
+          const isRecentDrop = updatedMs > 0 && Date.now() - updatedMs < 10 * 60_000;
+          const isLiveUpdate = prevSig !== undefined && sig !== prevSig;
+          if (!isLiveUpdate && !(prevSig === undefined && isRecentDrop)) return;
+
+          const alertId = `room_${tid}_${updatedMs || sig}`;
+          if (hasDeliveredNotification(profile.uid, alertId)) return;
+          markNotificationDelivered(profile.uid, alertId);
+
+          const matchTitle =
+            tournamentsRef.current.find((t) => t.id === tid)?.title || 'Joined Tournament';
+          const title = `Room ID & Password Ready · ${matchTitle}`;
+          const body = `Room ID: ${data.room}${data.rpass ? ` · Pass: ${data.rpass}` : ''}`;
+
+          pushHeadsUpAlert({
+            id: alertId,
+            title,
+            body,
+            senderLabel: `${appName} · Room Alert`,
+            kind: 'room',
+            destination: 'contests',
+            url: '/?dest=contests',
+            category: 'tournament',
+          });
+          void deliverLocalOsNotification({
+            title,
+            body,
+            icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+            tag: alertId,
+            data: { url: '/?dest=contests', category: 'tournament' },
+            onTap: () => navigateToPushDestination({ destination: 'contests' }),
+          });
+        },
+        () => {
+          // Ignore transient permission errors if match/registration is removed
+        }
+      )
+    );
+
+    return () => {
+      unsubs.forEach((fn) => fn());
+    };
+  }, [
+    fbUser,
+    profile?.uid,
+    activeJoinedTournamentIdsKey,
+    pubSet.appName,
+    pubSet.logoUrl,
+    pushHeadsUpAlert,
+    navigateToPushDestination,
+  ]);
+
+  // Live activity diffing: Deposit approvals, rejections & refunds
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (paymentsStatusRef.current === null) {
+      const initMap = new Map<string, string>();
+      myPayments.forEach((p) => initMap.set(p.id, p.status));
+      paymentsStatusRef.current = initMap;
+      return;
     }
-  }, [mergedNotifications, profile, hasAnyRegistration, pubSet.logoUrl, navigateToPushDestination]);
+
+    const prevMap = paymentsStatusRef.current;
+    const nextMap = new Map<string, string>();
+    const appName = pubSet.appName || 'AG BATTLE';
+
+    myPayments.forEach((p) => {
+      nextMap.set(p.id, p.status);
+      const prevStatus = prevMap.get(p.id);
+      if (prevStatus === 'pending' && (p.status === 'approved' || p.status === 'rejected')) {
+        const alertId = `pay_${p.id}_${p.status}`;
+        if (!hasDeliveredNotification(profile.uid, alertId)) {
+          markNotificationDelivered(profile.uid, alertId);
+          const approved = p.status === 'approved';
+          const title = approved
+            ? `Deposit Approved · +${p.amount} AG Coins`
+            : `Deposit Rejected · ₹${p.amount}`;
+          const body = approved
+            ? `UTR ${p.utr || 'verified'} approved and credited to your wallet.`
+            : `Your deposit request (${p.utr || 'UTR'}) was rejected. Check Wallet or Support.`;
+
+          pushHeadsUpAlert({
+            id: alertId,
+            title,
+            body,
+            senderLabel: `${appName} · Wallet`,
+            kind: 'wallet',
+            destination: 'wallet',
+            url: '/?dest=wallet',
+            category: 'reward',
+          });
+          void deliverLocalOsNotification({
+            title,
+            body,
+            icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+            tag: alertId,
+            data: { url: '/?dest=wallet', category: 'reward' },
+            onTap: () => navigateToPushDestination({ destination: 'wallet' }),
+          });
+        }
+      } else if (prevStatus === undefined && p.refundReason && p.status === 'approved') {
+        const alertId = `refund_${p.id}`;
+        if (!hasDeliveredNotification(profile.uid, alertId)) {
+          markNotificationDelivered(profile.uid, alertId);
+          const title = `Match Fee Refunded · +${p.amount} Coins`;
+          pushHeadsUpAlert({
+            id: alertId,
+            title,
+            body: p.refundReason,
+            senderLabel: `${appName} · Wallet`,
+            kind: 'wallet',
+            destination: 'wallet',
+            url: '/?dest=wallet',
+            category: 'reward',
+          });
+        }
+      }
+    });
+
+    paymentsStatusRef.current = nextMap;
+  }, [myPayments, profile?.uid, pubSet.appName, pubSet.logoUrl, pushHeadsUpAlert, navigateToPushDestination]);
+
+  // Live activity diffing: Withdrawal approvals & rejections
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (withdrawalsStatusRef.current === null) {
+      const initMap = new Map<string, string>();
+      myWithdrawals.forEach((w) => initMap.set(w.id, w.status));
+      withdrawalsStatusRef.current = initMap;
+      return;
+    }
+
+    const prevMap = withdrawalsStatusRef.current;
+    const nextMap = new Map<string, string>();
+    const appName = pubSet.appName || 'AG BATTLE';
+
+    myWithdrawals.forEach((w) => {
+      nextMap.set(w.id, w.status);
+      const prevStatus = prevMap.get(w.id);
+      if (prevStatus === 'pending' && (w.status === 'approved' || w.status === 'rejected')) {
+        const alertId = `wd_${w.id}_${w.status}`;
+        if (!hasDeliveredNotification(profile.uid, alertId)) {
+          markNotificationDelivered(profile.uid, alertId);
+          const approved = w.status === 'approved';
+          const title = approved
+            ? `Withdrawal Approved · ₹${w.amountRs}`
+            : `Withdrawal Rejected · ${w.coinsRequested} Coins Returned`;
+          const body = approved
+            ? w.redeemCode
+              ? `Redeem code is ready in your Wallet (${w.coinsRequested} coins).`
+              : `Your payout for ${w.coinsRequested} coins has been processed.`
+            : `Your ₹${w.amountRs} withdrawal was declined and coins were returned.`;
+
+          pushHeadsUpAlert({
+            id: alertId,
+            title,
+            body,
+            senderLabel: `${appName} · Payouts`,
+            kind: 'wallet',
+            destination: 'wallet',
+            url: '/?dest=wallet',
+            category: 'reward',
+          });
+          void deliverLocalOsNotification({
+            title,
+            body,
+            icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+            tag: alertId,
+            data: { url: '/?dest=wallet', category: 'reward' },
+            onTap: () => navigateToPushDestination({ destination: 'wallet' }),
+          });
+        }
+      }
+    });
+
+    withdrawalsStatusRef.current = nextMap;
+  }, [
+    myWithdrawals,
+    profile?.uid,
+    pubSet.appName,
+    pubSet.logoUrl,
+    pushHeadsUpAlert,
+    navigateToPushDestination,
+  ]);
+
+  // Live activity diffing: Support ticket replies & resolutions
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (ticketsStateRef.current === null) {
+      const initMap = new Map<string, { status: string; replyText: string }>();
+      mySupportTickets.forEach((t) =>
+        initMap.set(t.id, { status: t.status, replyText: (t.replyText || '').trim() })
+      );
+      ticketsStateRef.current = initMap;
+      return;
+    }
+
+    const prevMap = ticketsStateRef.current;
+    const nextMap = new Map<string, { status: string; replyText: string }>();
+    const appName = pubSet.appName || 'AG BATTLE';
+
+    mySupportTickets.forEach((t) => {
+      const nextReply = (t.replyText || '').trim();
+      nextMap.set(t.id, { status: t.status, replyText: nextReply });
+      const prev = prevMap.get(t.id);
+      if (!prev) return;
+
+      const replyUpdated = Boolean(nextReply) && nextReply !== prev.replyText;
+      const statusChanged = prev.status === 'pending' && t.status !== 'pending';
+      if (!replyUpdated && !statusChanged) return;
+
+      const alertId = `ticket_${t.id}_${t.status}_${nextReply.length}`;
+      if (!hasDeliveredNotification(profile.uid, alertId)) {
+        markNotificationDelivered(profile.uid, alertId);
+        const title = `Support Reply · ${t.subject}`;
+        const body = nextReply || `Your ticket was marked ${t.status}.`;
+        pushHeadsUpAlert({
+          id: alertId,
+          title,
+          body,
+          senderLabel: `${appName} · Support`,
+          kind: 'support',
+          destination: 'support',
+          url: '/?dest=support',
+        });
+        void deliverLocalOsNotification({
+          title,
+          body,
+          icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+          tag: alertId,
+          data: { url: '/?dest=support' },
+          onTap: () => navigateToPushDestination({ destination: 'support' }),
+        });
+      }
+    });
+
+    ticketsStateRef.current = nextMap;
+  }, [
+    mySupportTickets,
+    profile?.uid,
+    pubSet.appName,
+    pubSet.logoUrl,
+    pushHeadsUpAlert,
+    navigateToPushDestination,
+  ]);
+
+  // Live activity diffing: Brand-new Announcements
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (announcementsIdsRef.current === null) {
+      announcementsIdsRef.current = new Set(announcements.map((a) => a.id));
+      return;
+    }
+
+    const prevSet = announcementsIdsRef.current;
+    const nextSet = new Set<string>();
+    const appName = pubSet.appName || 'AG BATTLE';
+
+    announcements.forEach((a) => {
+      nextSet.add(a.id);
+      if (prevSet.has(a.id)) return;
+      const alertId = `ann_${a.id}`;
+      if (!hasDeliveredNotification(profile.uid, alertId)) {
+        markNotificationDelivered(profile.uid, alertId);
+        pushHeadsUpAlert({
+          id: alertId,
+          title: a.title || 'New Announcement',
+          body: a.body,
+          senderLabel: `${appName} · Broadcast`,
+          kind: 'announcement',
+          destination: 'announcements',
+          url: '/?dest=announcements',
+          category: 'announcement',
+        });
+      }
+    });
+
+    announcementsIdsRef.current = nextSet;
+  }, [announcements, profile?.uid, pubSet.appName, pushHeadsUpAlert]);
+
+  // Live activity diffing: Coin credits, tournament wins & bonuses (24h auto-expiry remains strictly silent)
+  useEffect(() => {
+    if (!profile?.uid) return;
+    if (coinTxIdsRef.current === null) {
+      coinTxIdsRef.current = new Set(myCoinTxs.map((tx) => tx.id));
+      return;
+    }
+
+    const prevSet = coinTxIdsRef.current;
+    const nextSet = new Set<string>();
+    const appName = pubSet.appName || 'AG BATTLE';
+
+    myCoinTxs.forEach((tx) => {
+      nextSet.add(tx.id);
+      if (prevSet.has(tx.id)) return;
+      if (tx.type === 'coin_expired' || tx.type === 'payment_topup') return;
+      if (
+        tx.delta <= 0 ||
+        !['add', 'bonus', 'compensation', 'tournament_win', 'refund'].includes(tx.type)
+      ) {
+        return;
+      }
+
+      const alertId = `cointx_${tx.id}`;
+      if (!hasDeliveredNotification(profile.uid, alertId)) {
+        markNotificationDelivered(profile.uid, alertId);
+        const isWin = tx.type === 'tournament_win';
+        const title = isWin
+          ? `Match Prize Won · +${tx.delta} Coins!`
+          : `Coins Credited · +${tx.delta} AG Coins`;
+        const body = tx.reason || 'Added directly to your AG BATTLE wallet.';
+        pushHeadsUpAlert({
+          id: alertId,
+          title,
+          body,
+          senderLabel: `${appName} · ${isWin ? 'Winner Prize' : 'Rewards'}`,
+          kind: isWin ? 'tournament' : 'reward',
+          destination: 'wallet',
+          url: '/?dest=wallet',
+          category: 'reward',
+        });
+        void deliverLocalOsNotification({
+          title,
+          body,
+          icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+          tag: alertId,
+          data: { url: '/?dest=wallet', category: 'reward' },
+          onTap: () => navigateToPushDestination({ destination: 'wallet' }),
+        });
+      }
+    });
+
+    coinTxIdsRef.current = nextSet;
+  }, [myCoinTxs, profile?.uid, pubSet.appName, pubSet.logoUrl, pushHeadsUpAlert, navigateToPushDestination]);
 
   // Sync device Web Push subscription whenever user grants permission or eligibility changes
   useEffect(() => {
@@ -1033,6 +1622,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !fbUser || !profile) {
       return undefined;
     }
+    const appName = pubSet.appName || 'AG BATTLE';
     const handleSwMessage = (event: MessageEvent) => {
       const msg = (event.data || {}) as {
         type?: string;
@@ -1048,13 +1638,22 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         if (msg.notificationId) {
           markNotificationDelivered(profile.uid, msg.notificationId);
         }
-        setNoticeSeen(false);
-        if (profile.importanceNotice !== false && msg.title && msg.body) {
-          setHeadsUpNotif({
+        if (msg.title && msg.body) {
+          const kind: HeadsUpKind =
+            msg.category === 'tournament'
+              ? 'tournament'
+              : msg.category === 'reward'
+              ? 'reward'
+              : msg.category === 'announcement'
+              ? 'announcement'
+              : 'push';
+          pushHeadsUpAlert({
             id: msg.notificationId || `push_${Date.now()}`,
             title: msg.title,
             body: msg.body,
-            timeLabel: 'now',
+            senderLabel: `${appName} · Push Alert`,
+            kind,
+            destination: resolvePushDestination({ url: msg.url, category: msg.category }),
             url: msg.url,
             category: msg.category,
           });
@@ -1093,6 +1692,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     profile?.matchesPlayed,
     profile?.importanceNotice,
     hasAnyRegistration,
+    pubSet.appName,
+    pushHeadsUpAlert,
     navigateToPushDestination,
   ]);
 
@@ -1129,21 +1730,29 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   };
 
   const handleTestPushAlert = async () => {
+    const previewId = `preview_${Date.now()}`;
+    const appName = pubSet.appName || 'AG BATTLE';
+    pushHeadsUpAlert(
+      {
+        id: previewId,
+        title: 'Full Map Match Add Time 🚨',
+        body: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
+        senderLabel: `${appName} · Live Preview`,
+        kind: 'tournament',
+        destination: 'contests',
+        url: '/?dest=contests',
+        category: 'tournament',
+      },
+      { recordFeed: false, showBanner: true }
+    );
     const res = await deliverLocalOsNotification({
       title: 'Full Map Match Add Time 🚨',
       body: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
       icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
-      tag: `ag_test_${Date.now()}`,
+      tag: previewId,
     });
     if (res === 'shown') {
-      showToast('OS Notification triggered — check your notification drawer!');
-    } else {
-      setHeadsUpNotif({
-        id: `preview_${Date.now()}`,
-        title: 'Full Map Match Add Time 🚨',
-        body: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
-        timeLabel: 'now',
-      });
+      showToast('Live heads-up & phone tray alert triggered!');
     }
   };
 
@@ -1162,16 +1771,97 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     [tournaments, myRegistrations]
   );
 
-  const relevantNotifCount = useMemo(() => {
-    if (!profile) return 0;
-    return mergedNotifications.filter((n) =>
-      isNotificationRelevantToUser(n, profile, hasAnyRegistration)
-    ).length;
-  }, [mergedNotifications, profile, hasAnyRegistration]);
+  const activityFeedItems = useMemo<ActivityFeedItem[]>(() => {
+    if (!profile) return [];
+    const items: ActivityFeedItem[] = [];
+    const seen = new Set<string>();
+    const appName = pubSet.appName || 'AG BATTLE';
 
-  const unreadNoticeCount = !noticeSeen
-    ? announcements.length + relevantNotifCount + (pubSet.announcement ? 1 : 0)
-    : 0;
+    const pushItem = (item: ActivityFeedItem) => {
+      if (seen.has(item.id)) return;
+      seen.add(item.id);
+      items.push(item);
+    };
+
+    liveActivityAlerts.forEach((a) => pushItem(a));
+
+    mergedNotifications
+      .filter((n) => isNotificationRelevantToUser(n, profile, hasAnyRegistration, notifClockMs))
+      .forEach((n) => {
+        const ts = n.scheduledForMs || n.createdAt?.toMillis() || Date.now();
+        const kind: HeadsUpKind =
+          n.category === 'tournament'
+            ? 'tournament'
+            : n.category === 'reward'
+            ? 'reward'
+            : n.category === 'maintenance' || n.category === 'app_update'
+            ? 'announcement'
+            : 'push';
+        pushItem({
+          id: n.id,
+          title: n.title,
+          body: n.message,
+          senderLabel: `${appName} · ${n.category.toUpperCase()}`,
+          timestampMs: ts,
+          kind,
+          destination: resolvePushDestination({ category: n.category }),
+          category: n.category,
+          url: getDefaultPushDestinationUrl(n.category),
+        });
+      });
+
+    announcements.forEach((ann) => {
+      pushItem({
+        id: `ann_${ann.id}`,
+        title: ann.title,
+        body: ann.body,
+        senderLabel: `${appName} · Announcement`,
+        timestampMs: ann.updatedAt?.toMillis() || ann.createdAt?.toMillis() || 0,
+        kind: 'announcement',
+        destination: 'announcements',
+      });
+    });
+
+    if (pubSet.announcement?.trim()) {
+      pushItem({
+        id: `pub_ann_${pubSet.announcement.trim().slice(0, 24)}`,
+        title: 'Official Notice',
+        body: pubSet.announcement.trim(),
+        senderLabel: `${appName} · Notice`,
+        timestampMs: 0,
+        kind: 'announcement',
+        destination: 'announcements',
+      });
+    }
+
+    return items.sort((a, b) => b.timestampMs - a.timestampMs);
+  }, [
+    profile,
+    liveActivityAlerts,
+    mergedNotifications,
+    hasAnyRegistration,
+    notifClockMs,
+    announcements,
+    pubSet.appName,
+    pubSet.announcement,
+  ]);
+
+  const unreadNoticeCount = useMemo(
+    () => activityFeedItems.filter((item) => !readNotifIds.has(item.id)).length,
+    [activityFeedItems, readNotifIds]
+  );
+
+  const markAllFeedRead = useCallback(() => {
+    const uid = profile?.uid;
+    if (!uid) return;
+    setReadNotifIds((prev) => {
+      const next = new Set(prev);
+      activityFeedItems.forEach((item) => next.add(item.id));
+      saveReadNotificationIds(uid, next);
+      return next;
+    });
+  }, [profile?.uid, activityFeedItems]);
+
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
   if (!introDone || !authReady) {
@@ -1470,68 +2160,38 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
             <button
               type="button"
-              onClick={() => {
-                setNoticeSeen(true);
-                setMatchView((v) => ({ ...v, open: false }));
-                setBottomTab('account');
-                setAccountSubView('announcements');
-              }}
+              onClick={() => setActivitySheetOpen(true)}
               className="relative w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-[#122042] transition-colors"
-              aria-label="Notifications"
+              aria-label="Activity & Notifications"
             >
               <Bell className="w-5 h-5" />
-              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#facc15] text-slate-950 text-[10px] font-extrabold flex items-center justify-center tabular-nums">
-                {unreadNoticeCount}
-              </span>
+              {unreadNoticeCount > 0 ? (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#facc15] text-slate-950 text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                  {unreadNoticeCount > 99 ? '99+' : unreadNoticeCount}
+                </span>
+              ) : null}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Floating Android-Style Heads-Up Notification Toast */}
-      {headsUpNotif ? (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md px-1 pointer-events-auto">
-          <div className="rounded-[22px] bg-[#f4f6fa] text-slate-950 p-3.5 shadow-[0_14px_40px_rgba(0,0,0,0.45)] border border-slate-200 flex items-start gap-3">
-            <img
-              src={logoSrc}
-              alt={pubSet.appName}
-              className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-slate-900 shrink-0 mt-0.5"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const navData = {
-                  url: headsUpNotif.url,
-                  category: headsUpNotif.category,
-                };
-                setHeadsUpNotif(null);
-                navigateToPushDestination(navData);
-              }}
-              className="flex-1 min-w-0 text-left"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <p className="text-[13.5px] font-extrabold text-slate-950 leading-snug">
-                  {headsUpNotif.title}
-                </p>
-                <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                  {headsUpNotif.timeLabel}
-                </span>
-              </div>
-              <p className="text-xs text-slate-700 whitespace-pre-line leading-snug mt-0.5">
-                {headsUpNotif.body}
-              </p>
-            </button>
-            <button
-              type="button"
-              onClick={() => setHeadsUpNotif(null)}
-              className="w-7 h-7 rounded-full hover:bg-slate-200 text-slate-500 flex items-center justify-center shrink-0"
-              aria-label="Dismiss alert"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {/* Instagram / Facebook Style Floating Mobile Heads-Up Notification Banner */}
+      <HeadsUpNotificationBanner
+        current={headsUpQueue[0] || null}
+        queuedCount={Math.max(0, headsUpQueue.length - 1)}
+        appName={pubSet.appName || 'AG BATTLE'}
+        logoSrc={logoSrc}
+        onTap={(item) => {
+          markItemRead(item.id);
+          setHeadsUpQueue((prev) => prev.filter((q) => q.id !== item.id));
+          navigateToPushDestination({
+            url: item.url,
+            destination: item.destination,
+            category: item.category,
+          });
+        }}
+        onDismiss={() => setHeadsUpQueue((prev) => prev.slice(1))}
+      />
 
       {/* Main Content Area */}
       <main className="max-w-5xl mx-auto px-4 pt-4">
@@ -1904,7 +2564,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             subView={accountSubView}
             setSubView={setAccountSubView}
             onOpenAnnouncement={() => {
-              setNoticeSeen(true);
+              markAllFeedRead();
               setAccountSubView('announcements');
             }}
             onOpenWatchAds={() => {
@@ -2019,45 +2679,35 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         </div>
       ) : null}
 
-      {/* Notifications & Announcements Modal */}
-      {noticeModalOpen ? (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setNoticeModalOpen(false);
-          }}
-        >
-          <div className="w-full max-w-md rounded-2xl border border-[#20396e] bg-[#0b142b] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bell className="w-5 h-5 text-[#facc15]" />
-                <h3 className="text-base font-bold text-white">Announcements</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNoticeModalOpen(false)}
-                className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            {pubSet.announcement ? (
-              <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3.5 text-xs text-sky-100 leading-relaxed">
-                {pubSet.announcement}
-              </div>
-            ) : (
-              <p className="text-xs text-[#94a3b8]">No new admin announcements right now.</p>
-            )}
-            <button
-              type="button"
-              onClick={() => setNoticeModalOpen(false)}
-              className="w-full h-10 rounded-xl bg-[#1ea1ff] text-xs font-bold text-white"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {/* Instagram / Facebook Style Activity & Notifications Sheet */}
+      <NotificationActivitySheet
+        open={activitySheetOpen}
+        onClose={() => setActivitySheetOpen(false)}
+        items={activityFeedItems}
+        readIds={readNotifIds}
+        appName={pubSet.appName || 'AG BATTLE'}
+        logoSrc={logoSrc}
+        pushPermission={pushPermission}
+        pushSupported={isPushSupported()}
+        onEnablePush={() => void handleEnablePushAlerts()}
+        onTestHeadsUp={() => void handleTestPushAlert()}
+        onSelectItem={(item) => {
+          markItemRead(item.id);
+          setActivitySheetOpen(false);
+          navigateToPushDestination({
+            url: item.url,
+            destination: item.destination,
+            category: item.category,
+          });
+        }}
+        onMarkAllRead={markAllFeedRead}
+        onOpenAnnouncementsPage={() => {
+          markAllFeedRead();
+          setMatchView((v) => ({ ...v, open: false }));
+          setBottomTab('account');
+          setAccountSubView('announcements');
+        }}
+      />
 
       {/* Slot Selector Bottom Sheet */}
       {slotModalTournament ? (

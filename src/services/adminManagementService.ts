@@ -329,6 +329,7 @@ export async function adminAdjustUserCoins(params: {
       if (!snap.exists()) throw new Error('User not found.');
 
       const data = snap.data() as UserProfile;
+      const expired = Boolean(data.coinExpiresAtMs && data.coinExpiresAtMs > 0 && Date.now() >= data.coinExpiresAtMs);
       const prevBalance = Math.max(0, Math.floor(Number(data.coins) || 0));
       const prevWinning = Math.min(prevBalance, Math.max(0, Math.floor(Number(data.winningCoins) || 0)));
       const prevEarned = Math.max(0, Math.floor(Number(data.totalCoinsEarned) || 0));
@@ -340,29 +341,35 @@ export async function adminAdjustUserCoins(params: {
       } else if (mode === 'deduct' || mode === 'fraud_remove') {
         nextBalance = Math.max(0, prevBalance - cleanAmount);
       } else {
-        nextBalance = Math.min(10000000, prevBalance + cleanAmount);
+        nextBalance = Math.min(10000000, (expired ? 0 : prevBalance) + cleanAmount);
       }
 
       const delta = nextBalance - prevBalance;
-      let nextWinning = Math.min(nextBalance, prevWinning);
+      let nextWinning = Math.min(nextBalance, expired ? 0 : prevWinning);
       if (adjustWinning) {
         if (mode === 'set') {
           nextWinning = Math.min(nextBalance, cleanAmount);
         } else {
-          nextWinning = Math.min(nextBalance, Math.max(0, prevWinning + delta));
+          nextWinning = Math.min(nextBalance, Math.max(0, (expired ? 0 : prevWinning) + delta));
         }
       }
 
       const nextEarned = delta > 0 ? Math.min(100000000, prevEarned + delta) : prevEarned;
       const nextSpent = delta < 0 ? Math.min(100000000, prevSpent + Math.abs(delta)) : prevSpent;
 
-      tx.update(userRef, {
+      const userUpdates: Record<string, unknown> = {
         coins: nextBalance,
         winningCoins: nextWinning,
         totalCoinsEarned: nextEarned,
         totalCoinsSpent: nextSpent,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (nextBalance === 0 || expired) {
+        userUpdates.coinClaimedAtMs = 0;
+        userUpdates.coinExpiresAtMs = 0;
+      }
+
+      tx.update(userRef, userUpdates);
 
       const txRef = doc(collection(db, 'coinTransactions'));
       const username = (data.username || data.ign || data.name || 'Player').slice(0, 60);

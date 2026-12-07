@@ -145,7 +145,20 @@ export function formatFirestoreTime(ts?: { toDate?: () => Date } | null): string
   return ts.toDate().toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export function formatRelativeTimeAgo(ms?: number | null, nowMs = Date.now()): string {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return 'Never';
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} ${mins === 1 ? 'minute' : 'minutes'} ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
 }

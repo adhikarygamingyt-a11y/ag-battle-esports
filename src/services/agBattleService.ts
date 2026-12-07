@@ -607,7 +607,99 @@ You are responsible for safeguarding your account credentials. Selling, sharing,
 Match rules, entry fees, and prize pools are displayed prior to joining. Teaming, hacks, macros, scripts, bug exploits, or sharing room credentials publicly will result in immediate disqualification, account ban, and coin forfeiture.
 
 4. 𝐀𝐆 Coins, Wallet & Withdrawals
-𝐀𝐆 Coins collected from tasks, deposits, or match winnings never expire. UPI deposits require valid 10–20 character UTR verification. Only Game Win Coins won in tournaments are eligible for withdrawal (Google Play Redeem Code ₹10–₹100 or UPI ₹1,000–₹5,000 INR); UPI-added and bonus coins are for playing matches only and cannot be withdrawn.`;
+UPI deposits require valid 10–20 character UTR verification. Only Game Win Coins won in tournaments are eligible for withdrawal (Google Play Redeem Code ₹10–₹100 or UPI ₹1,000–₹5,000 INR); UPI-added and bonus coins are for playing matches only and cannot be withdrawn.`;
+
+export const COIN_EXPIRATION_HOURS = 24;
+export const COIN_EXPIRATION_MS = COIN_EXPIRATION_HOURS * 60 * 60 * 1000;
+
+export function isUserCoinBalanceExpired(
+  profile: Partial<UserProfile> | null | undefined,
+  nowMs = Date.now()
+): boolean {
+  if (!profile) return false;
+  const expiresAt = Number(profile.coinExpiresAtMs) || 0;
+  return expiresAt > 0 && nowMs >= expiresAt;
+}
+
+export async function expireUserCoinsIfDue(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  const activeUid = auth.currentUser?.uid || uid;
+  const userRef = doc(db, 'users', activeUid);
+
+  try {
+    const preSnap = await getDoc(userRef);
+    if (!preSnap.exists()) return false;
+    const preData = preSnap.data() as UserProfile;
+    const preExpiresAt = Number(preData.coinExpiresAtMs) || 0;
+    if (!preExpiresAt || Date.now() < preExpiresAt + 500) {
+      return false;
+    }
+
+    let didReset = false;
+    let prevBalance = 0;
+    let safeUsername = 'Player';
+    let safeEmail = `${activeUid}@player.agbattle`;
+
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(userRef);
+      if (!snap.exists()) return;
+      const uData = snap.data() as UserProfile;
+      const expiresAt = Number(uData.coinExpiresAtMs) || 0;
+      if (!expiresAt || Date.now() < expiresAt + 500) return;
+
+      prevBalance = Math.max(0, Math.floor(Number(uData.coins) || 0));
+      const prevWinning = Math.min(prevBalance, Math.max(0, Math.floor(Number(uData.winningCoins) || 0)));
+      safeUsername = (uData.username || uData.ign || uData.name || 'Player').trim().slice(0, 60) || 'Player';
+      safeEmail = (uData.email || auth.currentUser?.email || '').trim().slice(0, 120) || `${activeUid}@player.agbattle`;
+
+      tx.update(userRef, {
+        coins: 0,
+        winningCoins: 0,
+        watchCoins: 0,
+        coinClaimedAtMs: 0,
+        coinExpiresAtMs: 0,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (prevBalance > 0) {
+        const txRef = doc(collection(db, 'coinTransactions'));
+        tx.set(txRef, {
+          userId: activeUid,
+          username: safeUsername,
+          userEmail: safeEmail,
+          type: 'coin_expired',
+          prevBalance,
+          delta: -prevBalance,
+          newBalance: 0,
+          prevWinningCoins: prevWinning,
+          newWinningCoins: 0,
+          reason: '24-hour AG Coins balance validity reset to 0',
+          adminId: activeUid,
+          adminEmail: 'system@agbattle.auto',
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      didReset = true;
+    });
+
+    if (didReset && prevBalance > 0) {
+      void recordUserActivity({
+        userId: activeUid,
+        username: safeUsername,
+        email: safeEmail,
+        eventType: 'coin_expired',
+        title: 'AG Coins Reset to 0',
+        details: `Previous ${prevBalance} AG Coins balance automatically reset to 0 after 24 hours`,
+      });
+    }
+
+    return didReset;
+  } catch {
+    // Gracefully ignore minor client/server clock skew or offline errors; will retry on next check
+    return false;
+  }
+}
 
 export const DEFAULT_WITHDRAW_COIN_RATE = 120;
 export const DEFAULT_UPI_TIERS = '1000:120000,2000:240000,3000:360000,5000:600000';
@@ -1283,6 +1375,23 @@ async function ensureUserProfileInternal(
         }).catch(() => {});
       }
     }
+    let currentProfile = {
+      ...existing,
+      ...(repairPayload || {}),
+    } as UserProfile;
+
+    const resetApplied = await expireUserCoinsIfDue(fbUser.uid);
+    if (resetApplied) {
+      currentProfile = {
+        ...currentProfile,
+        coins: 0,
+        winningCoins: 0,
+        watchCoins: 0,
+        coinClaimedAtMs: 0,
+        coinExpiresAtMs: 0,
+      };
+    }
+
     const lbSnap = await getDoc(lbRef).catch(() => null);
     if (lbSnap && !lbSnap.exists()) {
       await setDoc(lbRef, {
@@ -1294,10 +1403,7 @@ async function ensureUserProfileInternal(
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
-    return {
-      ...existing,
-      ...(repairPayload || {}),
-    } as UserProfile;
+    return currentProfile;
   }
 
   if (!registrationOpen && !isAdminEmail(fbUser.email)) {
@@ -1579,17 +1685,33 @@ export async function applyReferralCode(
   if (code === user.refCode) return 'self';
 
   try {
+    await expireUserCoinsIfDue(user.uid);
     const codeSnap = await getDoc(doc(db, 'referralCodes', code));
     if (!codeSnap.exists()) return 'invalid';
     const data = codeSnap.data() as { ownerUid: string; code: string };
     if (data.ownerUid === user.uid) return 'self';
 
+    const userSnap = await getDoc(doc(db, 'users', user.uid));
+    const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
+    const nowMs = Date.now();
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs);
+    const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
+
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', user.uid), {
+    const userUpdate: Record<string, unknown> = {
       refBy: code,
-      coins: user.coins + refUserBonus,
+      coins: baseCoins + refUserBonus,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (expired) {
+      userUpdate.winningCoins = 0;
+      userUpdate.watchCoins = 0;
+    }
+    if (refUserBonus > 0) {
+      userUpdate.coinClaimedAtMs = nowMs;
+      userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+    }
+    batch.update(doc(db, 'users', user.uid), userUpdate);
     batch.set(doc(db, 'referralClaims', user.uid), {
       claimerUid: user.uid,
       ownerUid: data.ownerUid,
@@ -1611,15 +1733,31 @@ export async function claimReferralBonus(
   refOwnerBonus: number
 ): Promise<void> {
   try {
+    await expireUserCoinsIfDue(user.uid);
+    const userSnap = await getDoc(doc(db, 'users', user.uid));
+    const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
+    const nowMs = Date.now();
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs);
+    const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
+
     const batch = writeBatch(db);
     batch.update(doc(db, 'referralClaims', claim.id), {
       claimedByReferrer: true,
     });
-    batch.update(doc(db, 'users', user.uid), {
-      coins: user.coins + refOwnerBonus,
+    const userUpdate: Record<string, unknown> = {
+      coins: baseCoins + refOwnerBonus,
       lastRefClaimId: claim.id,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (expired) {
+      userUpdate.winningCoins = 0;
+      userUpdate.watchCoins = 0;
+    }
+    if (refOwnerBonus > 0) {
+      userUpdate.coinClaimedAtMs = nowMs;
+      userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+    }
+    batch.update(doc(db, 'users', user.uid), userUpdate);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `referralClaims/${claim.id}`);
@@ -1731,6 +1869,8 @@ function buildUserRepairPayload(
     ['adsWatchedToday', 100],
     ['watchCoins', 1000000],
     ['watchCoinsExpiresMs', 9999999999999],
+    ['coinClaimedAtMs', 9999999999999],
+    ['coinExpiresAtMs', 9999999999999],
   ];
   for (const [key, maxVal] of optionalNumberLimits) {
     if (key in existing) {
@@ -1800,8 +1940,14 @@ async function runRewardClaimTransaction(params: {
     const uData = userSnap.data() as UserProfile;
     if (uData.banned) throw new Error('Your account is banned.');
 
-    const extraUpdates = buildUserUpdates(uData);
-    const currentCoins = Math.max(0, Math.floor(Number(uData.coins) || 0));
+    const nowMs = Date.now();
+    const expired = isUserCoinBalanceExpired(uData, nowMs);
+    const effectiveUser: UserProfile = expired
+      ? { ...uData, coins: 0, winningCoins: 0, watchCoins: 0 }
+      : uData;
+
+    const extraUpdates = buildUserUpdates(effectiveUser);
+    const currentCoins = expired ? 0 : Math.max(0, Math.floor(Number(uData.coins) || 0));
     const currentRewards = Math.max(0, Math.floor(Number(uData.rewardsEarned) || 0));
     nextTotalRewards = currentRewards + amount;
     playerIgn = (uData.ign || uData.name || 'Player').trim().slice(0, 60) || 'Player';
@@ -1817,14 +1963,28 @@ async function runRewardClaimTransaction(params: {
       createdAt: serverTimestamp(),
     });
 
-    tx.update(userRef, {
+    const userUpdatePayload: Record<string, unknown> = {
       coins: currentCoins + amount,
       rewardsEarned: nextTotalRewards,
       totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + amount,
       lastRewardLogId: logId,
       ...extraUpdates,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (expired) {
+      userUpdatePayload.winningCoins = 0;
+      if (!('watchCoins' in extraUpdates)) {
+        userUpdatePayload.watchCoins = 0;
+      }
+      userUpdatePayload.coinClaimedAtMs = 0;
+      userUpdatePayload.coinExpiresAtMs = 0;
+    }
+    if (amount > 0) {
+      userUpdatePayload.coinClaimedAtMs = nowMs;
+      userUpdatePayload.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+    }
+
+    tx.update(userRef, userUpdatePayload);
   });
 
   return { nextTotalRewards, playerIgn, playerMatches, playerKills };
@@ -1845,6 +2005,7 @@ async function executeDailyRewardClaim(params: {
   const path = `users/${activeUid}/rewardLogs/${logId}`;
   try {
     await auth.currentUser?.getIdToken().catch(() => {});
+    await expireUserCoinsIfDue(activeUid);
 
     let result: {
       nextTotalRewards: number;
@@ -2191,6 +2352,7 @@ export async function joinTournamentSlot(
 ): Promise<void> {
   const path = `tournaments/${tournament.id}/slots/${slotNumber}`;
   try {
+    await expireUserCoinsIfDue(user.uid);
     await runTransaction(db, async (tx) => {
       const userRef = doc(db, 'users', user.uid);
       const trnRef = doc(db, 'tournaments', tournament.id);
@@ -2216,6 +2378,9 @@ export async function joinTournamentSlot(
       if (regSnap.exists()) throw new Error('You are already registered in this match.');
       if (slotSnap.exists()) throw new Error('Slot just taken. Pick another slot.');
       if (tData.filledSlots >= tData.slots) throw new Error('Match is full.');
+      if (isUserCoinBalanceExpired(uData)) {
+        throw new Error('Not enough coins. Your AG Coins expired after 24 hours.');
+      }
       if (uData.coins < tData.fee) throw new Error('Not enough coins. Add coins in Wallet.');
 
       const curCoins = Number(uData.coins) || 0;
@@ -2223,13 +2388,19 @@ export async function joinTournamentSlot(
       const nextCoins = curCoins - tData.fee;
       const nextWinning = Math.min(curWinning, nextCoins);
 
-      tx.update(userRef, {
+      const userUpdates: Record<string, unknown> = {
         coins: nextCoins,
         winningCoins: nextWinning,
         matchesPlayed: (uData.matchesPlayed || 0) + 1,
         totalCoinsSpent: (Number(uData.totalCoinsSpent) || 0) + tData.fee,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (nextCoins === 0) {
+        userUpdates.coinClaimedAtMs = 0;
+        userUpdates.coinExpiresAtMs = 0;
+      }
+
+      tx.update(userRef, userUpdates);
       tx.update(trnRef, {
         filledSlots: tData.filledSlots + 1,
         updatedAt: serverTimestamp(),
@@ -2570,17 +2741,25 @@ export async function payTournamentWinner(
       const totalPayout = tournament.prize + killBonus;
       const nextRewards = (uData.rewardsEarned || 0) + totalPayout;
       const nextKills = (uData.totalKills || 0) + Math.max(0, kills);
-      const curWinning = Math.max(0, Number(uData.winningCoins) || 0);
+      const expired = isUserCoinBalanceExpired(uData);
+      const baseCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
+      const curWinning = expired ? 0 : Math.max(0, Number(uData.winningCoins) || 0);
 
-      tx.update(userRef, {
-        coins: uData.coins + totalPayout,
+      const userUpdate: Record<string, unknown> = {
+        coins: baseCoins + totalPayout,
         winningCoins: curWinning + totalPayout,
         totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + totalPayout,
         tournamentsWon: (Number(uData.tournamentsWon) || 0) + 1,
         totalKills: nextKills,
         rewardsEarned: nextRewards,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (expired) {
+        userUpdate.coinClaimedAtMs = 0;
+        userUpdate.coinExpiresAtMs = 0;
+      }
+
+      tx.update(userRef, userUpdate);
       tx.set(lbRef, {
         uid: winner.uid,
         ign: winner.ign,
@@ -2626,13 +2805,20 @@ export async function processPaymentRequest(
 
       if (approved && userSnap.exists()) {
         const uData = userSnap.data() as UserProfile;
-        const curCoins = uData.coins || 0;
+        const expired = isUserCoinBalanceExpired(uData);
+        const curCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
         const credit = Math.round(payment.amount * coinRate);
-        tx.update(userRef, {
+        const userUpdate: Record<string, unknown> = {
           coins: curCoins + credit,
           totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + credit,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (expired) {
+          userUpdate.winningCoins = 0;
+          userUpdate.coinClaimedAtMs = 0;
+          userUpdate.coinExpiresAtMs = 0;
+        }
+        tx.update(userRef, userUpdate);
       }
     });
   } catch (error) {
@@ -2825,6 +3011,9 @@ export async function submitWithdrawalRequest(
       if (!uSnap.exists()) throw new Error('Player profile not found.');
       const uData = uSnap.data() as UserProfile;
       if (uData.banned) throw new Error('Your account is banned.');
+      if (isUserCoinBalanceExpired(uData)) {
+        throw new Error('Your Game Win Coins expired after 24 hours.');
+      }
 
       const curCoins = Math.max(0, Math.floor(Number(uData.coins) || 0));
       const curWinning = Math.min(curCoins, Math.max(0, Math.floor(Number(uData.winningCoins) || 0)));
@@ -2855,19 +3044,27 @@ export async function submitWithdrawalRequest(
         payload.upiId = cleanTarget.slice(0, 80);
       }
 
-      tx.set(wRef, payload);
-      tx.update(userRef, {
-        coins: curCoins - coinsRequested,
+      const nextCoins = curCoins - coinsRequested;
+      const userWithdrawUpdate: Record<string, unknown> = {
+        coins: nextCoins,
         winningCoins: curWinning - coinsRequested,
         lastWithdrawalId: wRef.id,
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (nextCoins === 0) {
+        userWithdrawUpdate.coinClaimedAtMs = 0;
+        userWithdrawUpdate.coinExpiresAtMs = 0;
+      }
+
+      tx.set(wRef, payload);
+      tx.update(userRef, userWithdrawUpdate);
     });
   };
 
   const path = 'withdrawals';
   try {
     await auth.currentUser?.getIdToken().catch(() => {});
+    await expireUserCoinsIfDue(activeUid);
     try {
       await executeWithdrawalTx();
       void recordUserActivity({

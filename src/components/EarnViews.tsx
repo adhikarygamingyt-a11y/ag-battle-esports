@@ -832,19 +832,19 @@ export function EarnViews({
           </span>
         </button>
 
-        {/* Lifetime Coins Notice (No Expiry) */}
+        {/* Watch & Earn Info Card */}
         <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-4 flex gap-3.5 items-start">
           <div className="w-11 h-11 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
             <ShieldCheck className="w-6 h-6" />
           </div>
           <div className="space-y-1.5">
-            <h3 className="text-sm font-bold text-emerald-300">Lifetime 𝐀𝐆 Coins · No Expiry</h3>
+            <h3 className="text-sm font-bold text-emerald-300">Instant Wallet Credit</h3>
             <p className="text-xs text-emerald-100/90 leading-relaxed">
-              Every 𝐀𝐆 coin you earn from Watch &amp; Earn stays in your wallet permanently with zero expiry. Use them anytime to enter tournaments!
+              Every 𝐀𝐆 coin you earn from Watch &amp; Earn is credited immediately to your wallet for tournament entries and prize play.
             </p>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-black/30 px-3 py-1 text-[11px] text-emerald-200">
               <Trophy className="w-3.5 h-3.5 text-[#f5b727]" />
-              <span>All coins &amp; match winnings remain safely stored.</span>
+              <span>Join daily matches and win withdrawable prize coins.</span>
             </div>
           </div>
         </div>

@@ -25,7 +25,7 @@ import {
   UserSessionRecord,
   WithdrawalRequest,
 } from '../types/ag';
-import { formatFirestoreTime } from '../utils/imageUtils';
+import { formatFirestoreTime, formatRelativeTimeAgo } from '../utils/imageUtils';
 import { formatAccountStatusBadge } from './AdminUsersPanel';
 
 export type UserDetailTab =
@@ -151,10 +151,16 @@ export function AdminUserDetailModal({
 
   // Suspicious flag note
   const [susNote, setSusNote] = useState(user.suspiciousReason || 'Suspicious account review');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, user.uid]);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -225,13 +231,37 @@ export function AdminUserDetailModal({
     [userActivityLogs, user.uid]
   );
 
+  const loginFreq = useMemo(() => {
+    const d = new Date(nowMs);
+    d.setHours(0, 0, 0, 0);
+    const todayStartMs = d.getTime();
+    const weekStartMs = nowMs - 7 * 86_400_000;
+    let today = 0;
+    let last7d = 0;
+    let totalSuccess = 0;
+    userLogins.forEach((l) => {
+      const isSuccessLogin =
+        l.status === 'success' && (!l.eventType || l.eventType === 'login');
+      if (!isSuccessLogin) return;
+      totalSuccess += 1;
+      const ms = l.createdAt?.toMillis?.() || 0;
+      if (ms >= todayStartMs) today += 1;
+      if (ms >= weekStartMs) last7d += 1;
+    });
+    return {
+      today,
+      last7d,
+      allTime: Math.max(user.loginCount || 0, totalSuccess),
+    };
+  }, [userLogins, user.loginCount, nowMs]);
+
   const statusBadge = formatAccountStatusBadge(user);
   const online =
     !user.banned &&
     user.accountStatus !== 'deactivated' &&
     user.accountStatus !== 'deleted' &&
     (user.sessionStatus === 'online' || !user.sessionStatus) &&
-    Boolean(user.lastSeenMs && Date.now() - user.lastSeenMs <= ONLINE_WINDOW_MS);
+    Boolean(user.lastSeenMs && nowMs - user.lastSeenMs <= ONLINE_WINDOW_MS);
   const winningCoins = Math.min(user.coins, Math.max(0, Number(user.winningCoins) || 0));
 
   const tabs: { id: UserDetailTab; label: string }[] = [
@@ -463,17 +493,37 @@ export function AdminUserDetailModal({
                 { k: 'Auth Method', v: (user.authMethod || 'email').toUpperCase() },
                 { k: 'Free Fire IGN', v: user.ign || '—' },
                 { k: 'Free Fire UID', v: user.ffuid || 'Not added' },
-                { k: 'Account Created', v: formatFirestoreTime(user.createdAt) },
+                {
+                  k: 'Account Created',
+                  v: user.createdAt?.toMillis
+                    ? `${formatFirestoreTime(user.createdAt)} (${formatRelativeTimeAgo(user.createdAt.toMillis(), nowMs)})`
+                    : formatFirestoreTime(user.createdAt),
+                },
                 { k: 'Account Status', v: statusBadge.label },
                 { k: 'Session Status', v: online ? 'ONLINE NOW' : (user.sessionStatus || 'offline').toUpperCase() },
-                { k: 'Last Active Time', v: formatMs(user.lastActiveAtMs || user.lastSeenMs) },
-                { k: 'Last Login Time', v: formatMs(user.lastLoginAtMs) },
-                { k: 'Last Logout Time', v: formatMs(user.lastLogoutAtMs) },
+                {
+                  k: 'Last Active Time',
+                  v: (user.lastActiveAtMs || user.lastSeenMs)
+                    ? `${formatRelativeTimeAgo(user.lastActiveAtMs || user.lastSeenMs, nowMs)} · ${formatMs(user.lastActiveAtMs || user.lastSeenMs)}`
+                    : '—',
+                },
+                {
+                  k: 'Last Login Time',
+                  v: user.lastLoginAtMs
+                    ? `${formatRelativeTimeAgo(user.lastLoginAtMs, nowMs)} · ${formatMs(user.lastLoginAtMs)}`
+                    : '—',
+                },
+                {
+                  k: 'Last Logout Time',
+                  v: user.lastLogoutAtMs
+                    ? `${formatRelativeTimeAgo(user.lastLogoutAtMs, nowMs)} · ${formatMs(user.lastLogoutAtMs)}`
+                    : '—',
+                },
                 {
                   k: 'Current Session Duration',
                   v:
                     online && user.currentSessionStartMs
-                      ? `${Math.max(0, Math.round((Date.now() - user.currentSessionStartMs) / 60000))}m`
+                      ? `${Math.max(0, Math.round((nowMs - user.currentSessionStartMs) / 60000))}m`
                       : '—',
                 },
                 { k: 'Total Logins', v: String(user.loginCount || 0) },
@@ -576,7 +626,28 @@ export function AdminUserDetailModal({
 
           {/* 3. LOGIN HISTORY */}
           {tab === 'logins' && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="ag-stat">
+                  <b className="text-[#38bdf8]">{loginFreq.today}</b>
+                  <small>Logins Today</small>
+                </div>
+                <div className="ag-stat">
+                  <b className="text-emerald-400">{loginFreq.last7d}</b>
+                  <small>Last 7 Days</small>
+                </div>
+                <div className="ag-stat">
+                  <b className="text-white">{loginFreq.allTime}</b>
+                  <small>All-Time Logins</small>
+                </div>
+                <div className="ag-stat">
+                  <b className="text-amber-300 text-sm">
+                    {user.lastLoginAtMs ? formatRelativeTimeAgo(user.lastLoginAtMs, nowMs) : 'Never'}
+                  </b>
+                  <small>{user.lastLoginAtMs ? formatMs(user.lastLoginAtMs) : 'Last Login'}</small>
+                </div>
+              </div>
+
               {userLogins.length > 0 ? (
                 userLogins.map((l) => (
                   <div
@@ -618,6 +689,11 @@ export function AdminUserDetailModal({
                       {l.note ? <p className="text-[11px] text-[#cbd5e1] mt-0.5">{l.note}</p> : null}
                     </div>
                     <div className="text-right font-mono text-[11px] text-[#7d8db0]">
+                      {l.createdAt?.toMillis ? (
+                        <div className="text-[#38bdf8] font-bold">
+                          {formatRelativeTimeAgo(l.createdAt.toMillis(), nowMs)}
+                        </div>
+                      ) : null}
                       <div>{formatFirestoreTime(l.createdAt)}</div>
                       {l.logoutAtMs ? <div>Logout: {formatMs(l.logoutAtMs)}</div> : null}
                       {l.sessionDurationSec !== undefined ? (

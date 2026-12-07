@@ -1,6 +1,5 @@
 import {
   EmailAuthProvider,
-  GoogleAuthProvider,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   User,
@@ -23,7 +22,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { auth, DEFAULT_LOGO_URL, googleProvider, setGmailAccessToken } from '../firebase';
+import { auth, DEFAULT_LOGO_URL, googleProvider } from '../firebase';
 import {
   AdminActorMeta,
   addTicketInternalNote,
@@ -64,7 +63,7 @@ import {
   UserActivityEvent,
   UserSessionRecord,
 } from '../types/ag';
-import { formatFirestoreTime } from '../utils/imageUtils';
+import { formatFirestoreTime, formatRelativeTimeAgo } from '../utils/imageUtils';
 
 /* ==================== 1. LOGIN & ACTIVITY TRACKING VIEW ==================== */
 
@@ -72,6 +71,12 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
   const [dateFilter, setDateFilter] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'failed' | 'suspicious'>('all');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const filtered = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -196,6 +201,11 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
               </div>
 
               <div className="text-right font-mono text-xs shrink-0">
+                {l.createdAt?.toMillis ? (
+                  <div className="text-[11px] font-bold text-[#38bdf8]">
+                    {formatRelativeTimeAgo(l.createdAt.toMillis(), nowMs)}
+                  </div>
+                ) : null}
                 <div className="text-white font-bold">{formatFirestoreTime(l.createdAt)}</div>
                 {l.logoutAtMs ? (
                   <div className="text-[11px] text-[#94a3b8] mt-0.5">
@@ -402,12 +412,12 @@ export function UserMonitoringView({
                   key={a.id}
                   className="rounded-xl border border-[#1a2e5a] bg-[#081024] p-3 text-xs space-y-0.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2">
                     <span className="font-extrabold text-white truncate">
                       {a.username} · <span className="text-[#38bdf8]">{a.title}</span>
                     </span>
                     <span className="text-[10px] font-mono text-[#7d8db0] shrink-0">
-                      {new Date(a.timestampMs).toLocaleTimeString('en-IN')}
+                      {formatRelativeTimeAgo(a.timestampMs, nowMs)} · {new Date(a.timestampMs).toLocaleTimeString('en-IN')}
                     </span>
                   </div>
                   <p className="text-[#cbd5e1]">{a.details}</p>
@@ -1680,11 +1690,7 @@ export function ReauthModal({
     setBusy(true);
     try {
       if (auth.currentUser) {
-        const res = await reauthenticateWithPopup(auth.currentUser, googleProvider);
-        const credential = GoogleAuthProvider.credentialFromResult(res);
-        if (credential?.accessToken) {
-          setGmailAccessToken(credential.accessToken);
-        }
+        await reauthenticateWithPopup(auth.currentUser, googleProvider);
       }
       await onConfirmed();
       onClose();

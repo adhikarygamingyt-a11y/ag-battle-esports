@@ -15,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -50,7 +50,6 @@ export type AdminTab =
   | 'logins'
   | 'coins'
   | 'support'
-  | 'gmail'
   | 'push'
   | 'ann'
   | 'ban'
@@ -108,7 +107,12 @@ export function AdminDashboard({
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [previewProof, setPreviewProof] = useState<PaymentRequest | null>(null);
 
-  const nowMs = Date.now();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
   const totalUsersCount = nonAdminPlayers.length;
 
   const bannedOrSuspendedCount = useMemo(
@@ -124,9 +128,26 @@ export function AdminDashboard({
   const onlineUsersCount = useMemo(
     () =>
       nonAdminPlayers.filter(
-        (p) => !p.banned && p.lastSeenMs && nowMs - p.lastSeenMs <= ONLINE_WINDOW_MS
+        (p) =>
+          !p.banned &&
+          p.accountStatus !== 'deactivated' &&
+          p.accountStatus !== 'deleted' &&
+          p.lastSeenMs &&
+          nowMs - p.lastSeenMs <= ONLINE_WINDOW_MS
       ).length,
     [nonAdminPlayers, nowMs]
+  );
+
+  const offlineUsersCount = Math.max(0, totalUsersCount - onlineUsersCount);
+
+  const successfulLoginsTodayCount = useMemo(
+    () =>
+      loginLogs.filter((l) => {
+        if (l.status !== 'success') return false;
+        if (l.eventType && l.eventType !== 'login') return false;
+        return Boolean(l.createdAt && toDayKey(l.createdAt.toDate()) === todayIsoPrefix);
+      }).length,
+    [loginLogs, todayIsoPrefix]
   );
 
   const newUsersTodayCount = useMemo(
@@ -422,7 +443,7 @@ export function AdminDashboard({
               {onlineUsersCount}
             </span>
             <span className="text-[11px] text-[#94a3b8] tabular-nums">
-              {loginLogs.length} login events
+              {offlineUsersCount} offline · {successfulLoginsTodayCount} logins today
             </span>
           </div>
         </button>

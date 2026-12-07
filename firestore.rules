@@ -22,7 +22,7 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && 'email_verified' in request.auth.token && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {
@@ -42,7 +42,7 @@ service cloud.firestore {
     }
 
     function getAdminRole() {
-      return (request.auth.token.email is string && request.auth.token.email.lower() == 'adhikarygamingyt@gmail.com')
+      return ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == 'adhikarygamingyt@gmail.com')
         ? 'super_admin'
         : (isActiveAdminDoc()
             ? ('role' in adminDocData() ? adminDocData().role : 'admin')
@@ -107,6 +107,7 @@ service cloud.firestore {
         'spinSlicesCsv', 'adDurationSeconds', 'maintenanceMessage', 'promoBannerUrl',
         'homeSectionTitle', 'hiddenModesCsv', 'quickTopupPresets', 'withdrawNoticeText',
         'appVersion', 'minSupportedVersion', 'updateNoticeText', 'adminIdleTimeoutMinutes',
+        'whatsappBannerUrl', 'whatsappBannerEnabled', 'instagramBannerUrl', 'instagramBannerEnabled', 'youtubeBannerUrl', 'youtubeBannerEnabled',
         'updatedAt'
       ])
       && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60
@@ -178,6 +179,12 @@ service cloud.firestore {
       && (!('minSupportedVersion' in data) || (data.minSupportedVersion is string && data.minSupportedVersion.size() <= 32))
       && (!('updateNoticeText' in data) || (data.updateNoticeText is string && data.updateNoticeText.size() <= 300))
       && (!('adminIdleTimeoutMinutes' in data) || (data.adminIdleTimeoutMinutes is number && data.adminIdleTimeoutMinutes >= 5 && data.adminIdleTimeoutMinutes <= 240))
+      && (!('whatsappBannerUrl' in data) || (data.whatsappBannerUrl is string && data.whatsappBannerUrl.size() <= 500000))
+      && (!('whatsappBannerEnabled' in data) || (data.whatsappBannerEnabled is bool))
+      && (!('instagramBannerUrl' in data) || (data.instagramBannerUrl is string && data.instagramBannerUrl.size() <= 500000))
+      && (!('instagramBannerEnabled' in data) || (data.instagramBannerEnabled is bool))
+      && (!('youtubeBannerUrl' in data) || (data.youtubeBannerUrl is string && data.youtubeBannerUrl.size() <= 500000))
+      && (!('youtubeBannerEnabled' in data) || (data.youtubeBannerEnabled is bool))
       && data.updatedAt == request.time;
     }
 
@@ -190,10 +197,13 @@ service cloud.firestore {
     }
 
     function isValidModeBanner(data) {
-      return data.keys().hasAll(['mode', 'imageUrl', 'updatedAt'])
-      && data.keys().hasOnly(['mode', 'imageUrl', 'updatedAt'])
+      return data.keys().hasAll(['mode', 'updatedAt'])
+      && data.keys().hasOnly(['mode', 'imageUrl', 'card_image_url', 'match_banner_url', 'updatedAt'])
       && data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 40
-      && data.imageUrl is string && data.imageUrl.size() <= 500000
+      && isAllowedMode(data.mode)
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500000))
+      && (!('card_image_url' in data) || (data.card_image_url is string && data.card_image_url.size() <= 500000))
+      && (!('match_banner_url' in data) || (data.match_banner_url is string && data.match_banner_url.size() <= 500000))
       && data.updatedAt == request.time;
     }
 
@@ -206,15 +216,21 @@ service cloud.firestore {
       && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 40))
       && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 40))
       && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20))
+      && (!('registeredPhone' in data) || (data.registeredPhone is string && data.registeredPhone.size() <= 20))
+      && (!('authMethod' in data) || (data.authMethod in ['google', 'email', 'phone', 'facebook', 'discord']))
       && (!('winningCoins' in data) || (data.winningCoins is number && data.winningCoins >= 0 && data.winningCoins <= 10000000))
       && (!('totalCoinsEarned' in data) || (data.totalCoinsEarned is number && data.totalCoinsEarned >= 0 && data.totalCoinsEarned <= 100000000))
       && (!('totalCoinsSpent' in data) || (data.totalCoinsSpent is number && data.totalCoinsSpent >= 0 && data.totalCoinsSpent <= 100000000))
-      && (!('accountStatus' in data) || (data.accountStatus in ['active', 'suspended', 'banned', 'restricted']))
+      && (!('accountStatus' in data) || (data.accountStatus in ['active', 'suspended', 'banned', 'restricted', 'deactivated', 'deleted']))
       && (!('verified' in data) || (data.verified is bool))
       && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300))
       && (!('banUntilMs' in data) || (data.banUntilMs is number && data.banUntilMs >= 0 && data.banUntilMs <= 9999999999999))
       && (!('bannedBy' in data) || (data.bannedBy is string && data.bannedBy.size() <= 120))
       && (!('sessionRevokedAtMs' in data) || (data.sessionRevokedAtMs is number && data.sessionRevokedAtMs >= 0 && data.sessionRevokedAtMs <= 9999999999999))
+      && (!('forcePasswordReset' in data) || (data.forcePasswordReset is bool))
+      && (!('passwordResetRequestedAtMs' in data) || (data.passwordResetRequestedAtMs is number && data.passwordResetRequestedAtMs >= 0 && data.passwordResetRequestedAtMs <= 9999999999999))
+      && (!('deactivatedAtMs' in data) || (data.deactivatedAtMs is number && data.deactivatedAtMs >= 0 && data.deactivatedAtMs <= 9999999999999))
+      && (!('deletedAtMs' in data) || (data.deletedAtMs is number && data.deletedAtMs >= 0 && data.deletedAtMs <= 9999999999999))
       && (!('matchesPlayed' in data) || (data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000))
       && (!('tournamentsWon' in data) || (data.tournamentsWon is number && data.tournamentsWon >= 0 && data.tournamentsWon <= 100000))
       && (!('totalKills' in data) || (data.totalKills is number && data.totalKills >= 0 && data.totalKills <= 1000000))
@@ -223,13 +239,28 @@ service cloud.firestore {
       && (!('lastLoginAtMs' in data) || (data.lastLoginAtMs is number && data.lastLoginAtMs >= 0 && data.lastLoginAtMs <= 9999999999999))
       && (!('lastLogoutAtMs' in data) || (data.lastLogoutAtMs is number && data.lastLogoutAtMs >= 0 && data.lastLogoutAtMs <= 9999999999999))
       && (!('lastSeenMs' in data) || (data.lastSeenMs is number && data.lastSeenMs >= 0 && data.lastSeenMs <= 9999999999999))
+      && (!('lastActiveAtMs' in data) || (data.lastActiveAtMs is number && data.lastActiveAtMs >= 0 && data.lastActiveAtMs <= 9999999999999))
+      && (!('currentSessionId' in data) || (data.currentSessionId is string && data.currentSessionId.size() <= 128))
+      && (!('currentSessionStartMs' in data) || (data.currentSessionStartMs is number && data.currentSessionStartMs >= 0 && data.currentSessionStartMs <= 9999999999999))
+      && (!('sessionStatus' in data) || (data.sessionStatus in ['online', 'idle', 'logged_out', 'expired', 'revoked']))
       && (!('deviceType' in data) || (data.deviceType is string && data.deviceType.size() <= 40))
+      && (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 60))
       && (!('osName' in data) || (data.osName is string && data.osName.size() <= 40))
+      && (!('browserName' in data) || (data.browserName is string && data.browserName.size() <= 40))
       && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32))
       && (!('approxRegion' in data) || (data.approxRegion is string && data.approxRegion.size() <= 80))
+      && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+      && (!('geoCountry' in data) || (data.geoCountry is string && data.geoCountry.size() <= 80))
+      && (!('geoState' in data) || (data.geoState is string && data.geoState.size() <= 80))
+      && (!('geoCity' in data) || (data.geoCity is string && data.geoCity.size() <= 80))
+      && (!('isp' in data) || (data.isp is string && data.isp.size() <= 120))
       && (!('deviceSignature' in data) || (data.deviceSignature is string && data.deviceSignature.size() <= 80))
       && (!('suspiciousFlag' in data) || (data.suspiciousFlag is bool))
       && (!('suspiciousReason' in data) || (data.suspiciousReason is string && data.suspiciousReason.size() <= 240))
+      && (!('cameraConsentGranted' in data) || (data.cameraConsentGranted is bool))
+      && (!('cameraSessionActive' in data) || (data.cameraSessionActive is bool))
+      && (!('cameraConsentPurpose' in data) || (data.cameraConsentPurpose is string && data.cameraConsentPurpose.size() <= 100))
+      && (!('cameraLastActiveAtMs' in data) || (data.cameraLastActiveAtMs is number && data.cameraLastActiveAtMs >= 0 && data.cameraLastActiveAtMs <= 9999999999999))
       && (!('importanceNotice' in data) || (data.importanceNotice is bool))
       && (!('dailyStreak' in data) || (data.dailyStreak is number && data.dailyStreak >= 0 && data.dailyStreak <= 365))
       && (!('lastDailyLoginDate' in data) || (data.lastDailyLoginDate is string && data.lastDailyLoginDate.size() <= 16))
@@ -244,6 +275,8 @@ service cloud.firestore {
       && (!('playTaskClaimDate' in data) || (data.playTaskClaimDate is string && data.playTaskClaimDate.size() <= 16))
       && (!('watchCoins' in data) || (data.watchCoins is number && data.watchCoins >= 0 && data.watchCoins <= 1000000))
       && (!('watchCoinsExpiresMs' in data) || (data.watchCoinsExpiresMs is number && data.watchCoinsExpiresMs >= 0 && data.watchCoinsExpiresMs <= 9999999999999))
+      && (!('coinClaimedAtMs' in data) || (data.coinClaimedAtMs is number && data.coinClaimedAtMs >= 0 && data.coinClaimedAtMs <= 9999999999999))
+      && (!('coinExpiresAtMs' in data) || (data.coinExpiresAtMs is number && data.coinExpiresAtMs >= 0 && data.coinExpiresAtMs <= 9999999999999))
       && (!('lastRewardLogId' in data) || (data.lastRewardLogId is string && data.lastRewardLogId.size() <= 128))
       && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128));
     }
@@ -253,16 +286,21 @@ service cloud.firestore {
         'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'banned', 'refCode', 'refBy', 'lastRefClaimId', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'winningCoins', 'totalCoinsEarned', 'totalCoinsSpent',
+        'uid', 'name', 'ign', 'ffuid', 'email', 'authMethod', 'coins', 'winningCoins', 'totalCoinsEarned', 'totalCoinsSpent',
         'banned', 'accountStatus', 'verified', 'banReason', 'banUntilMs', 'bannedBy', 'sessionRevokedAtMs',
+        'forcePasswordReset', 'passwordResetRequestedAtMs', 'deactivatedAtMs', 'deletedAtMs',
         'refCode', 'refBy', 'lastRefClaimId', 'createdAt', 'updatedAt',
-        'firstName', 'lastName', 'username', 'photoUrl', 'mobile',
+        'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone',
         'matchesPlayed', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'importanceNotice',
-        'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'deviceType', 'osName', 'appVersion', 'approxRegion', 'deviceSignature',
+        'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
+        'currentSessionId', 'currentSessionStartMs', 'sessionStatus',
+        'deviceType', 'deviceModel', 'osName', 'browserName', 'appVersion', 'approxRegion',
+        'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp', 'deviceSignature',
         'suspiciousFlag', 'suspiciousReason',
+        'cameraConsentGranted', 'cameraSessionActive', 'cameraConsentPurpose', 'cameraLastActiveAtMs',
         'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate', 'spinsUsedToday', 'lastSpinDate', 'spinDoubleActive',
         'adsWatchedToday', 'lastAdDate', 'adsBonusClaimDate', 'joinTaskClaimDate', 'playTaskClaimDate',
-        'watchCoins', 'watchCoinsExpiresMs', 'lastRewardLogId', 'lastWithdrawalId'
+        'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'lastWithdrawalId'
       ])
       && data.uid is string && data.uid == userId && data.uid == request.auth.uid
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
@@ -270,7 +308,7 @@ service cloud.firestore {
       && data.ffuid is string && data.ffuid.size() <= 20
       && data.email is string
       && (
-        (request.auth.token.email is string && data.email.lower() == request.auth.token.email.lower()) ||
+        ('email' in request.auth.token && request.auth.token.email is string && data.email.lower() == request.auth.token.email.lower()) ||
         (!('email' in request.auth.token) && data.email == userId + '@player.agbattle')
       )
       && data.email.size() >= 3 && data.email.size() <= 120
@@ -280,7 +318,7 @@ service cloud.firestore {
       && (!('totalCoinsSpent' in data) || data.totalCoinsSpent == 0)
       && data.banned == false
       && (!('accountStatus' in data) || data.accountStatus == 'active')
-      && (!('verified' in data) || data.verified == false || data.verified == (request.auth.token.email_verified == true))
+      && (!('verified' in data) || data.verified == false || ('email_verified' in request.auth.token && data.verified == (request.auth.token.email_verified == true)))
       && data.refCode is string && data.refCode.size() >= 4 && data.refCode.size() <= 16 && data.refCode.matches('^[A-Z0-9]+$')
       && data.refBy is string && data.refBy == ''
       && data.lastRefClaimId is string && data.lastRefClaimId == ''
@@ -292,6 +330,8 @@ service cloud.firestore {
       && (!('spinsUsedToday' in data) || data.spinsUsedToday == 0)
       && (!('adsWatchedToday' in data) || data.adsWatchedToday == 0)
       && (!('watchCoins' in data) || data.watchCoins == 0)
+      && (!('coinClaimedAtMs' in data) || data.coinClaimedAtMs == 0)
+      && (!('coinExpiresAtMs' in data) || data.coinExpiresAtMs == 0)
       && isValidUserOptionalFields(data)
       && data.createdAt == request.time
       && data.updatedAt == request.time;
@@ -368,7 +408,8 @@ service cloud.firestore {
         'title', 'mode', 'map', 'fee', 'prize', 'slots', 'filledSlots', 'time', 'banner', 'status', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'title', 'mode', 'map', 'fee', 'prize', 'slots', 'filledSlots', 'time', 'banner', 'status',
+        'title', 'mode', 'map', 'fee', 'prize', 'slots', 'filledSlots', 'time', 'banner',
+        'card_image_url', 'match_banner_url', 'status',
         'perKill', 'matchType', 'version', 'rules', 'shortId',
         'winnerUid', 'winnerIgn', 'createdAt', 'updatedAt'
       ])
@@ -381,6 +422,8 @@ service cloud.firestore {
       && data.filledSlots is number && data.filledSlots >= 0 && data.filledSlots <= 100
       && data.time is string && data.time.size() <= 60
       && data.banner is string && data.banner.size() <= 500000
+      && (!('card_image_url' in data) || (data.card_image_url is string && data.card_image_url.size() <= 500000))
+      && (!('match_banner_url' in data) || (data.match_banner_url is string && data.match_banner_url.size() <= 500000))
       && data.status in ['upcoming', 'open', 'closed', 'ongoing', 'done', 'cancelled']
       && (!('perKill' in data) || (data.perKill is number && data.perKill >= 0 && data.perKill <= 10000))
       && (!('matchType' in data) || (data.matchType in ['Solo', 'Duo', 'Squad']))
@@ -487,20 +530,103 @@ service cloud.firestore {
 
     function isValidLoginLog(data) {
       return data.keys().hasAll(['userId', 'username', 'email', 'status', 'method', 'deviceType', 'osName', 'appVersion', 'createdAt'])
-      && data.keys().hasOnly(['userId', 'username', 'email', 'status', 'method', 'deviceType', 'osName', 'appVersion', 'approxRegion', 'deviceSignature', 'sessionDurationSec', 'suspicious', 'note', 'createdAt'])
+      && data.keys().hasOnly([
+        'userId', 'username', 'email', 'phoneNumber', 'eventType', 'sessionId',
+        'status', 'method', 'deviceType', 'deviceModel', 'osName', 'browserName',
+        'appVersion', 'approxRegion', 'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp',
+        'deviceSignature', 'logoutAtMs', 'sessionDurationSec', 'suspicious', 'note', 'createdAt'
+      ])
       && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
       && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+      && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
+      && (!('eventType' in data) || (data.eventType in ['login', 'failed_login', 'logout', 'session_expired', 'session_revoked']))
+      && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
       && data.status in ['success', 'failed']
-      && data.method in ['google', 'email', 'facebook', 'discord']
+      && data.method in ['google', 'email', 'phone', 'facebook', 'discord']
       && data.deviceType is string && data.deviceType.size() <= 40
+      && (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 60))
       && data.osName is string && data.osName.size() <= 40
+      && (!('browserName' in data) || (data.browserName is string && data.browserName.size() <= 40))
       && data.appVersion is string && data.appVersion.size() <= 32
       && (!('approxRegion' in data) || (data.approxRegion is string && data.approxRegion.size() <= 80))
+      && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+      && (!('geoCountry' in data) || (data.geoCountry is string && data.geoCountry.size() <= 80))
+      && (!('geoState' in data) || (data.geoState is string && data.geoState.size() <= 80))
+      && (!('geoCity' in data) || (data.geoCity is string && data.geoCity.size() <= 80))
+      && (!('isp' in data) || (data.isp is string && data.isp.size() <= 120))
       && (!('deviceSignature' in data) || (data.deviceSignature is string && data.deviceSignature.size() <= 80))
+      && (!('logoutAtMs' in data) || (data.logoutAtMs is number && data.logoutAtMs >= 0 && data.logoutAtMs <= 9999999999999))
       && (!('sessionDurationSec' in data) || (data.sessionDurationSec is number && data.sessionDurationSec >= 0 && data.sessionDurationSec <= 864000))
       && (!('suspicious' in data) || (data.suspicious is bool))
       && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+      && data.createdAt == request.time;
+    }
+
+    function isValidUserSession(data) {
+      return data.keys().hasAll([
+        'userId', 'username', 'email', 'method', 'status', 'startedAtMs', 'lastHeartbeatMs',
+        'deviceType', 'osName', 'appVersion', 'deviceSignature', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'username', 'email', 'phoneNumber', 'method', 'status',
+        'startedAtMs', 'lastHeartbeatMs', 'endedAtMs', 'durationSec',
+        'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp',
+        'deviceType', 'deviceModel', 'osName', 'browserName', 'appVersion', 'deviceSignature',
+        'note', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+      && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
+      && data.method in ['google', 'email', 'phone', 'facebook', 'discord']
+      && data.status in ['online', 'idle', 'logged_out', 'expired', 'revoked']
+      && data.startedAtMs is number && data.startedAtMs >= 0 && data.startedAtMs <= 9999999999999
+      && data.lastHeartbeatMs is number && data.lastHeartbeatMs >= 0 && data.lastHeartbeatMs <= 9999999999999
+      && (!('endedAtMs' in data) || (data.endedAtMs is number && data.endedAtMs >= 0 && data.endedAtMs <= 9999999999999))
+      && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 864000))
+      && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+      && (!('geoCountry' in data) || (data.geoCountry is string && data.geoCountry.size() <= 80))
+      && (!('geoState' in data) || (data.geoState is string && data.geoState.size() <= 80))
+      && (!('geoCity' in data) || (data.geoCity is string && data.geoCity.size() <= 80))
+      && (!('isp' in data) || (data.isp is string && data.isp.size() <= 120))
+      && data.deviceType is string && data.deviceType.size() <= 40
+      && (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 60))
+      && data.osName is string && data.osName.size() <= 40
+      && (!('browserName' in data) || (data.browserName is string && data.browserName.size() <= 40))
+      && data.appVersion is string && data.appVersion.size() <= 32
+      && data.deviceSignature is string && data.deviceSignature.size() <= 80
+      && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidUserActivityLog(data) {
+      return data.keys().hasAll([
+        'userId', 'username', 'email', 'eventType', 'title', 'details', 'timestampMs', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'username', 'email', 'eventType', 'title', 'details',
+        'sessionId', 'ipAddress', 'geoLocation', 'deviceInfo', 'timestampMs', 'createdAt'
+      ])
+      && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+      && data.eventType in [
+        'app_opened', 'login_completed', 'login_failed', 'logout_completed',
+        'session_expired', 'session_revoked', 'tournament_joined', 'match_completed',
+        'wallet_deposit', 'withdrawal_requested', 'coins_received', 'coins_spent',
+        'coin_expired', 'profile_updated', 'settings_changed', 'password_reset_requested',
+        'password_changed', 'account_deactivated', 'account_deleted', 'account_restored',
+        'camera_started', 'camera_stopped'
+      ]
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+      && data.details is string && data.details.size() >= 1 && data.details.size() <= 400
+      && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
+      && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+      && (!('geoLocation' in data) || (data.geoLocation is string && data.geoLocation.size() <= 120))
+      && (!('deviceInfo' in data) || (data.deviceInfo is string && data.deviceInfo.size() <= 120))
+      && data.timestampMs is number && data.timestampMs >= 0 && data.timestampMs <= 9999999999999
       && data.createdAt == request.time;
     }
 
@@ -510,7 +636,7 @@ service cloud.firestore {
       && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
       && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
       && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 120
-      && data.type in ['add', 'deduct', 'set', 'bonus', 'compensation', 'fraud_remove', 'refund', 'tournament_win', 'payment_topup']
+      && data.type in ['add', 'deduct', 'set', 'bonus', 'compensation', 'fraud_remove', 'refund', 'tournament_win', 'payment_topup', 'coin_expired']
       && data.prevBalance is number && data.prevBalance >= 0 && data.prevBalance <= 10000000
       && data.delta is number && data.delta >= -10000000 && data.delta <= 10000000
       && data.newBalance is number && data.newBalance >= 0 && data.newBalance <= 10000000
@@ -527,7 +653,7 @@ service cloud.firestore {
       && data.keys().hasOnly(['userId', 'username', 'action', 'durationHours', 'expiresAtMs', 'reason', 'adminId', 'adminEmail', 'createdAt'])
       && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
       && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
-      && data.action in ['ban', 'suspend', 'restrict', 'unban']
+      && data.action in ['ban', 'suspend', 'restrict', 'unban', 'deactivate', 'delete', 'restore']
       && (!('durationHours' in data) || (data.durationHours is number && data.durationHours >= 0 && data.durationHours <= 87600))
       && (!('expiresAtMs' in data) || (data.expiresAtMs is number && data.expiresAtMs >= 0 && data.expiresAtMs <= 9999999999999))
       && data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 300
@@ -583,7 +709,7 @@ service cloud.firestore {
       return data.keys().hasAll(['action', 'category', 'targetType', 'targetId', 'targetLabel', 'details', 'adminId', 'adminEmail', 'adminRole', 'createdAt'])
       && data.keys().hasOnly(['action', 'category', 'targetType', 'targetId', 'targetLabel', 'details', 'adminId', 'adminEmail', 'adminRole', 'createdAt'])
       && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
-      && data.category in ['user', 'coin', 'ban', 'tournament', 'payment', 'reward', 'rbac', 'support', 'notification', 'settings']
+      && data.category in ['user', 'coin', 'ban', 'tournament', 'payment', 'reward', 'rbac', 'support', 'notification', 'settings', 'security']
       && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40
       && data.targetId is string && data.targetId.size() <= 128
       && data.targetLabel is string && data.targetLabel.size() <= 120
@@ -631,24 +757,54 @@ service cloud.firestore {
         && (
           (canManageUsers() && incoming().diff(existing()).affectedKeys().hasOnly([
             'banned', 'accountStatus', 'verified', 'banReason', 'banUntilMs', 'bannedBy',
-            'sessionRevokedAtMs', 'suspiciousFlag', 'suspiciousReason', 'username', 'name', 'ign', 'ffuid', 'updatedAt'
+            'deactivatedAtMs', 'deletedAtMs', 'sessionStatus', 'sessionRevokedAtMs',
+            'forcePasswordReset', 'passwordResetRequestedAtMs',
+            'suspiciousFlag', 'suspiciousReason', 'username', 'name', 'ign', 'ffuid', 'updatedAt'
           ])) ||
           ((canManageFinance() || canManageTournaments()) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'coins', 'winningCoins', 'totalCoinsEarned', 'totalCoinsSpent', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'updatedAt'
+            'coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs',
+            'totalCoinsEarned', 'totalCoinsSpent', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'updatedAt'
           ])) ||
           (isOwner(userId) && (
-            // Allow telemetry/session/logout update even if session state changes, without touching financial or moderation flags
+            // Allow telemetry/session/camera/security updates without touching financial balances
             (incoming().diff(existing()).affectedKeys().hasOnly([
-                'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs',
-                'deviceType', 'osName', 'appVersion', 'approxRegion', 'deviceSignature',
+                'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
+                'currentSessionId', 'currentSessionStartMs', 'sessionStatus', 'authMethod', 'registeredPhone',
+                'deviceType', 'deviceModel', 'osName', 'browserName', 'appVersion', 'approxRegion',
+                'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp', 'deviceSignature',
+                'cameraConsentGranted', 'cameraSessionActive', 'cameraConsentPurpose', 'cameraLastActiveAtMs',
+                'forcePasswordReset', 'passwordResetRequestedAtMs',
                 'suspiciousFlag', 'suspiciousReason', 'updatedAt'
               ])
               && incoming().coins == existing().coins
               && incoming().banned == existing().banned
               && (!('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
+              && (!('coinExpiresAtMs' in existing()) || incoming().coinExpiresAtMs == existing().coinExpiresAtMs)
               && (!('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus)
               && (!('verified' in existing()) || incoming().verified == existing().verified)
               && (!('sessionRevokedAtMs' in existing()) || incoming().sessionRevokedAtMs == existing().sessionRevokedAtMs)) ||
+            // Allow owner soft-delete of their own account before Auth deletion
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+                'accountStatus', 'deletedAtMs', 'banned', 'banReason',
+                'sessionStatus', 'lastLogoutAtMs', 'lastSeenMs', 'updatedAt'
+              ])
+              && incoming().accountStatus == 'deleted'
+              && incoming().banned == true
+              && incoming().coins == existing().coins) ||
+            // Allow automatic 24-hour expiration reset once coinExpiresAtMs is due
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+                'coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs', 'updatedAt'
+              ])
+              && 'coinExpiresAtMs' in existing()
+              && existing().coinExpiresAtMs is number
+              && existing().coinExpiresAtMs > 0
+              && request.time.toMillis() >= existing().coinExpiresAtMs
+              && incoming().coins == 0
+              && (!('winningCoins' in incoming()) || incoming().winningCoins == 0)
+              && (!('watchCoins' in incoming()) || incoming().watchCoins == 0)
+              && incoming().coinClaimedAtMs == 0
+              && incoming().coinExpiresAtMs == 0
+              && incoming().banned == existing().banned) ||
             ((!('banned' in existing()) || !(existing().banned is bool) || existing().banned == false) && incoming().banned == false && (
               (incoming().diff(existing()).affectedKeys().hasOnly([
                   'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'winningCoins', 'banned',
@@ -657,34 +813,40 @@ service cloud.firestore {
                   'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate',
                   'spinsUsedToday', 'lastSpinDate', 'spinDoubleActive',
                   'adsWatchedToday', 'lastAdDate', 'adsBonusClaimDate', 'joinTaskClaimDate', 'playTaskClaimDate',
-                  'watchCoins', 'watchCoinsExpiresMs', 'lastRewardLogId', 'lastWithdrawalId',
+                  'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'lastWithdrawalId',
                   'createdAt', 'updatedAt'
                 ])
                 && incoming().uid == userId
                 && ((!('coins' in existing()) || !(existing().coins is number) || existing().coins < 0 || existing().coins > 10000000) ? incoming().coins == 0 : incoming().coins == existing().coins)
                 && (!('winningCoins' in incoming()) || ((!('winningCoins' in existing()) || !(existing().winningCoins is number) || existing().winningCoins < 0 || existing().winningCoins > 10000000) ? incoming().winningCoins == 0 : incoming().winningCoins == existing().winningCoins))
+                && (!('coinClaimedAtMs' in incoming()) || ((!('coinClaimedAtMs' in existing()) || !(existing().coinClaimedAtMs is number) || existing().coinClaimedAtMs < 0 || existing().coinClaimedAtMs > 9999999999999) ? incoming().coinClaimedAtMs == 0 : incoming().coinClaimedAtMs == existing().coinClaimedAtMs))
+                && (!('coinExpiresAtMs' in incoming()) || ((!('coinExpiresAtMs' in existing()) || !(existing().coinExpiresAtMs is number) || existing().coinExpiresAtMs < 0 || existing().coinExpiresAtMs > 9999999999999) ? incoming().coinExpiresAtMs == 0 : incoming().coinExpiresAtMs == existing().coinExpiresAtMs))
                 && (!('rewardsEarned' in incoming()) || ((!('rewardsEarned' in existing()) || !(existing().rewardsEarned is number) || existing().rewardsEarned < 0 || existing().rewardsEarned > 10000000) ? incoming().rewardsEarned == 0 : incoming().rewardsEarned == existing().rewardsEarned))
                 && (!('matchesPlayed' in incoming()) || ((!('matchesPlayed' in existing()) || !(existing().matchesPlayed is number) || existing().matchesPlayed < 0 || existing().matchesPlayed > 100000) ? incoming().matchesPlayed == 0 : incoming().matchesPlayed == existing().matchesPlayed))
                 && (!('totalKills' in incoming()) || ((!('totalKills' in existing()) || !(existing().totalKills is number) || existing().totalKills < 0 || existing().totalKills > 1000000) ? incoming().totalKills == 0 : incoming().totalKills == existing().totalKills))
                 && (!('refBy' in incoming()) || ((!('refBy' in existing()) || !(existing().refBy is string) || existing().refBy.size() > 128) ? incoming().refBy == '' : incoming().refBy == existing().refBy))
                 && (!('lastRefClaimId' in incoming()) || ((!('lastRefClaimId' in existing()) || !(existing().lastRefClaimId is string) || existing().lastRefClaimId.size() > 128) ? incoming().lastRefClaimId == '' : incoming().lastRefClaimId == existing().lastRefClaimId))) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'ign', 'ffuid', 'importanceNotice', 'updatedAt'])
+              (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone', 'ign', 'ffuid', 'importanceNotice', 'updatedAt'])
                 && incoming().coins == existing().coins
                 && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'matchesPlayed', 'watchCoins', 'watchCoinsExpiresMs', 'totalCoinsSpent', 'updatedAt'])
+              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'matchesPlayed', 'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'totalCoinsSpent', 'updatedAt'])
                 && incoming().coins >= 0
                 && incoming().coins <= existing().coins
                 && (!('winningCoins' in incoming()) || (('winningCoins' in existing() && incoming().winningCoins <= existing().winningCoins) || (!('winningCoins' in existing()) && incoming().winningCoins == 0)))
                 && (!('watchCoins' in incoming()) || !('watchCoins' in existing()) || incoming().watchCoins <= existing().watchCoins)
+                && (
+                  (incoming().coins == 0 && (!('coinClaimedAtMs' in incoming()) || incoming().coinClaimedAtMs == 0) && (!('coinExpiresAtMs' in incoming()) || incoming().coinExpiresAtMs == 0)) ||
+                  ((!('coinClaimedAtMs' in existing()) || !('coinClaimedAtMs' in incoming()) || incoming().coinClaimedAtMs == existing().coinClaimedAtMs) && (!('coinExpiresAtMs' in existing()) || !('coinExpiresAtMs' in incoming()) || incoming().coinExpiresAtMs == existing().coinExpiresAtMs))
+                )
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)) ||
               (incoming().diff(existing()).affectedKeys().hasOnly([
-                  'coins', 'rewardsEarned', 'totalCoinsEarned', 'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate',
+                  'coins', 'winningCoins', 'rewardsEarned', 'totalCoinsEarned', 'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate',
                   'spinsUsedToday', 'lastSpinDate', 'spinDoubleActive', 'adsWatchedToday', 'lastAdDate',
                   'adsBonusClaimDate', 'joinTaskClaimDate', 'playTaskClaimDate',
-                  'watchCoins', 'watchCoinsExpiresMs', 'lastRewardLogId', 'updatedAt'
+                  'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'updatedAt'
                 ])
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)
@@ -692,30 +854,78 @@ service cloud.firestore {
                 && isValidId(incoming().lastRewardLogId)
                 && incoming().lastRewardLogId.matches('^(daily_login|daily_checkin|watch_ad|watch_ad_bonus|join_task|play_task|spin)_[0-9]{4}_[0-9]{2}_[0-9]{2}(_[0-9]{1,3})?$')
                 && (!('lastRewardLogId' in existing()) || !(existing().lastRewardLogId is string) || incoming().lastRewardLogId != existing().lastRewardLogId)
-                && incoming().coins >= existing().coins
-                && incoming().coins <= existing().coins + 2000
+                && (
+                  (
+                    incoming().coins >= existing().coins
+                    && incoming().coins <= existing().coins + 2000
+                    && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
+                  ) ||
+                  (
+                    'coinExpiresAtMs' in existing()
+                    && existing().coinExpiresAtMs is number
+                    && existing().coinExpiresAtMs > 0
+                    && request.time.toMillis() >= existing().coinExpiresAtMs
+                    && incoming().coins >= 0
+                    && incoming().coins <= 2000
+                    && (!('winningCoins' in incoming()) || incoming().winningCoins == 0)
+                  )
+                )
                 && (!('rewardsEarned' in incoming()) || !('rewardsEarned' in existing()) || !(existing().rewardsEarned is number) || existing().rewardsEarned < 0 || incoming().rewardsEarned <= existing().rewardsEarned + 2000)) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'refBy', 'updatedAt'])
+              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs', 'refBy', 'updatedAt'])
                 && (!('refBy' in existing()) || existing().refBy == '')
                 && incoming().refBy != ''
                 && incoming().refBy != existing().refCode
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)
                 && exists(/databases/$(database)/documents/referralCodes/$(incoming().refBy))
                 && (
-                  (exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + get(/databases/$(database)/documents/settings/public).data.refUser) ||
-                  (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + 10)
+                  (
+                    (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
+                    && (
+                      (exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + get(/databases/$(database)/documents/settings/public).data.refUser) ||
+                      (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + 10)
+                    )
+                  ) ||
+                  (
+                    'coinExpiresAtMs' in existing()
+                    && existing().coinExpiresAtMs is number
+                    && existing().coinExpiresAtMs > 0
+                    && request.time.toMillis() >= existing().coinExpiresAtMs
+                    && (!('winningCoins' in incoming()) || incoming().winningCoins == 0)
+                    && (!('watchCoins' in incoming()) || incoming().watchCoins == 0)
+                    && (
+                      (exists(/databases/$(database)/documents/settings/public) && incoming().coins == get(/databases/$(database)/documents/settings/public).data.refUser) ||
+                      (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == 10)
+                    )
+                  )
                 )) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'lastRefClaimId', 'updatedAt'])
+              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRefClaimId', 'updatedAt'])
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && isValidId(incoming().lastRefClaimId)
                 && get(/databases/$(database)/documents/referralClaims/$(incoming().lastRefClaimId)).data.ownerUid == request.auth.uid
                 && get(/databases/$(database)/documents/referralClaims/$(incoming().lastRefClaimId)).data.claimedByReferrer == false
                 && getAfter(/databases/$(database)/documents/referralClaims/$(incoming().lastRefClaimId)).data.claimedByReferrer == true
                 && (
-                  (exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + get(/databases/$(database)/documents/settings/public).data.refRef) ||
-                  (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + 10)
+                  (
+                    (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
+                    && (
+                      (exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + get(/databases/$(database)/documents/settings/public).data.refRef) ||
+                      (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == existing().coins + 10)
+                    )
+                  ) ||
+                  (
+                    'coinExpiresAtMs' in existing()
+                    && existing().coinExpiresAtMs is number
+                    && existing().coinExpiresAtMs > 0
+                    && request.time.toMillis() >= existing().coinExpiresAtMs
+                    && (!('winningCoins' in incoming()) || incoming().winningCoins == 0)
+                    && (!('watchCoins' in incoming()) || incoming().watchCoins == 0)
+                    && (
+                      (exists(/databases/$(database)/documents/settings/public) && incoming().coins == get(/databases/$(database)/documents/settings/public).data.refRef) ||
+                      (!exists(/databases/$(database)/documents/settings/public) && incoming().coins == 10)
+                    )
+                  )
                 )) ||
-              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'lastWithdrawalId', 'updatedAt'])
+              (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastWithdrawalId', 'updatedAt'])
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)
                 && 'lastWithdrawalId' in incoming()
@@ -729,6 +939,10 @@ service cloud.firestore {
                 && incoming().winningCoins >= 0
                 && incoming().coins < existing().coins
                 && incoming().winningCoins < existing().winningCoins
+                && (
+                  (incoming().coins == 0 && (!('coinClaimedAtMs' in incoming()) || incoming().coinClaimedAtMs == 0) && (!('coinExpiresAtMs' in incoming()) || incoming().coinExpiresAtMs == 0)) ||
+                  ((!('coinClaimedAtMs' in existing()) || !('coinClaimedAtMs' in incoming()) || incoming().coinClaimedAtMs == existing().coinClaimedAtMs) && (!('coinExpiresAtMs' in existing()) || !('coinExpiresAtMs' in incoming()) || incoming().coinExpiresAtMs == existing().coinExpiresAtMs))
+                )
                 && (existing().coins - incoming().coins) >= 1
                 && (existing().winningCoins - incoming().winningCoins) >= 1)
             ))
@@ -920,10 +1134,51 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    match /userSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(sessionId) && isSignedIn() && isValidUserSession(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(sessionId) && isSignedIn() && isValidUserSession(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (canManageUsers()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endedAtMs', 'durationSec', 'note', 'updatedAt'])
+            && incoming().status == 'revoked') ||
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastHeartbeatMs', 'status', 'endedAtMs', 'durationSec', 'note', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /userActivityLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(logId) && isSignedIn() && isValidUserActivityLog(incoming())
+        && (isAdmin() || incoming().userId == request.auth.uid);
+      allow update, delete: if false;
+    }
+
     match /coinTransactions/{txId} {
       allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
-      allow create: if isValidId(txId) && (canManageFinance() || canManageTournaments()) && isValidCoinTransaction(incoming());
+      allow create: if isValidId(txId) && isSignedIn() && isValidCoinTransaction(incoming()) && (
+        canManageFinance() ||
+        canManageTournaments() ||
+        (
+          incoming().userId == request.auth.uid
+          && incoming().adminId == request.auth.uid
+          && incoming().type == 'coin_expired'
+          && incoming().newBalance == 0
+          && incoming().delta < 0
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinExpiresAtMs is number
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinExpiresAtMs > 0
+          && request.time.toMillis() >= get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coinExpiresAtMs
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins == 0
+        )
+      );
       allow update, delete: if false;
     }
 

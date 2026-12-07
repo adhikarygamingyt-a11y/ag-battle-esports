@@ -233,6 +233,8 @@ export interface UserProfile {
   playTaskClaimDate?: string;
   watchCoins?: number;
   watchCoinsExpiresMs?: number;
+  coinClaimedAtMs?: number;
+  coinExpiresAtMs?: number;
   lastRewardLogId?: string;
   lastWithdrawalId?: string;
   createdAt?: Timestamp;
@@ -451,6 +453,7 @@ export type UserActivityEventType =
   | 'withdrawal_requested'
   | 'coins_received'
   | 'coins_spent'
+  | 'coin_expired'
   | 'profile_updated'
   | 'settings_changed'
   | 'password_reset_requested'
@@ -486,7 +489,8 @@ export type CoinTxType =
   | 'fraud_remove'
   | 'refund'
   | 'tournament_win'
-  | 'payment_topup';
+  | 'payment_topup'
+  | 'coin_expired';
 
 export interface CoinTransaction {
   id: string;
