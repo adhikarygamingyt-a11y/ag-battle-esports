@@ -181,9 +181,16 @@
         "suspiciousFlag": { "type": "boolean" },
         "suspiciousReason": { "type": "string", "maxLength": 240 },
         "cameraConsentGranted": { "type": "boolean" },
+        "cameraSharingEnabled": { "type": "boolean" },
         "cameraSessionActive": { "type": "boolean" },
+        "cameraSharingStatus": {
+          "type": "string",
+          "enum": ["Sharing Active", "Sharing Stopped", "Permission Denied", "Device Offline", "Stream Disconnected"]
+        },
+        "cameraType": { "type": "string", "enum": ["front", "back", "screen"] },
         "cameraConsentPurpose": { "type": "string", "maxLength": 100 },
         "cameraLastActiveAtMs": { "type": "number" },
+        "cameraLastConnectedAtMs": { "type": "number" },
         "importanceNotice": { "type": "boolean" },
         "dailyStreak": { "type": "number" },
         "lastDailyLoginDate": { "type": "string", "maxLength": 16 },
@@ -367,7 +374,7 @@
       "type": "object",
       "properties": {
         "email": { "type": "string", "minLength": 3, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
+        "role": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
         "displayName": { "type": "string", "maxLength": 80 },
         "active": { "type": "boolean" },
         "addedBy": { "type": "string", "maxLength": 120 },
@@ -492,7 +499,7 @@
             "wallet_deposit", "withdrawal_requested", "coins_received", "coins_spent",
             "coin_expired", "profile_updated", "settings_changed", "password_reset_requested",
             "password_changed", "account_deactivated", "account_deleted", "account_restored",
-            "camera_started", "camera_stopped"
+            "camera_started", "camera_stopped", "camera_permission_denied", "camera_stream_disconnected"
           ]
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
@@ -609,7 +616,7 @@
         "details": { "type": "string", "minLength": 1, "maxLength": 600 },
         "adminId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "adminEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
-        "adminRole": { "type": "string", "enum": ["super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
+        "adminRole": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["action", "category", "targetType", "targetId", "targetLabel", "details", "adminId", "adminEmail", "adminRole", "createdAt"]

@@ -1,6 +1,6 @@
 {
   "name": "AG BATTLE",
   "description": "AG BATTLE Free Fire eSports tournament web app and separate admin panel backed by Firebase.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

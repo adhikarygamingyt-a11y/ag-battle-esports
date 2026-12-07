@@ -20,6 +20,7 @@ import {
   Award,
   Ban,
   Bell,
+  Camera,
   Coins,
   CreditCard,
   Download,
@@ -43,6 +44,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminBannerManager } from '../components/AdminBannerManager';
+import { AdminCameraPreviewPanel } from '../components/AdminCameraPreviewPanel';
 import { AdminCustomizer } from '../components/AdminCustomizer';
 import { AdminDashboard, AdminTab } from '../components/AdminDashboard';
 import {
@@ -287,7 +289,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     () => ({
       uid: fbUser?.uid || 'admin',
       email: fbUser?.email || '',
-      role: adminGrant?.role || (isAdminEmail(fbUser?.email) ? 'super_admin' : 'admin'),
+      role: adminGrant?.role || (isAdminEmail(fbUser?.email) ? 'owner' : 'admin'),
     }),
     [fbUser?.uid, fbUser?.email, adminGrant?.role]
   );
@@ -1312,6 +1314,9 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const totalSlotsBooked = tournaments.reduce((sum, t) => sum + t.filledSlots, 0);
 
   const pendingTotalCount = pendingPayments.length + pendingWithdrawals.length;
+  const activeCameraUsersCount = nonAdminPlayers.filter(
+    (p) => p.cameraSessionActive && p.cameraSharingStatus === 'Sharing Active'
+  ).length;
 
   const allNavItems: {
     id: AdminTab;
@@ -1324,6 +1329,13 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     { id: 'users', label: 'User Management', icon: <Users className="w-4 h-4 shrink-0" />, perm: 'users_view' },
     { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'users_view' },
     { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'users_view' },
+    {
+      id: 'camera',
+      label: 'Camera & Screen',
+      icon: <Camera className="w-4 h-4 shrink-0" />,
+      badge: activeCameraUsersCount,
+      perm: 'users_view',
+    },
     { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
     { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
     {
@@ -2533,6 +2545,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             joinedUserIds={joinedUserIds}
             canModerate={hasAdminPermission(actorMeta.role, 'users_moderate')}
             canManageCoins={hasAdminPermission(actorMeta.role, 'coins')}
+            actorEmail={actorMeta.email}
             onInspectUser={(u, initialTab = 'overview') =>
               setInspectedUserState({ uid: u.uid, tab: initialTab })
             }
@@ -2548,11 +2561,22 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             userActivityLogs={userActivityLogs}
             onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'sessions' })}
             onRevokeSessions={handleRevokeSessions}
+            onOpenCameraPreview={() => setAtab('camera')}
           />
         )}
 
         {/* LOGIN & DEVICE ACTIVITY TAB */}
         {atab === 'logins' && <LoginActivityView loginLogs={loginLogs} />}
+
+        {/* VOLUNTARY LIVE CAMERA PREVIEW TAB */}
+        {atab === 'camera' && (
+          <AdminCameraPreviewPanel
+            fbUser={fbUser}
+            players={players}
+            onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'overview' })}
+            showToast={showToast}
+          />
+        )}
 
         {/* COIN MANAGEMENT & LEDGER TAB */}
         {atab === 'coins' && (
@@ -2909,6 +2933,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           adminLogs={adminLogs}
           canModerate={hasAdminPermission(actorMeta.role, 'users_moderate')}
           canManageCoins={hasAdminPermission(actorMeta.role, 'coins')}
+          actorEmail={actorMeta.email}
           onClose={() => setInspectedUserState(null)}
           onAdjustCoins={handleAdminCoinAdjust}
           onModerateUser={handleAdminModerate}

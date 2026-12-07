@@ -1,5 +1,4 @@
-import { ArrowLeft, Copy, Play, Trophy } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, Copy, Trophy } from 'lucide-react';
 import { getDefaultMatchBannerImage } from '../assets/modeArtwork';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import {
@@ -10,7 +9,6 @@ import {
 } from '../types/ag';
 import { modeToBannerId } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
-import { PlayStoreBannerAd, PlayStoreRewardedAdModal } from './PlayStoreAdCard';
 
 export type MatchFilterTab = 'upcoming' | 'ongoing' | 'results';
 
@@ -46,29 +44,8 @@ export function MatchBrowser({
   onOpenLeaderboard,
 }: MatchBrowserProps) {
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
-  const [watchJoinTarget, setWatchJoinTarget] = useState<Tournament | null>(null);
-  const [watchSecondsLeft, setWatchSecondsLeft] = useState(5);
-
-  useEffect(() => {
-    if (!watchJoinTarget) return undefined;
-    if (watchSecondsLeft <= 0) {
-      const target = watchJoinTarget;
-      setWatchJoinTarget(null);
-      onJoinMatch(target);
-      return undefined;
-    }
-    const timer = setTimeout(() => setWatchSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [watchJoinTarget, watchSecondsLeft, onJoinMatch]);
-
-  const adDuration = Math.max(3, Math.min(30, Number(pubSet.adDurationSeconds ?? 5)));
 
   const handleJoinClick = (t: Tournament) => {
-    if (t.fee === 0 && pubSet.playAdsEnabled !== false) {
-      setWatchSecondsLeft(adDuration);
-      setWatchJoinTarget(t);
-      return;
-    }
     onJoinMatch(t);
   };
 
@@ -305,8 +282,6 @@ export function MatchBrowser({
                               ? 'bg-emerald-600 text-white'
                               : isFull || t.status !== 'open'
                               ? 'bg-slate-400 text-white cursor-not-allowed'
-                              : t.fee === 0 && pubSet.playAdsEnabled !== false
-                              ? 'bg-white border-2 border-[#1a6eff] text-[#1a6eff] hover:bg-sky-50'
                               : 'bg-[#1a6eff] hover:bg-[#1359d6] text-white'
                           }`}
                         >
@@ -318,11 +293,6 @@ export function MatchBrowser({
                             'COMING SOON'
                           ) : t.status === 'closed' ? (
                             'CLOSED'
-                          ) : t.fee === 0 && pubSet.playAdsEnabled !== false ? (
-                            <>
-                              <Play className="w-3.5 h-3.5 fill-current" />
-                              <span>WATCH JOIN</span>
-                            </>
                           ) : (
                             'JOIN NOW'
                           )}
@@ -360,24 +330,6 @@ export function MatchBrowser({
           <p className="text-sm text-[#94a3b8]">No {activeTab} matches in this category yet.</p>
         </div>
       )}
-
-      {/* Sponsored Google Play Store Ad Card */}
-      <PlayStoreBannerAd pubSet={pubSet} seedIndex={1} />
-
-      {/* Rewarded Play Store Ad for Free Match WATCH JOIN */}
-      <PlayStoreRewardedAdModal
-        open={Boolean(watchJoinTarget)}
-        pubSet={pubSet}
-        secondsLeft={watchSecondsLeft}
-        totalSeconds={adDuration}
-        title={
-          watchJoinTarget
-            ? `Unlocking Free Slot · ${watchJoinTarget.title}`
-            : 'Unlocking Free Match'
-        }
-        subtitle={`Watch this ${adDuration}-second Google Play Store preview to enter the Free Match for 0 coins.`}
-        onCancel={() => setWatchJoinTarget(null)}
-      />
 
       {/* Floating Trophy Leaderboard Button */}
       {pubSet.leaderboardEnabled !== false ? (

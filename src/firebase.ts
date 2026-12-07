@@ -9,7 +9,13 @@ import {
 import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
-export const ADMIN_EMAIL = 'adhikarygamingyt@gmail.com';
+export const OWNER_EMAIL = 'adhikarygamingyt@gmail.com';
+export const ADMIN_EMAIL = OWNER_EMAIL;
+
+export function isOwnerEmail(email?: string | null): boolean {
+  return (email || '').trim().toLowerCase() === OWNER_EMAIL;
+}
+
 export const DEFAULT_LOGO_URL =
   '/assets/aistudio/file_000000005a6081f5a78b367b744c2d17_96617be5.png';
 

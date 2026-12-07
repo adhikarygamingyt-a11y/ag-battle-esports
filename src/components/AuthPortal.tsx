@@ -469,6 +469,44 @@ export function AuthPortal({
             </p>
           </div>
         )}
+
+        <div className="mt-4 pt-3 border-t border-[#16264a]/70 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-[11px] font-semibold text-[#8ca0c9]">
+          <a
+            href="/about-us"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[#38bdf8] underline-offset-2 hover:underline transition-colors"
+          >
+            About Us
+          </a>
+          <span className="text-[#2c4373]" aria-hidden="true">·</span>
+          <a
+            href="/privacy-policy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[#38bdf8] underline-offset-2 hover:underline transition-colors"
+          >
+            Privacy Policy
+          </a>
+          <span className="text-[#2c4373]" aria-hidden="true">·</span>
+          <a
+            href="/terms-and-conditions"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[#38bdf8] underline-offset-2 hover:underline transition-colors"
+          >
+            Terms &amp; Conditions
+          </a>
+          <span className="text-[#2c4373]" aria-hidden="true">·</span>
+          <a
+            href="/faq"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-[#38bdf8] underline-offset-2 hover:underline transition-colors"
+          >
+            FAQ
+          </a>
+        </div>
       </motion.div>
 
       {/* Forgot Password Modal */}

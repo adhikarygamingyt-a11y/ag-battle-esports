@@ -74,7 +74,7 @@ export function AdminCustomizer({
 }: AdminCustomizerProps) {
   const [subTab, setSubTab] = useState<CustomizeSubTab>('brand');
   const [savingPhoto, setSavingPhoto] = useState<
-    'logo' | 'promo' | 'upi' | 'redeem' | 'ad' | null
+    'logo' | 'promo' | 'upi' | 'redeem' | null
   >(null);
 
   const subTabs: { id: CustomizeSubTab; label: string; icon: React.ReactNode }[] = [
@@ -102,7 +102,7 @@ export function AdminCustomizer({
   };
 
   const handleImageUpload = async (
-    field: 'logoUrl' | 'promoBannerUrl' | 'upiLogoUrl' | 'redeemLogoUrl' | 'customPlayAdLogoUrl',
+    field: 'logoUrl' | 'promoBannerUrl' | 'upiLogoUrl' | 'redeemLogoUrl',
     file: File | undefined,
     maxWidth: number
   ) => {
@@ -114,9 +114,7 @@ export function AdminCustomizer({
         ? 'promo'
         : field === 'upiLogoUrl'
         ? 'upi'
-        : field === 'redeemLogoUrl'
-        ? 'redeem'
-        : 'ad'
+        : 'redeem'
     );
     try {
       const compressed = await readCompressedImage(file, maxWidth);
@@ -130,9 +128,7 @@ export function AdminCustomizer({
           ? 'Home promo banner updated live'
           : field === 'upiLogoUrl'
           ? 'UPI photo updated live'
-          : field === 'redeemLogoUrl'
-          ? 'Google Play Redeem photo updated live'
-          : 'Advertiser logo updated live'
+          : 'Google Play Redeem photo updated live'
       );
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not upload image');
@@ -142,7 +138,7 @@ export function AdminCustomizer({
   };
 
   const handleRestoreImage = async (
-    field: 'logoUrl' | 'promoBannerUrl' | 'upiLogoUrl' | 'redeemLogoUrl' | 'customPlayAdLogoUrl'
+    field: 'logoUrl' | 'promoBannerUrl' | 'upiLogoUrl' | 'redeemLogoUrl'
   ) => {
     const nextValue = field === 'logoUrl' ? DEFAULT_LOGO_URL : '';
     const next = { ...setDraft, [field]: nextValue };
@@ -531,13 +527,8 @@ export function AdminCustomizer({
             )}
             {renderToggleRow(
               'watchAdsEnabled',
-              'Watch & Earn Coins',
-              'Enable rewarded Play Store ad previews for free coins.'
-            )}
-            {renderToggleRow(
-              'playAdsEnabled',
-              'Native Play Store Ad Banners',
-              'Show native Play Store promotional cards across Home, Earn & Wallet.'
+              'Free Coin Bonus Claims',
+              'Enable daily bonus coin claims inside the Earn tab.'
             )}
             {renderToggleRow(
               'leaderboardEnabled',
@@ -1250,88 +1241,6 @@ export function AdminCustomizer({
                 value={setDraft.termsText ?? DEFAULT_TERMS_CONDITIONS}
                 onChange={(e) => setSetDraft((s) => ({ ...s, termsText: e.target.value }))}
               />
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            <div>
-              <span className="ag-lbl" style={{ marginTop: 0 }}>
-                Google Play Store Native Ads
-              </span>
-              <select
-                className="ag-input"
-                value={setDraft.playAdsEnabled !== false ? '1' : '0'}
-                onChange={(e) =>
-                  setSetDraft((s) => ({ ...s, playAdsEnabled: e.target.value === '1' }))
-                }
-              >
-                <option value="1">Enabled (Banners + Watch Join + Watch &amp; Earn)</option>
-                <option value="0">Disabled</option>
-              </select>
-            </div>
-            <div>
-              <span className="ag-lbl" style={{ marginTop: 0 }}>
-                Custom Play Store Ad Title (optional)
-              </span>
-              <input
-                className="ag-input"
-                value={setDraft.customPlayAdTitle || ''}
-                onChange={(e) => setSetDraft((s) => ({ ...s, customPlayAdTitle: e.target.value }))}
-                placeholder="e.g. Free Fire MAX"
-              />
-            </div>
-            <div>
-              <span className="ag-lbl" style={{ marginTop: 0 }}>
-                Custom Play Store Ad URL (optional)
-              </span>
-              <input
-                className="ag-input font-mono"
-                value={setDraft.customPlayAdUrl || ''}
-                onChange={(e) => setSetDraft((s) => ({ ...s, customPlayAdUrl: e.target.value }))}
-                placeholder="https://play.google.com/store/apps/details?id=..."
-              />
-            </div>
-            <div>
-              <span className="ag-lbl" style={{ marginTop: 0 }}>
-                Custom Play Store Ad Tagline (optional)
-              </span>
-              <input
-                className="ag-input"
-                value={setDraft.customPlayAdSubtitle || ''}
-                onChange={(e) =>
-                  setSetDraft((s) => ({ ...s, customPlayAdSubtitle: e.target.value }))
-                }
-                placeholder="Install & play official tournaments"
-              />
-            </div>
-            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-              <div>
-                <span className="ag-lbl" style={{ marginTop: 0 }}>
-                  Custom Advertiser Icon URL (optional)
-                </span>
-                <input
-                  className="ag-input font-mono text-xs"
-                  value={setDraft.customPlayAdLogoUrl || ''}
-                  onChange={(e) =>
-                    setSetDraft((s) => ({ ...s, customPlayAdLogoUrl: e.target.value }))
-                  }
-                  placeholder="https://... (never uses AG BATTLE logo)"
-                />
-              </div>
-              <div>
-                <span className="ag-lbl" style={{ marginTop: 0 }}>
-                  Upload Advertiser Icon (optional)
-                </span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  disabled={savingPhoto === 'ad'}
-                  className="ag-input text-xs"
-                  onChange={(e) =>
-                    void handleImageUpload('customPlayAdLogoUrl', e.target.files?.[0], 256)
-                  }
-                />
-              </div>
             </div>
           </div>
         </div>

@@ -48,8 +48,16 @@ export type AccountStatus =
 
 export type AuthMethod = 'google' | 'email' | 'phone' | 'facebook' | 'discord';
 export type SessionStatus = 'online' | 'idle' | 'logged_out' | 'expired' | 'revoked';
+export type CameraSharingStatus =
+  | 'Sharing Active'
+  | 'Sharing Stopped'
+  | 'Permission Denied'
+  | 'Device Offline'
+  | 'Stream Disconnected';
+export type CameraFacingType = 'front' | 'back' | 'screen';
 
 export type AdminRole =
+  | 'owner'
   | 'super_admin'
   | 'admin'
   | 'tournament_manager'
@@ -216,9 +224,13 @@ export interface UserProfile {
   suspiciousFlag?: boolean;
   suspiciousReason?: string;
   cameraConsentGranted?: boolean;
+  cameraSharingEnabled?: boolean;
   cameraSessionActive?: boolean;
+  cameraSharingStatus?: CameraSharingStatus;
+  cameraType?: CameraFacingType;
   cameraConsentPurpose?: string;
   cameraLastActiveAtMs?: number;
+  cameraLastConnectedAtMs?: number;
   importanceNotice?: boolean;
   dailyStreak?: number;
   lastDailyLoginDate?: string;
@@ -462,7 +474,9 @@ export type UserActivityEventType =
   | 'account_deleted'
   | 'account_restored'
   | 'camera_started'
-  | 'camera_stopped';
+  | 'camera_stopped'
+  | 'camera_permission_denied'
+  | 'camera_stream_disconnected';
 
 export interface UserActivityEvent {
   id: string;

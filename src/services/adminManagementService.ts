@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, auth, db, handleFirestoreError, OperationType } from '../firebase';
+import { ADMIN_EMAIL, auth, db, handleFirestoreError, isOwnerEmail, OperationType } from '../firebase';
 import {
   getDefaultPushDestinationUrl,
   sendServerPushNotification,
@@ -98,6 +98,7 @@ export async function dispatchAdminPushQuietly(input: {
 /* ==================== RBAC PERMISSIONS ==================== */
 
 export const ROLE_LABELS: Record<AdminRole, string> = {
+  owner: 'Owner',
   super_admin: 'Super Admin',
   admin: 'Admin',
   tournament_manager: 'Tournament Manager',
@@ -106,7 +107,8 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<AdminRole, string> = {
-  super_admin: 'Complete system authority including RBAC admin management & critical security.',
+  owner: 'Exclusive Owner account with complete customization authority and permanent protection from all admin blocks.',
+  super_admin: 'High-level system authority including RBAC admin management & security operations.',
   admin: 'Full operational access across users, tournaments, payments, support & app settings.',
   tournament_manager: 'Create/edit tournaments, manage slots, room IDs & distribute match prizes.',
   support_manager: 'Manage support tickets, cheat reports, bans/suspensions & player alerts.',
@@ -126,20 +128,23 @@ export type AdminPermission =
   | 'rbac'
   | 'logs';
 
+const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
+  'dashboard',
+  'users_view',
+  'users_moderate',
+  'tournaments',
+  'finance',
+  'coins',
+  'support',
+  'notifications',
+  'settings',
+  'rbac',
+  'logs',
+];
+
 const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
-  super_admin: [
-    'dashboard',
-    'users_view',
-    'users_moderate',
-    'tournaments',
-    'finance',
-    'coins',
-    'support',
-    'notifications',
-    'settings',
-    'rbac',
-    'logs',
-  ],
+  owner: ALL_ADMIN_PERMISSIONS,
+  super_admin: ALL_ADMIN_PERMISSIONS,
   admin: [
     'dashboard',
     'users_view',
@@ -157,6 +162,14 @@ const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
   finance_manager: ['dashboard', 'users_view', 'finance', 'coins', 'logs'],
 };
 
+function assertCanModifyTargetUser(targetUser: AdminSafeUser, actor: AdminActorMeta): void {
+  if (isOwnerEmail(targetUser.email) && !isOwnerEmail(actor.email)) {
+    throw new Error(
+      'Protected Owner account (adhikarygamingyt@gmail.com) cannot be banned, restricted, or modified by other admins.'
+    );
+  }
+}
+
 export function hasAdminPermission(role: AdminRole | null, perm: AdminPermission): boolean {
   if (!role) return false;
   return ROLE_PERMISSIONS[role]?.includes(perm) ?? false;
@@ -166,12 +179,12 @@ export async function loadMyAdminGrant(
   uid: string,
   email?: string | null
 ): Promise<AdminGrant | null> {
-  if ((email || '').trim().toLowerCase() === ADMIN_EMAIL) {
+  if (isOwnerEmail(email)) {
     return {
       id: uid,
       email: ADMIN_EMAIL,
-      role: 'super_admin',
-      displayName: 'Super Admin',
+      role: 'owner',
+      displayName: 'Owner',
       active: true,
     };
   }
@@ -205,18 +218,31 @@ export async function upsertAdminGrant(
   },
   actor: AdminActorMeta
 ): Promise<void> {
-  if (actor.role !== 'super_admin') {
-    throw new Error('Only Super Admin can manage administrator accounts.');
+  if (actor.role !== 'owner' && actor.role !== 'super_admin') {
+    throw new Error('Only Owner or Super Admin can manage administrator accounts.');
   }
   const cleanUid = input.uid.trim();
   const cleanEmail = input.email.trim().toLowerCase();
   if (!cleanUid || !cleanEmail.includes('@')) {
     throw new Error('Provide a valid Firebase User UID and email address.');
   }
+  if (input.role === 'owner' && (!isOwnerEmail(actor.email) || !isOwnerEmail(cleanEmail))) {
+    throw new Error('Only the primary Owner account (adhikarygamingyt@gmail.com) can hold the Owner role.');
+  }
+  if (isOwnerEmail(cleanEmail) && !isOwnerEmail(actor.email)) {
+    throw new Error('Cannot modify or deactivate the protected Owner account.');
+  }
   const path = `admins/${cleanUid}`;
   try {
     const ref = doc(db, 'admins', cleanUid);
     const existing = await getDoc(ref);
+    if (
+      existing.exists() &&
+      !isOwnerEmail(actor.email) &&
+      (existing.data()?.role === 'owner' || isOwnerEmail(existing.data()?.email))
+    ) {
+      throw new Error('Protected Owner account cannot be modified by other admins.');
+    }
     await setDoc(ref, {
       email: cleanEmail.slice(0, 120),
       role: input.role,
@@ -238,16 +264,19 @@ export async function upsertAdminGrant(
       actor
     );
   } catch (error) {
+    if (error instanceof Error && error.message.includes('Protected Owner')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function removeAdminGrant(grant: AdminGrant, actor: AdminActorMeta): Promise<void> {
-  if (actor.role !== 'super_admin') {
-    throw new Error('Only Super Admin can remove administrators.');
+  if (actor.role !== 'owner' && actor.role !== 'super_admin') {
+    throw new Error('Only Owner or Super Admin can remove administrators.');
   }
-  if (grant.id === actor.uid || grant.email.toLowerCase() === ADMIN_EMAIL) {
-    throw new Error('Cannot remove the primary Super Admin.');
+  if (grant.id === actor.uid || isOwnerEmail(grant.email) || grant.role === 'owner') {
+    throw new Error('Cannot remove the protected Owner account.');
   }
   const path = `admins/${grant.id}`;
   try {
@@ -310,6 +339,7 @@ export async function adminAdjustUserCoins(params: {
   actor: AdminActorMeta;
 }): Promise<void> {
   const { targetUser, mode, amount, adjustWinning, reason, actor } = params;
+  assertCanModifyTargetUser(targetUser, actor);
   const cleanReason = reason.trim().slice(0, 300);
   if (cleanReason.length < 2) {
     throw new Error('Please enter a transaction reason (min 2 chars).');
@@ -398,6 +428,32 @@ export async function adminAdjustUserCoins(params: {
 
     if (txRecord) {
       const r = txRecord as Omit<CoinTransaction, 'id' | 'createdAt'>;
+      if (r.delta > 0 && (mode === 'add' || mode === 'bonus' || mode === 'compensation')) {
+        void (async () => {
+          try {
+            const lbRef = doc(db, 'leaderboard', targetUser.uid);
+            const lbSnap = await getDoc(lbRef);
+            if (lbSnap.exists()) {
+              const curRewards = Number(lbSnap.data().rewardsEarned) || 0;
+              await updateDoc(lbRef, {
+                rewardsEarned: Math.min(10000000, curRewards + r.delta),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              await setDoc(lbRef, {
+                uid: targetUser.uid,
+                ign: (targetUser.ign || targetUser.username || targetUser.name || 'Player').slice(0, 60),
+                matchesPlayed: targetUser.matchesPlayed || 0,
+                totalKills: targetUser.totalKills || 0,
+                rewardsEarned: Math.min(10000000, r.delta),
+                updatedAt: serverTimestamp(),
+              });
+            }
+          } catch {
+            // Non-blocking leaderboard sync
+          }
+        })();
+      }
       await writeAdminActivityLog(
         {
           action: `Coin ${mode.toUpperCase()}`,
@@ -442,6 +498,10 @@ export async function adminModerateUser(params: {
   actor: AdminActorMeta;
 }): Promise<void> {
   const { targetUser, action, durationHours, reason, revokeSessions, actor } = params;
+  assertCanModifyTargetUser(targetUser, actor);
+  if (isOwnerEmail(targetUser.email) && action !== 'unban' && action !== 'restore') {
+    throw new Error('Protected Owner account (adhikarygamingyt@gmail.com) cannot be banned or restricted.');
+  }
   const cleanReason = reason.trim().slice(0, 300);
   if (cleanReason.length < 2) {
     throw new Error('Provide a clear moderation reason.');
@@ -588,6 +648,7 @@ export async function adminRevokeUserSessions(
   reason: string,
   actor: AdminActorMeta
 ): Promise<void> {
+  assertCanModifyTargetUser(targetUser, actor);
   const cleanReason = reason.trim().slice(0, 240) || 'Admin forced session logout';
   const nowMs = Date.now();
   const path = `users/${targetUser.uid}`;
@@ -633,6 +694,7 @@ export async function adminInitiatePasswordReset(params: {
   actor: AdminActorMeta;
 }): Promise<void> {
   const { targetUser, sendResetEmail, forceChangeOnNextLogin, revokeSessions, reason, actor } = params;
+  assertCanModifyTargetUser(targetUser, actor);
   const cleanEmail = (targetUser.email || '').trim();
   const cleanReason = reason.trim().slice(0, 240) || 'Admin-initiated account recovery';
   const nowMs = Date.now();
@@ -697,6 +759,7 @@ export async function adminToggleUserVerified(
   verified: boolean,
   actor: AdminActorMeta
 ): Promise<void> {
+  assertCanModifyTargetUser(user, actor);
   const path = `users/${user.uid}`;
   try {
     await updateDoc(doc(db, 'users', user.uid), {
@@ -725,6 +788,7 @@ export async function adminUpdateSuspiciousFlag(
   suspiciousReason: string,
   actor: AdminActorMeta
 ): Promise<void> {
+  assertCanModifyTargetUser(user, actor);
   const path = `users/${user.uid}`;
   try {
     await updateDoc(doc(db, 'users', user.uid), {

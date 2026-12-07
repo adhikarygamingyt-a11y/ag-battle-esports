@@ -36,8 +36,12 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { DEFAULT_LOGO_URL } from '../firebase';
+import {
+  DEFAULT_LOGO_URL,
+  isOwnerEmail,
+} from '../firebase';
 import { formatFirestoreTime, readCompressedImage } from '../utils/imageUtils';
+import { PlayerCameraController } from '../hooks/usePlayerCameraSharing';
 import { AgCoinIcon } from './AgCoinIcon';
 import { CameraConsentModal } from './CameraConsentModal';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
@@ -66,6 +70,7 @@ import {
 import {
   AnnouncementItem,
   AppNotification,
+  CoinTransaction,
   LeaderboardEntry,
   PaymentRequest,
   PaymentSettings,
@@ -99,6 +104,7 @@ interface AccountViewsProps {
   paySet: PaymentSettings;
   myPayments: PaymentRequest[];
   myWithdrawals?: WithdrawalRequest[];
+  myCoinTxs?: CoinTransaction[];
   rewardLogs?: RewardLog[];
   announcements?: AnnouncementItem[];
   notifications?: AppNotification[];
@@ -116,6 +122,7 @@ interface AccountViewsProps {
   onOpenWatchAds?: () => void;
   onOpenAdmin?: () => void;
   sessionId?: string;
+  cameraControl: PlayerCameraController;
   onLogout: () => void;
   showToast: (msg: string) => void;
 }
@@ -127,6 +134,7 @@ export function AccountViews({
   paySet,
   myPayments,
   myWithdrawals = [],
+  myCoinTxs = [],
   rewardLogs = [],
   announcements = [],
   notifications = [],
@@ -143,6 +151,7 @@ export function AccountViews({
   onOpenWatchAds,
   onOpenAdmin,
   sessionId,
+  cameraControl,
   onLogout,
   showToast,
 }: AccountViewsProps) {
@@ -183,7 +192,8 @@ export function AccountViews({
   const [paymentScreenshot, setPaymentScreenshot] = useState('');
   const [compressingShot, setCompressingShot] = useState(false);
   const [submittingUtr, setSubmittingUtr] = useState(false);
-  const [walletTab, setWalletTab] = useState<'tx' | 'withdraw'>('tx');
+  const [walletTab, setWalletTab] = useState<'tx' | 'top' | 'withdraw'>('tx');
+  const [txSourceFilter, setTxSourceFilter] = useState<'all' | 'staff' | 'rewards' | 'deposits'>('all');
   const [previewProofUrl, setPreviewProofUrl] = useState<string | null>(null);
 
   // Referral state
@@ -835,29 +845,45 @@ export function AccountViews({
           </div>
         </details>
 
-        {/* Transactions Card: Wallet Transaction | Withdraw */}
-        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-[#94a3b8]" />
-            <h2 className="text-sm font-extrabold text-white">Transactions</h2>
+        {/* Transactions Card: Wallet History | Top Earners | Withdraw */}
+        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#94a3b8]" />
+              <h2 className="text-sm font-extrabold text-white">Transactions &amp; Coin Sources</h2>
+            </div>
+            <span className="text-[11px] font-bold text-[#94a3b8] tabular-nums">
+              {myCoinTxs.length + myPayments.length + rewardLogs.length} records
+            </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setWalletTab('tx')}
-              className={`h-10 rounded-xl text-xs font-extrabold border transition-colors ${
+              className={`h-10 rounded-xl text-[11px] sm:text-xs font-extrabold border transition-colors ${
                 walletTab === 'tx'
                   ? 'bg-[#2563eb] border-[#2563eb] text-white'
                   : 'bg-[#091229] border-[#1d315c] text-[#94a3b8]'
               }`}
             >
-              Wallet Transaction
+              Wallet History
+            </button>
+            <button
+              type="button"
+              onClick={() => setWalletTab('top')}
+              className={`h-10 rounded-xl text-[11px] sm:text-xs font-extrabold border transition-colors ${
+                walletTab === 'top'
+                  ? 'bg-[#2563eb] border-[#2563eb] text-white'
+                  : 'bg-[#091229] border-[#1d315c] text-[#94a3b8]'
+              }`}
+            >
+              Top Earners
             </button>
             <button
               type="button"
               onClick={() => setWalletTab('withdraw')}
-              className={`h-10 rounded-xl text-xs font-extrabold border transition-colors ${
+              className={`h-10 rounded-xl text-[11px] sm:text-xs font-extrabold border transition-colors ${
                 walletTab === 'withdraw'
                   ? 'bg-[#2563eb] border-[#2563eb] text-white'
                   : 'bg-[#091229] border-[#1d315c] text-[#94a3b8]'
@@ -867,96 +893,438 @@ export function AccountViews({
             </button>
           </div>
 
-          {walletTab === 'tx' ? (
-            <div className="space-y-2.5 pt-1">
-              {myPayments.map((p) => (
-                <div
-                  key={`pay_${p.id}`}
-                  className="rounded-xl border border-[#1a2c54] bg-[#091229] p-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {p.screenshotUrl ? (
-                      <button
-                        type="button"
-                        onClick={() => setPreviewProofUrl(p.screenshotUrl || null)}
-                        className="w-10 h-10 rounded-xl overflow-hidden border border-[#2b457a] bg-[#040917] shrink-0"
-                        title="View uploaded payment screenshot"
-                      >
-                        <img
-                          src={p.screenshotUrl}
-                          alt="Payment proof"
-                          className="w-full h-full object-cover"
-                        />
-                      </button>
-                    ) : (
-                      <span className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
-                        <ArrowUpRight className="w-4 h-4" />
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">
-                        UPI Top-Up · Rs. {p.amount}
-                      </p>
-                      <p className="text-[11px] text-[#7d8db0] font-mono truncate">
-                        {formatFirestoreTime(p.createdAt)} · {p.utr}
-                      </p>
-                      {p.screenshotUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewProofUrl(p.screenshotUrl || null)}
-                          className="text-[10.5px] font-bold text-[#38bdf8] hover:underline mt-0.5"
-                        >
-                          View Screenshot
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs font-extrabold text-emerald-400 tabular-nums">
-                      +{Math.round(p.amount * (pubSet.coinRate || 1))} 𝐀𝐆
+          {walletTab === 'tx' ? (() => {
+            const staffTxs = myCoinTxs.filter((tx) =>
+              ['add', 'bonus', 'compensation', 'set', 'deduct', 'fraud_remove'].includes(tx.type)
+            );
+            const staffCoinsReceived = staffTxs.reduce(
+              (acc, tx) => acc + (tx.delta > 0 ? tx.delta : 0),
+              0
+            );
+            const tournamentWinCoins = myCoinTxs
+              .filter((tx) => tx.type === 'tournament_win' && tx.delta > 0)
+              .reduce((acc, tx) => acc + tx.delta, 0);
+            const dailyCoins = rewardLogs
+              .filter((l) => l.type === 'daily_login' || l.type === 'daily_checkin')
+              .reduce((acc, l) => acc + (l.amount || 0), 0);
+            const spinCoins = rewardLogs
+              .filter((l) => l.type === 'spin_win')
+              .reduce((acc, l) => acc + (l.amount || 0), 0);
+            const freeAndTaskCoins = rewardLogs
+              .filter((l) =>
+                ['watch_ad', 'watch_ad_bonus', 'join_task', 'play_task'].includes(l.type)
+              )
+              .reduce((acc, l) => acc + (l.amount || 0), 0);
+            const referralCoins =
+              referralClaims
+                .filter((c) => c.claimedByReferrer)
+                .reduce((acc, c) => acc + (c.referrerBonus || 0), 0) +
+              (profile.refBy ? pubSet.refUser || 0 : 0);
+            const upiApprovedCoins = myPayments
+              .filter((p) => p.status === 'approved')
+              .reduce((acc, p) => acc + Math.round(p.amount * (pubSet.coinRate || 1)), 0);
+
+            const sourceBreakdown = [
+              {
+                label: 'Admin / Owner Sent',
+                coins: staffCoinsReceived,
+                tone: 'border-amber-500/35 bg-amber-500/10 text-amber-300',
+              },
+              {
+                label: 'Tournament Wins',
+                coins: tournamentWinCoins,
+                tone: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300',
+              },
+              {
+                label: 'UPI Deposits',
+                coins: upiApprovedCoins,
+                tone: 'border-sky-500/35 bg-sky-500/10 text-sky-300',
+              },
+              {
+                label: 'Spin & Win',
+                coins: spinCoins,
+                tone: 'border-purple-500/35 bg-purple-500/10 text-purple-300',
+              },
+              {
+                label: 'Daily Login & Tasks',
+                coins: dailyCoins + freeAndTaskCoins,
+                tone: 'border-indigo-500/35 bg-indigo-500/10 text-indigo-300',
+              },
+              {
+                label: 'Referral Bonus',
+                coins: referralCoins,
+                tone: 'border-teal-500/35 bg-teal-500/10 text-teal-300',
+              },
+            ];
+
+            type UnifiedTxEntry =
+              | { kind: 'coin_tx'; sortMs: number; tx: CoinTransaction }
+              | { kind: 'payment'; sortMs: number; payment: PaymentRequest }
+              | { kind: 'reward'; sortMs: number; log: RewardLog };
+
+            const paymentUtrsLogged = new Set(
+              myCoinTxs
+                .filter((t) => t.type === 'payment_topup')
+                .map((t) => t.reason)
+            );
+
+            const unifiedFeed: UnifiedTxEntry[] = [
+              ...myCoinTxs.map((tx) => ({
+                kind: 'coin_tx' as const,
+                sortMs: tx.createdAt?.toMillis() || 0,
+                tx,
+              })),
+              ...myPayments
+                .filter(
+                  (p) =>
+                    p.status !== 'approved' ||
+                    !Array.from(paymentUtrsLogged).some((r) => r.includes(p.utr))
+                )
+                .map((payment) => ({
+                  kind: 'payment' as const,
+                  sortMs: payment.createdAt?.toMillis() || 0,
+                  payment,
+                })),
+              ...rewardLogs.map((log) => ({
+                kind: 'reward' as const,
+                sortMs: log.createdAt?.toMillis() || 0,
+                log,
+              })),
+            ]
+              .filter((entry) => {
+                if (txSourceFilter === 'all') return true;
+                if (txSourceFilter === 'staff') {
+                  return (
+                    entry.kind === 'coin_tx' &&
+                    ['add', 'bonus', 'compensation', 'set', 'deduct', 'fraud_remove', 'tournament_win', 'refund'].includes(
+                      entry.tx.type
+                    )
+                  );
+                }
+                if (txSourceFilter === 'rewards') {
+                  return entry.kind === 'reward';
+                }
+                return (
+                  entry.kind === 'payment' ||
+                  (entry.kind === 'coin_tx' && entry.tx.type === 'payment_topup')
+                );
+              })
+              .sort((a, b) => b.sortMs - a.sortMs);
+
+            return (
+              <div className="space-y-3 pt-1">
+                {/* Where Coins Were Collected Breakdown */}
+                <div className="rounded-xl border border-[#1a2c54] bg-[#070f24] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-300">
+                      Where You Collected Coins
                     </p>
-                    <p
-                      className={`text-[10px] uppercase font-bold ${
-                        p.status === 'approved'
-                          ? 'text-emerald-400'
-                          : p.status === 'rejected'
-                          ? 'text-red-400'
-                          : 'text-amber-400'
+                    <span className="text-[11px] font-bold text-[#94a3b8] tabular-nums">
+                      Total Earned: {(profile.totalCoinsEarned ?? profile.rewardsEarned ?? 0).toLocaleString()} 𝐀𝐆
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {sourceBreakdown.map((item) => (
+                      <div
+                        key={item.label}
+                        className={`rounded-lg border px-2.5 py-2 ${item.tone}`}
+                      >
+                        <p className="text-[10px] font-bold opacity-85 truncate">{item.label}</p>
+                        <p className="text-xs font-extrabold tabular-nums mt-0.5">
+                          +{item.coins.toLocaleString()} 𝐀𝐆
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Filter Tabs */}
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All History' },
+                      { id: 'staff', label: `Admin / Owner (${staffTxs.length})` },
+                      { id: 'rewards', label: `Earn & Spin (${rewardLogs.length})` },
+                      { id: 'deposits', label: `UPI Top-Ups (${myPayments.length})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTxSourceFilter(f.id)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                        txSourceFilter === f.id
+                          ? 'bg-[#1d376e] border-[#38bdf8]/60 text-white'
+                          : 'bg-[#091229] border-[#1a2c54] text-[#94a3b8] hover:text-white'
                       }`}
                     >
-                      {p.status}
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Chronological Entries */}
+                {unifiedFeed.length > 0 ? (
+                  <div className="space-y-2">
+                    {unifiedFeed.map((entry) => {
+                      if (entry.kind === 'coin_tx') {
+                        const { tx } = entry;
+                        const isCredit = tx.delta >= 0;
+                        const senderIsOwner = isOwnerEmail(tx.adminEmail);
+                        const isStaffTransfer = [
+                          'add',
+                          'bonus',
+                          'compensation',
+                          'set',
+                          'deduct',
+                          'fraud_remove',
+                        ].includes(tx.type);
+                        const titleText =
+                          tx.type === 'tournament_win'
+                            ? 'Tournament Prize Credit'
+                            : tx.type === 'payment_topup'
+                            ? 'UPI Deposit Credited'
+                            : tx.type === 'refund'
+                            ? 'Refund Issued'
+                            : tx.type === 'coin_expired'
+                            ? '24h Coin Validity Reset'
+                            : isCredit
+                            ? senderIsOwner
+                              ? 'Coins Sent by Owner'
+                              : 'Coins Sent by Admin'
+                            : senderIsOwner
+                            ? 'Coin Adjustment by Owner'
+                            : 'Coin Adjustment by Admin';
+
+                        return (
+                          <div
+                            key={`ctx_${tx.id}`}
+                            className={`rounded-xl border p-3 flex items-start justify-between gap-3 ${
+                              isStaffTransfer && isCredit
+                                ? 'border-amber-500/40 bg-[#141a33]'
+                                : 'border-[#1a2c54] bg-[#091229]'
+                            }`}
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <span
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                  isCredit
+                                    ? isStaffTransfer
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-rose-500/15 text-rose-400'
+                                }`}
+                              >
+                                {isStaffTransfer ? (
+                                  <Crown className="w-4 h-4" />
+                                ) : (
+                                  <AgCoinIcon size="xs" />
+                                )}
+                              </span>
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="text-xs font-extrabold text-white truncate">
+                                  {titleText}
+                                </p>
+                                <p className="text-[11px] text-[#cbd5e1] break-words">
+                                  {tx.reason}
+                                </p>
+                                {isStaffTransfer ? (
+                                  <p className="text-[10.5px] font-semibold text-amber-300/90 truncate">
+                                    {senderIsOwner
+                                      ? `From: Owner (${tx.adminEmail})`
+                                      : `From: Admin (${tx.adminEmail})`}
+                                  </p>
+                                ) : null}
+                                <p className="text-[10.5px] text-[#7d8db0] font-mono">
+                                  {formatFirestoreTime(tx.createdAt)} · Bal {tx.prevBalance} →{' '}
+                                  {tx.newBalance}
+                                </p>
+                              </div>
+                            </div>
+                            <span
+                              className={`text-xs font-extrabold shrink-0 tabular-nums ${
+                                isCredit ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {isCredit ? `+${tx.delta}` : tx.delta} 𝐀𝐆
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      if (entry.kind === 'payment') {
+                        const p = entry.payment;
+                        return (
+                          <div
+                            key={`pay_${p.id}`}
+                            className="rounded-xl border border-[#1a2c54] bg-[#091229] p-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {p.screenshotUrl ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewProofUrl(p.screenshotUrl || null)}
+                                  className="w-10 h-10 rounded-xl overflow-hidden border border-[#2b457a] bg-[#040917] shrink-0"
+                                  title="View uploaded payment screenshot"
+                                >
+                                  <img
+                                    src={p.screenshotUrl}
+                                    alt="Payment proof"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                              ) : (
+                                <span className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
+                                  <ArrowUpRight className="w-4 h-4" />
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-white truncate">
+                                  UPI Top-Up · Rs. {p.amount}
+                                </p>
+                                <p className="text-[11px] text-[#7d8db0] font-mono truncate">
+                                  {formatFirestoreTime(p.createdAt)} · {p.utr}
+                                </p>
+                                {p.screenshotUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewProofUrl(p.screenshotUrl || null)}
+                                    className="text-[10.5px] font-bold text-[#38bdf8] hover:underline mt-0.5"
+                                  >
+                                    View Screenshot
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="text-xs font-extrabold text-emerald-400 tabular-nums">
+                                +{Math.round(p.amount * (pubSet.coinRate || 1))} 𝐀𝐆
+                              </p>
+                              <p
+                                className={`text-[10px] uppercase font-bold ${
+                                  p.status === 'approved'
+                                    ? 'text-emerald-400'
+                                    : p.status === 'rejected'
+                                    ? 'text-red-400'
+                                    : 'text-amber-400'
+                                }`}
+                              >
+                                {p.status}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const { log } = entry;
+                      return (
+                        <div
+                          key={`rew_${log.id}`}
+                          className="rounded-xl border border-[#1a2c54] bg-[#091229] p-3 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-9 h-9 rounded-xl bg-amber-400/15 flex items-center justify-center shrink-0">
+                              <AgCoinIcon size="xs" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-white truncate">{log.label}</p>
+                              <p className="text-[11px] text-[#7d8db0] truncate">
+                                {formatFirestoreTime(log.createdAt)}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">
+                            +{log.amount} 𝐀𝐆
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#7d8db0] py-3 text-center">
+                    No matching coin transactions yet.
+                  </p>
+                )}
+              </div>
+            );
+          })() : walletTab === 'top' ? (() => {
+            const ranked = [...leaderboard].sort(
+              (a, b) =>
+                b.rewardsEarned - a.rewardsEarned ||
+                b.totalKills - a.totalKills ||
+                b.matchesPlayed - a.matchesPlayed
+            );
+            const myRankIndex = ranked.findIndex((entry) => entry.uid === profile.uid);
+            return (
+              <div className="space-y-2.5 pt-1">
+                <div className="rounded-xl border border-amber-500/35 bg-[#121933] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                      Highest Coin Receivers
+                    </p>
+                    <p className="text-[11px] text-[#cbd5e1]">
+                      Players ranked by total 𝐀𝐆 coins earned &amp; received
                     </p>
                   </div>
-                </div>
-              ))}
-
-              {rewardLogs.map((log) => (
-                <div
-                  key={`rew_${log.id}`}
-                  className="rounded-xl border border-[#1a2c54] bg-[#091229] p-3 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-9 h-9 rounded-xl bg-amber-400/15 flex items-center justify-center shrink-0">
-                      <AgCoinIcon size="xs" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-white truncate">{log.label}</p>
-                      <p className="text-[11px] text-[#7d8db0] truncate">
-                        {formatFirestoreTime(log.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">
-                    +{log.amount} 𝐀𝐆
+                  <span className="px-2.5 py-1 rounded-lg bg-[#091229] border border-[#253b6e] text-xs font-extrabold text-white tabular-nums">
+                    {myRankIndex >= 0 ? `Your Rank #${myRankIndex + 1}` : 'Unranked'}
                   </span>
                 </div>
-              ))}
 
-              {myPayments.length === 0 && rewardLogs.length === 0 ? (
-                <p className="text-xs text-[#7d8db0] py-3 text-center">No wallet transactions yet.</p>
-              ) : null}
-            </div>
-          ) : (
+                {ranked.length > 0 ? (
+                  <div className="space-y-2">
+                    {ranked.slice(0, 25).map((entry, idx) => {
+                      const isMe = entry.uid === profile.uid;
+                      return (
+                        <div
+                          key={entry.uid}
+                          className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-3 ${
+                            isMe
+                              ? 'border-sky-400/60 bg-sky-500/10'
+                              : 'border-[#1a2c54] bg-[#091229]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 tabular-nums ${
+                                idx === 0
+                                  ? 'bg-[#f5b727] text-slate-950'
+                                  : idx === 1
+                                  ? 'bg-slate-200 text-slate-900'
+                                  : idx === 2
+                                  ? 'bg-amber-700 text-white'
+                                  : 'bg-[#122044] text-[#94a3b8]'
+                              }`}
+                            >
+                              #{idx + 1}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-extrabold text-white truncate">
+                                {entry.ign} {isMe ? '(You)' : ''}
+                              </p>
+                              <p className="text-[10.5px] text-[#7d8db0] tabular-nums">
+                                {entry.matchesPlayed} matches · {entry.totalKills} kills
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#f5b727] tabular-nums">
+                              <AgCoinIcon size="xs" />
+                              {entry.rewardsEarned.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#7d8db0] py-4 text-center">
+                    No coin leaderboard records yet.
+                  </p>
+                )}
+              </div>
+            );
+          })() : (
             <div className="space-y-2.5 pt-1">
               {myWithdrawals.length > 0 ? (
                 myWithdrawals.map((w) => {
@@ -1333,14 +1701,38 @@ export function AccountViews({
             <button
               type="button"
               onClick={() => setCameraModalOpen(true)}
-              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+              className="w-full min-h-[56px] py-2 rounded-2xl bg-white px-4 flex items-center justify-between gap-2 shadow-sm hover:bg-slate-50 transition-colors"
             >
-              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
-                <Camera className="w-4 h-4 text-[#0ea5e9]" />
-                <span>Fair-Play Camera Check</span>
+              <span className="flex items-center gap-3 text-left">
+                <Camera className="w-4 h-4 text-[#0ea5e9] shrink-0" />
+                <span>
+                  <span className="block text-sm font-bold text-slate-800">
+                    Fair-Play Camera &amp; Screen Sharing
+                  </span>
+                  <span className="block text-[11px] font-medium text-slate-500">
+                    Voluntary{' '}
+                    {cameraControl.cameraType === 'screen'
+                      ? 'Screen Share (Fair-Play)'
+                      : cameraControl.cameraType === 'back'
+                      ? 'Back camera'
+                      : 'Front camera'}{' '}
+                    · {cameraControl.sharingEnabled ? 'Opt-in enabled' : 'Opt-in off'}
+                  </span>
+                </span>
               </span>
-              <span className="text-[11px] font-bold text-sky-600">
-                {profile.cameraSessionActive ? 'Live' : 'Opt-in'}
+              <span
+                className={`text-[11px] font-extrabold whitespace-nowrap ${
+                  cameraControl.sharingStatus === 'Sharing Active'
+                    ? 'text-emerald-600'
+                    : cameraControl.sharingStatus === 'Permission Denied'
+                    ? 'text-red-600'
+                    : cameraControl.sharingStatus === 'Device Offline' ||
+                      cameraControl.sharingStatus === 'Stream Disconnected'
+                    ? 'text-amber-600'
+                    : 'text-sky-600'
+                }`}
+              >
+                {cameraControl.sharingStatus}
               </span>
             </button>
             <PWAInstallButton appName={pubSet.appName} />
@@ -1353,46 +1745,65 @@ export function AccountViews({
             SUPPORT &amp; LEGAL
           </p>
           <div className="space-y-2.5">
-            {[
-              {
-                label: 'Contact Us',
-                icon: <Headphones className="w-4 h-4 text-[#0ea5e9]" />,
-                onClick: () => setSubView('support'),
-              },
-              {
-                label: 'FAQ',
-                icon: <HelpCircle className="w-4 h-4 text-[#0ea5e9]" />,
-                onClick: () => setSubView('faq'),
-              },
-              {
-                label: 'About Us',
-                icon: <Info className="w-4 h-4 text-[#0ea5e9]" />,
-                onClick: () => setSubView('about'),
-              },
-              {
-                label: 'Privacy Policy',
-                icon: <Lock className="w-4 h-4 text-[#0ea5e9]" />,
-                onClick: () => setSubView('privacy'),
-              },
-              {
-                label: 'Terms & Conditions',
-                icon: <ShieldCheck className="w-4 h-4 text-[#0ea5e9]" />,
-                onClick: () => setSubView('terms'),
-              },
-            ].map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={item.onClick}
-                className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
-              >
-                <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
-                  {item.icon}
-                  <span>{item.label}</span>
-                </span>
-                <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setSubView('support')}
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <Headphones className="w-4 h-4 text-[#0ea5e9]" />
+                <span>Contact Us</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </button>
+            <a
+              href="/faq"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <HelpCircle className="w-4 h-4 text-[#0ea5e9]" />
+                <span>FAQ</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </a>
+            <a
+              href="/about-us"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <Info className="w-4 h-4 text-[#0ea5e9]" />
+                <span>About Us</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </a>
+            <a
+              href="/privacy-policy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <Lock className="w-4 h-4 text-[#0ea5e9]" />
+                <span>Privacy Policy</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </a>
+            <a
+              href="/terms-and-conditions"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <ShieldCheck className="w-4 h-4 text-[#0ea5e9]" />
+                <span>Terms &amp; Conditions</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </a>
 
             <button
               type="button"
@@ -1485,10 +1896,8 @@ export function AccountViews({
 
       <CameraConsentModal
         open={cameraModalOpen}
-        uid={fbUser.uid}
-        profile={profile}
+        camera={cameraControl}
         onClose={() => setCameraModalOpen(false)}
-        showToast={showToast}
       />
     </div>
   );

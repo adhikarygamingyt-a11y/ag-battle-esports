@@ -32,6 +32,7 @@ import {
   DEFAULT_LOGO_URL,
   handleFirestoreError,
   OperationType,
+  OWNER_EMAIL,
 } from '../firebase';
 import {
   AuthMethod,
@@ -631,7 +632,7 @@ export async function expireUserCoinsIfDue(uid: string): Promise<boolean> {
     if (!preSnap.exists()) return false;
     const preData = preSnap.data() as UserProfile;
     const preExpiresAt = Number(preData.coinExpiresAtMs) || 0;
-    if (!preExpiresAt || Date.now() < preExpiresAt + 500) {
+    if (!preExpiresAt || Date.now() < preExpiresAt + 15000) {
       return false;
     }
 
@@ -645,7 +646,7 @@ export async function expireUserCoinsIfDue(uid: string): Promise<boolean> {
       if (!snap.exists()) return;
       const uData = snap.data() as UserProfile;
       const expiresAt = Number(uData.coinExpiresAtMs) || 0;
-      if (!expiresAt || Date.now() < expiresAt + 500) return;
+      if (!expiresAt || Date.now() < expiresAt + 15000) return;
 
       prevBalance = Math.max(0, Math.floor(Number(uData.coins) || 0));
       const prevWinning = Math.min(prevBalance, Math.max(0, Math.floor(Number(uData.winningCoins) || 0)));
@@ -1002,8 +1003,8 @@ export async function ensureAdminRecord(user: User): Promise<void> {
     if (!snap.exists()) {
       await setDoc(adminRef, {
         email: (user.email || ADMIN_EMAIL).trim().toLowerCase(),
-        role: 'super_admin',
-        displayName: (user.displayName || 'Super Admin').trim().slice(0, 80),
+        role: 'owner',
+        displayName: (user.displayName || 'Owner').trim().slice(0, 80),
         active: true,
         addedBy: 'system',
         createdAt: serverTimestamp(),
@@ -1011,9 +1012,9 @@ export async function ensureAdminRecord(user: User): Promise<void> {
       });
     } else {
       const data = snap.data() as { role?: string; active?: boolean };
-      if (data.role !== 'super_admin' || data.active === false) {
+      if (data.role !== 'owner' || data.active === false) {
         await updateDoc(adminRef, {
-          role: 'super_admin',
+          role: 'owner',
           active: true,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
@@ -1694,7 +1695,7 @@ export async function applyReferralCode(
     const userSnap = await getDoc(doc(db, 'users', user.uid));
     const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(latestUser, nowMs);
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
     const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
 
     const batch = writeBatch(db);
@@ -1737,7 +1738,7 @@ export async function claimReferralBonus(
     const userSnap = await getDoc(doc(db, 'users', user.uid));
     const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(latestUser, nowMs);
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
     const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
 
     const batch = writeBatch(db);
@@ -1838,9 +1839,12 @@ function buildUserRepairPayload(
   }
 
   const optionalStringLimits: Array<[keyof UserProfile, number]> = [
+    ['username', 40],
     ['firstName', 40],
     ['lastName', 40],
     ['mobile', 20],
+    ['registeredPhone', 20],
+    ['photoUrl', 300000],
     ['lastDailyLoginDate', 16],
     ['lastCheckInDate', 16],
     ['lastSpinDate', 16],
@@ -1850,6 +1854,18 @@ function buildUserRepairPayload(
     ['playTaskClaimDate', 16],
     ['lastRewardLogId', 128],
     ['lastWithdrawalId', 128],
+    ['deviceType', 40],
+    ['deviceModel', 60],
+    ['osName', 40],
+    ['browserName', 40],
+    ['appVersion', 32],
+    ['approxRegion', 80],
+    ['ipAddress', 64],
+    ['geoCountry', 80],
+    ['geoState', 80],
+    ['geoCity', 80],
+    ['isp', 120],
+    ['deviceSignature', 80],
   ];
   for (const [key, maxLen] of optionalStringLimits) {
     if (key in existing) {
@@ -1861,7 +1877,10 @@ function buildUserRepairPayload(
   }
 
   const optionalNumberLimits: Array<[keyof UserProfile, number]> = [
+    ['totalCoinsEarned', 100000000],
+    ['totalCoinsSpent', 100000000],
     ['matchesPlayed', 100000],
+    ['tournamentsWon', 100000],
     ['totalKills', 1000000],
     ['rewardsEarned', 10000000],
     ['dailyStreak', 365],
@@ -1886,6 +1905,30 @@ function buildUserRepairPayload(
   }
   if ('spinDoubleActive' in existing && typeof existing.spinDoubleActive !== 'boolean') {
     repair.spinDoubleActive = false;
+  }
+  if (
+    'authMethod' in existing &&
+    !['google', 'email', 'phone', 'facebook', 'discord'].includes(String(existing.authMethod))
+  ) {
+    repair.authMethod = fbUser ? detectAuthMethod(fbUser) : 'email';
+  }
+  if (
+    'cameraType' in existing &&
+    !['front', 'back', 'screen'].includes(String(existing.cameraType))
+  ) {
+    repair.cameraType = 'front';
+  }
+  if (
+    'cameraSharingStatus' in existing &&
+    ![
+      'Sharing Active',
+      'Sharing Stopped',
+      'Permission Denied',
+      'Device Offline',
+      'Stream Disconnected',
+    ].includes(String(existing.cameraSharingStatus))
+  ) {
+    repair.cameraSharingStatus = 'Sharing Stopped';
   }
 
   return Object.keys(repair).length > 0 ? repair : null;
@@ -1941,7 +1984,7 @@ async function runRewardClaimTransaction(params: {
     if (uData.banned) throw new Error('Your account is banned.');
 
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(uData, nowMs);
+    const expired = isUserCoinBalanceExpired(uData, nowMs - 15000);
     const effectiveUser: UserProfile = expired
       ? { ...uData, coins: 0, winningCoins: 0, watchCoins: 0 }
       : uData;
@@ -2316,9 +2359,14 @@ export async function performSpinAndWin(
     : Math.min(2000, chosen.coins * (doubleActive ? 2 : 1));
   const nextDouble = chosen.isDouble ? true : false;
 
+  let logSuffix = nextSpinNumber;
+  if (user.lastRewardLogId === `spin_${dayKey}_${logSuffix}`) {
+    logSuffix = Math.min(999, Math.max(nextSpinNumber + 1, (Date.now() % 899) + 100));
+  }
+
   await executeDailyRewardClaim({
     uid: user.uid,
-    logId: `spin_${dayKey}_${nextSpinNumber}`,
+    logId: `spin_${dayKey}_${logSuffix}`,
     type: 'spin_win',
     amount: awardedCoins,
     label: chosen.isDouble
@@ -2774,6 +2822,23 @@ export async function payTournamentWinner(
         winnerIgn: winner.ign,
         updatedAt: serverTimestamp(),
       });
+      if (totalPayout > 0) {
+        tx.set(doc(collection(db, 'coinTransactions')), {
+          userId: winner.uid,
+          username: (uData.username || uData.ign || winner.ign || 'Player').slice(0, 60),
+          userEmail: (uData.email || winner.email || `${winner.uid}@player.agbattle`).slice(0, 120),
+          type: 'tournament_win',
+          prevBalance: baseCoins,
+          delta: totalPayout,
+          newBalance: baseCoins + totalPayout,
+          prevWinningCoins: curWinning,
+          newWinningCoins: curWinning + totalPayout,
+          reason: `Tournament Win: ${tournament.title}${kills > 0 ? ` (${kills} kills)` : ''}`.slice(0, 300),
+          adminId: (auth.currentUser?.uid || winner.uid).slice(0, 128),
+          adminEmail: (auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
+          createdAt: serverTimestamp(),
+        });
+      }
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -2819,6 +2884,24 @@ export async function processPaymentRequest(
           userUpdate.coinExpiresAtMs = 0;
         }
         tx.update(userRef, userUpdate);
+        if (credit > 0) {
+          const prevWin = expired ? 0 : Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
+          tx.set(doc(collection(db, 'coinTransactions')), {
+            userId: uData.uid,
+            username: (uData.username || uData.ign || payment.userIgn || 'Player').slice(0, 60),
+            userEmail: (uData.email || payment.userEmail || `${uData.uid}@player.agbattle`).slice(0, 120),
+            type: 'payment_topup',
+            prevBalance: curCoins,
+            delta: credit,
+            newBalance: curCoins + credit,
+            prevWinningCoins: prevWin,
+            newWinningCoins: prevWin,
+            reason: `UPI Deposit Approved · Rs. ${payment.amount} (UTR ${payment.utr})`.slice(0, 300),
+            adminId: (auth.currentUser?.uid || uData.uid).slice(0, 128),
+            adminEmail: (adminEmail || auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
+            createdAt: serverTimestamp(),
+          });
+        }
       }
     });
   } catch (error) {
@@ -2944,21 +3027,136 @@ export async function removeModeBanner(mode: TournamentMode): Promise<void> {
   }
 }
 
+const ALLOWED_PUBLIC_SETTINGS_KEYS = new Set<string>([
+  'appName', 'tagline', 'accentColor', 'coinRate', 'withdrawCoinRate', 'minTopup', 'refUser', 'refRef',
+  'announcement', 'maintenance', 'registration', 'google', 'logoUrl',
+  'upiLogoUrl', 'redeemLogoUrl', 'upiWithdrawTiers', 'redeemWithdrawTiers',
+  'upiPayoutEnabled', 'redeemPayoutEnabled',
+  'rulesText', 'supportEmail', 'whatsappNumber', 'websiteUrl', 'youtubeUrl', 'whatsappUrl', 'instagramUrl',
+  'telegramHandle', 'telegramUrl', 'minWithdraw',
+  'contactText', 'aboutText', 'faqText', 'privacyText', 'termsText',
+  'promoTitle', 'promoSubtitle',
+  'playAdsEnabled', 'customPlayAdTitle', 'customPlayAdSubtitle', 'customPlayAdUrl', 'customPlayAdLogoUrl',
+  'earnEnabled', 'dailyTasksEnabled', 'spinEnabled', 'watchAdsEnabled',
+  'leaderboardEnabled', 'referralEnabled', 'rulesCardEnabled', 'myContestsEnabled',
+  'dailyLoginCoins', 'dailyCheckInCoins', 'watchAdCoins', 'watchAdsDailyLimit',
+  'watchAdBonusCoins', 'joinTaskCoins', 'playTaskCoins', 'spinsDailyLimit',
+  'spinSlicesCsv', 'adDurationSeconds', 'maintenanceMessage', 'promoBannerUrl',
+  'homeSectionTitle', 'hiddenModesCsv', 'quickTopupPresets', 'withdrawNoticeText',
+  'appVersion', 'minSupportedVersion', 'updateNoticeText', 'adminIdleTimeoutMinutes',
+  'whatsappBannerUrl', 'whatsappBannerEnabled', 'instagramBannerUrl', 'instagramBannerEnabled',
+  'youtubeBannerUrl', 'youtubeBannerEnabled',
+]);
+
 export async function saveAppSettings(
   publicSettings: PublicSettings,
   paymentSettings: PaymentSettings
 ): Promise<void> {
   try {
     const cleanPublic = Object.fromEntries(
-      Object.entries(publicSettings).filter(([, value]) => value !== undefined)
-    );
+      Object.entries(publicSettings).filter(
+        ([key, value]) => ALLOWED_PUBLIC_SETTINGS_KEYS.has(key) && value !== undefined
+      )
+    ) as Record<string, unknown>;
+
+    const clampStr = (k: string, maxLen: number, fallback = '') => {
+      const v = typeof cleanPublic[k] === 'string' ? (cleanPublic[k] as string) : fallback;
+      cleanPublic[k] = v.slice(0, maxLen);
+    };
+    const clampNum = (k: string, min: number, max: number, fallback: number) => {
+      const n = Number(cleanPublic[k]);
+      cleanPublic[k] = Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+
+    cleanPublic.appName = (typeof cleanPublic.appName === 'string' ? cleanPublic.appName.trim() : '')
+      .slice(0, 60) || 'AG BATTLE';
+    clampStr('tagline', 80, 'PLAY · EARN · WIN');
+    clampStr('accentColor', 20, '#2f7bff');
+    clampStr('announcement', 500);
+    clampStr('logoUrl', 450000, DEFAULT_LOGO_URL);
+    clampStr('upiLogoUrl', 250000);
+    clampStr('redeemLogoUrl', 250000);
+    clampStr('upiWithdrawTiers', 240);
+    clampStr('redeemWithdrawTiers', 240);
+    clampStr('rulesText', 5000);
+    clampStr('supportEmail', 120);
+    clampStr('whatsappNumber', 40);
+    clampStr('websiteUrl', 300);
+    clampStr('youtubeUrl', 300);
+    clampStr('whatsappUrl', 300);
+    clampStr('instagramUrl', 300);
+    clampStr('telegramHandle', 80);
+    clampStr('telegramUrl', 300);
+    clampStr('contactText', 15000);
+    clampStr('aboutText', 15000);
+    clampStr('faqText', 15000);
+    clampStr('privacyText', 15000);
+    clampStr('termsText', 15000);
+    clampStr('promoTitle', 100);
+    clampStr('promoSubtitle', 120);
+    clampStr('customPlayAdTitle', 80);
+    clampStr('customPlayAdSubtitle', 140);
+    clampStr('customPlayAdUrl', 300);
+    clampStr('customPlayAdLogoUrl', 250000);
+    clampStr('spinSlicesCsv', 120);
+    clampStr('maintenanceMessage', 400);
+    clampStr('promoBannerUrl', 400000);
+    clampStr('homeSectionTitle', 60);
+    clampStr('hiddenModesCsv', 300);
+    clampStr('quickTopupPresets', 80);
+    clampStr('withdrawNoticeText', 600);
+    clampStr('appVersion', 32);
+    clampStr('minSupportedVersion', 32);
+    clampStr('updateNoticeText', 300);
+    clampStr('whatsappBannerUrl', 500000);
+    clampStr('instagramBannerUrl', 500000);
+    clampStr('youtubeBannerUrl', 500000);
+
+    const clampBool = (k: string, fallback: boolean) => {
+      cleanPublic[k] = typeof cleanPublic[k] === 'boolean' ? cleanPublic[k] : fallback;
+    };
+    clampBool('maintenance', false);
+    clampBool('registration', true);
+    clampBool('google', true);
+    clampBool('upiPayoutEnabled', true);
+    clampBool('redeemPayoutEnabled', true);
+    clampBool('playAdsEnabled', false);
+    clampBool('earnEnabled', true);
+    clampBool('dailyTasksEnabled', true);
+    clampBool('spinEnabled', true);
+    clampBool('watchAdsEnabled', true);
+    clampBool('leaderboardEnabled', true);
+    clampBool('referralEnabled', true);
+    clampBool('rulesCardEnabled', true);
+    clampBool('myContestsEnabled', true);
+    clampBool('whatsappBannerEnabled', true);
+    clampBool('instagramBannerEnabled', true);
+    clampBool('youtubeBannerEnabled', true);
+
+    clampNum('coinRate', 0.01, 1000, 1);
+    clampNum('withdrawCoinRate', 1, 100000, DEFAULT_WITHDRAW_COIN_RATE);
+    clampNum('minTopup', 1, 100000, 10);
+    clampNum('refUser', 0, 10000, 10);
+    clampNum('refRef', 0, 10000, 10);
+    clampNum('minWithdraw', 1, 10000000, 1200);
+    clampNum('dailyLoginCoins', 0, 500, 5);
+    clampNum('dailyCheckInCoins', 0, 500, 5);
+    clampNum('watchAdCoins', 0, 500, 10);
+    clampNum('watchAdsDailyLimit', 1, 50, 6);
+    clampNum('watchAdBonusCoins', 0, 1000, 30);
+    clampNum('joinTaskCoins', 0, 500, 10);
+    clampNum('playTaskCoins', 0, 500, 15);
+    clampNum('spinsDailyLimit', 1, 50, 3);
+    clampNum('adDurationSeconds', 3, 30, 5);
+    clampNum('adminIdleTimeoutMinutes', 5, 240, 30);
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'settings', 'public'), {
       ...cleanPublic,
       updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'settings', 'payment'), {
-      ...paymentSettings,
+      upi: paymentSettings.upi.trim(),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
@@ -3667,32 +3865,119 @@ export async function recordLogoutEvent(
   }
 }
 
+export interface UpdateCameraSessionOptions {
+  consentGranted?: boolean;
+  sharingEnabled?: boolean;
+  active: boolean;
+  sharingStatus?:
+    | 'Sharing Active'
+    | 'Sharing Stopped'
+    | 'Permission Denied'
+    | 'Device Offline'
+    | 'Stream Disconnected';
+  cameraType?: 'front' | 'back' | 'screen';
+  purpose?: string;
+  lastConnectedAtMs?: number;
+}
+
 export async function updateCameraSessionState(
   uid: string,
   profile: UserProfile | null,
-  active: boolean,
-  purpose = 'Optional Tournament Identity Check'
+  activeOrOpts: boolean | UpdateCameraSessionOptions,
+  purposeArg = 'Optional Fair-Play & Voluntary Live Camera Sharing'
 ): Promise<void> {
   if (!uid) return;
   const nowMs = Date.now();
-  await updateDoc(doc(db, 'users', uid), {
-    cameraConsentGranted: true,
-    cameraSessionActive: active,
-    cameraConsentPurpose: purpose.slice(0, 100),
+  const opts: UpdateCameraSessionOptions =
+    typeof activeOrOpts === 'boolean'
+      ? {
+          active: activeOrOpts,
+          consentGranted: true,
+          sharingEnabled: activeOrOpts,
+          sharingStatus: activeOrOpts ? 'Sharing Active' : 'Sharing Stopped',
+          purpose: purposeArg,
+        }
+      : activeOrOpts;
+
+  const status =
+    opts.sharingStatus || (opts.active ? 'Sharing Active' : 'Sharing Stopped');
+  const purpose = (opts.purpose || purposeArg).slice(0, 100);
+
+  const patch: Record<string, unknown> = {
+    cameraSessionActive: Boolean(opts.active),
+    cameraSharingStatus: status,
+    cameraConsentPurpose: purpose,
     cameraLastActiveAtMs: nowMs,
     updatedAt: serverTimestamp(),
-  }).catch(() => {});
+  };
+
+  if (typeof opts.consentGranted === 'boolean') {
+    patch.cameraConsentGranted = opts.consentGranted;
+  }
+  if (typeof opts.sharingEnabled === 'boolean') {
+    patch.cameraSharingEnabled = opts.sharingEnabled;
+  }
+  if (opts.cameraType === 'front' || opts.cameraType === 'back' || opts.cameraType === 'screen') {
+    patch.cameraType = opts.cameraType;
+  }
+  if (typeof opts.lastConnectedAtMs === 'number' && opts.lastConnectedAtMs > 0) {
+    patch.cameraLastConnectedAtMs = opts.lastConnectedAtMs;
+  } else if (opts.active) {
+    patch.cameraLastConnectedAtMs = nowMs;
+  }
+
+  await updateDoc(doc(db, 'users', uid), patch).catch(() => {});
 
   if (profile) {
+    const eventType =
+      status === 'Permission Denied'
+        ? 'camera_permission_denied'
+        : status === 'Stream Disconnected' || status === 'Device Offline'
+        ? 'camera_stream_disconnected'
+        : opts.active
+        ? 'camera_started'
+        : 'camera_stopped';
+
+    const feedLabel =
+      opts.cameraType === 'screen'
+        ? 'Screen Share (Fair-Play)'
+        : opts.cameraType === 'back'
+        ? 'Back Camera'
+        : 'Front Camera';
+
+    const title =
+      status === 'Sharing Active'
+        ? opts.cameraType === 'screen'
+          ? 'Fair-Play Screen Sharing Started'
+          : 'Live Camera Sharing Started'
+        : status === 'Permission Denied'
+        ? 'Camera / Screen Permission Denied'
+        : status === 'Device Offline'
+        ? 'Sharing Stream Stopped (Device Offline)'
+        : status === 'Stream Disconnected'
+        ? 'Sharing Stream Disconnected'
+        : opts.cameraType === 'screen'
+        ? 'Fair-Play Screen Sharing Stopped'
+        : 'Live Camera Sharing Stopped';
+
+    const details =
+      status === 'Sharing Active'
+        ? `User explicitly enabled and started ${feedLabel} sharing (${purpose})`
+        : status === 'Permission Denied'
+        ? 'User declined camera/screen permission or permission was revoked by OS/browser'
+        : status === 'Device Offline'
+        ? 'Device went offline; sharing terminated'
+        : status === 'Stream Disconnected'
+        ? 'Encrypted WebRTC preview stream disconnected'
+        : 'User stopped sharing and released capture hardware';
+
     void recordUserActivity({
       userId: uid,
       username: profile.username || profile.ign || profile.name || 'Player',
       email: profile.email,
-      eventType: active ? 'camera_started' : 'camera_stopped',
-      title: active ? 'Camera Check Started' : 'Camera Check Stopped',
-      details: active
-        ? `User explicitly consented to local camera preview (${purpose})`
-        : 'User stopped camera access and released hardware stream',
+      eventType,
+      title,
+      details,
     });
   }
 }

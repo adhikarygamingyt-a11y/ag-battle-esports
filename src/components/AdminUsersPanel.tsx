@@ -9,6 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { isOwnerEmail } from '../firebase';
 import { detectSuspiciousClusters, exportSafePlayersCsv } from '../services/adminManagementService';
 import { AccountStatus, AdminSafeUser } from '../types/ag';
 import { formatRelativeTimeAgo } from '../utils/imageUtils';
@@ -30,6 +31,7 @@ interface AdminUsersPanelProps {
   joinedUserIds: Set<string>;
   canModerate: boolean;
   canManageCoins: boolean;
+  actorEmail?: string;
   onInspectUser: (u: AdminSafeUser, initialTab?: 'overview' | 'wallet' | 'bans') => void;
   showToast: (msg: string) => void;
 }
@@ -90,6 +92,7 @@ export function AdminUsersPanel({
   joinedUserIds,
   canModerate,
   canManageCoins,
+  actorEmail,
   onInspectUser,
   showToast,
 }: AdminUsersPanelProps) {
@@ -234,6 +237,8 @@ export function AdminUsersPanel({
             const dupFfuid = clusters.duplicateFfuidUids.has(u.uid);
             const dupDevice = clusters.duplicateDeviceUids.has(u.uid);
             const suspicious = isUserSuspicious(u);
+            const isProtectedOwner = isOwnerEmail(u.email);
+            const canEditThisUser = !isProtectedOwner || isOwnerEmail(actorEmail);
 
             return (
               <div
@@ -295,7 +300,12 @@ export function AdminUsersPanel({
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#101c3d] text-[#cbd5e1] border border-[#1d315c]">
                       {online ? 'Online' : 'Offline'}
                     </span>
-                    {suspicious ? (
+                    {isProtectedOwner ? (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-[#f5b727] border border-amber-500/40">
+                        Owner · Protected
+                      </span>
+                    ) : null}
+                    {suspicious && !isProtectedOwner ? (
                       <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40 inline-flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3" />
                         {dupFfuid ? 'Dup FF UID' : dupDevice ? 'Multi-Acct Device' : 'Flagged'}
@@ -339,7 +349,7 @@ export function AdminUsersPanel({
                     <Eye className="w-3.5 h-3.5" />
                     <span>Inspect Profile</span>
                   </button>
-                  {canManageCoins ? (
+                  {canManageCoins && canEditThisUser ? (
                     <button
                       type="button"
                       onClick={() => onInspectUser(u, 'wallet')}
@@ -349,7 +359,7 @@ export function AdminUsersPanel({
                       <span>Coins</span>
                     </button>
                   ) : null}
-                  {canModerate ? (
+                  {canModerate && !isProtectedOwner ? (
                     <button
                       type="button"
                       onClick={() => onInspectUser(u, 'bans')}

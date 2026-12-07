@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { db } from '../firebase';
+import { db, isOwnerEmail } from '../firebase';
 import {
   AdminActivityLog,
   AdminSafeUser,
@@ -60,6 +60,7 @@ interface AdminUserDetailModalProps {
   adminLogs: AdminActivityLog[];
   canModerate: boolean;
   canManageCoins: boolean;
+  actorEmail?: string;
   onClose: () => void;
   onAdjustCoins: (params: {
     targetUser: AdminSafeUser;
@@ -117,6 +118,7 @@ export function AdminUserDetailModal({
   adminLogs,
   canModerate,
   canManageCoins,
+  actorEmail,
   onClose,
   onAdjustCoins,
   onModerateUser,
@@ -263,6 +265,9 @@ export function AdminUserDetailModal({
     (user.sessionStatus === 'online' || !user.sessionStatus) &&
     Boolean(user.lastSeenMs && nowMs - user.lastSeenMs <= ONLINE_WINDOW_MS);
   const winningCoins = Math.min(user.coins, Math.max(0, Number(user.winningCoins) || 0));
+  const isProtectedOwner = isOwnerEmail(user.email);
+  const canModerateTarget = canModerate && !isProtectedOwner;
+  const canEditTargetCoins = canManageCoins && (!isProtectedOwner || isOwnerEmail(actorEmail));
 
   const tabs: { id: UserDetailTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -346,6 +351,11 @@ export function AdminUserDetailModal({
                   {user.ign || user.name}
                 </h2>
                 {user.verified ? <BadgeCheck className="w-4 h-4 text-[#38bdf8]" /> : null}
+                {isProtectedOwner ? (
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-[#f5b727] border border-amber-500/40">
+                    Owner · Protected
+                  </span>
+                ) : null}
                 <span
                   className={`text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded border ${statusBadge.classes}`}
                 >
@@ -437,7 +447,7 @@ export function AdminUserDetailModal({
                         Marks player as KYC / identity verified
                       </p>
                     </div>
-                    {canModerate ? (
+                    {canModerateTarget ? (
                       <button
                         type="button"
                         onClick={() => void onToggleVerified(user, !user.verified)}
@@ -462,7 +472,7 @@ export function AdminUserDetailModal({
                     onChange={(e) => setSusNote(e.target.value)}
                     placeholder="Reason for suspicious flag..."
                   />
-                  {canModerate ? (
+                  {canModerateTarget ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -539,7 +549,24 @@ export function AdminUserDetailModal({
                 },
                 { k: 'App Version', v: user.appVersion || '—' },
                 { k: 'Device Signature', v: user.deviceSignature || '—' },
-                { k: 'Fair-Play Camera Check', v: user.cameraSessionActive ? 'Camera Live (Local Opt-In)' : user.cameraConsentGranted ? `Consented (${formatMs(user.cameraLastActiveAtMs)})` : 'Not enabled' },
+                {
+                  k: 'Live Fair-Play Sharing',
+                  v: `${user.cameraSharingStatus || (user.cameraSessionActive ? 'Sharing Active' : 'Sharing Stopped')}${
+                    user.cameraType
+                      ? ` · ${
+                          user.cameraType === 'screen'
+                            ? 'Screen Share (Fair-Play)'
+                            : user.cameraType === 'back'
+                            ? 'Back Camera'
+                            : 'Front Camera'
+                        }`
+                      : ''
+                  }${
+                    user.cameraLastConnectedAtMs || user.cameraLastActiveAtMs
+                      ? ` · Last: ${formatMs(user.cameraLastConnectedAtMs || user.cameraLastActiveAtMs)}`
+                      : ''
+                  }`,
+                },
                 { k: 'Verification Status', v: user.verified ? 'Verified' : 'Unverified' },
                 { k: 'Matches Played', v: String(user.matchesPlayed || userTournaments.length) },
                 { k: 'Tournaments Won', v: String(user.tournamentsWon || 0) },
@@ -565,7 +592,7 @@ export function AdminUserDetailModal({
           {/* 2B. SESSIONS & DEVICES */}
           {tab === 'sessions' && (
             <div className="space-y-3">
-              {canModerate && onRevokeSessions ? (
+              {canModerateTarget && onRevokeSessions ? (
                 <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3.5 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-extrabold text-white">Real-Time Session Control</p>
@@ -764,7 +791,7 @@ export function AdminUserDetailModal({
                 </div>
               </div>
 
-              {canManageCoins ? (
+              {canEditTargetCoins ? (
                 <form
                   onSubmit={handleCoinSubmit}
                   className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3"
@@ -1018,7 +1045,12 @@ export function AdminUserDetailModal({
           {/* 10. BAN & MODERATION */}
           {tab === 'bans' && (
             <div className="space-y-4">
-              {canModerate ? (
+              {isProtectedOwner ? (
+                <div className="rounded-2xl border border-amber-500/40 bg-amber-950/20 p-4 text-xs font-bold text-amber-200">
+                  Protected Owner account ({user.email}). No admin or super admin can ban, suspend, restrict, deactivate, or delete the Owner.
+                </div>
+              ) : null}
+              {canModerateTarget ? (
                 <div className="rounded-2xl border border-red-500/30 bg-[#0b1530] p-4 space-y-3">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="w-4 h-4 text-red-400" />
@@ -1165,7 +1197,7 @@ export function AdminUserDetailModal({
                   Auth Method: <strong className="text-white uppercase">{user.authMethod || 'email'}</strong> · Passwords are managed securely via Firebase Auth hashes and are never visible in plaintext.
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  {onPasswordReset && canModerate ? (
+                  {onPasswordReset && canModerateTarget ? (
                     <>
                       <button
                         type="button"
@@ -1204,7 +1236,7 @@ export function AdminUserDetailModal({
                       </button>
                     </>
                   ) : null}
-                  {onRevokeSessions && canModerate ? (
+                  {onRevokeSessions && canModerateTarget ? (
                     <button
                       type="button"
                       disabled={busySecurity}

@@ -7,6 +7,7 @@ import {
 import {
   AlertTriangle,
   Bell,
+  Camera,
   Clock,
   Coins,
   Download,
@@ -22,7 +23,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { auth, DEFAULT_LOGO_URL, googleProvider } from '../firebase';
+import { auth, DEFAULT_LOGO_URL, googleProvider, isOwnerEmail } from '../firebase';
 import {
   AdminActorMeta,
   addTicketInternalNote,
@@ -238,12 +239,14 @@ export function UserMonitoringView({
   userActivityLogs,
   onInspectUser,
   onRevokeSessions,
+  onOpenCameraPreview,
 }: {
   players: AdminSafeUser[];
   userSessions: UserSessionRecord[];
   userActivityLogs: UserActivityEvent[];
   onInspectUser: (u: AdminSafeUser) => void;
   onRevokeSessions: (u: AdminSafeUser) => Promise<void>;
+  onOpenCameraPreview?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -321,8 +324,8 @@ export function UserMonitoringView({
         </div>
       </div>
 
-      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4">
-        <div className="relative">
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 text-[#7d8db0] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             className="ag-input pl-9 text-xs"
@@ -332,6 +335,16 @@ export function UserMonitoringView({
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+        {onOpenCameraPreview ? (
+          <button
+            type="button"
+            onClick={onOpenCameraPreview}
+            className="ag-btn sm shrink-0"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Open Camera Preview</span>
+          </button>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1381,7 +1394,7 @@ export function AdminRolesView({
               Admin Roles &amp; Permissions (RBAC)
             </h2>
             <p className="text-xs text-[#94a3b8]">
-              Super Admin exclusive controls. Appointed admins must sign in with a verified email address.
+              Owner &amp; Super Admin controls. Appointed admins must sign in with a verified email address.
             </p>
           </div>
         </div>
@@ -1462,11 +1475,13 @@ export function AdminRolesView({
               value={role}
               onChange={(e) => setRole(e.target.value as AdminRole)}
             >
-              {(Object.keys(ROLE_LABELS) as AdminRole[]).map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_LABELS[r]}
-                </option>
-              ))}
+              {(Object.keys(ROLE_LABELS) as AdminRole[])
+                .filter((r) => r !== 'owner' || (isOwnerEmail(actor.email) && isOwnerEmail(emailInput)))
+                .map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABELS[r]}
+                  </option>
+                ))}
             </select>
           </div>
         </div>
@@ -1503,7 +1518,10 @@ export function AdminRolesView({
                 {a.email} · UID: {a.id}
               </p>
             </div>
-            {a.id !== actor.uid && a.role !== 'super_admin' ? (
+            {a.id !== actor.uid &&
+            a.role !== 'owner' &&
+            !isOwnerEmail(a.email) &&
+            (actor.role === 'owner' || a.role !== 'super_admin') ? (
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -1519,7 +1537,9 @@ export function AdminRolesView({
                 </button>
               </div>
             ) : (
-              <span className="text-[11px] font-bold text-[#f5b727]">Protected</span>
+              <span className="text-[11px] font-bold text-[#f5b727]">
+                {a.role === 'owner' || isOwnerEmail(a.email) ? 'Owner · Protected' : 'Protected'}
+              </span>
             )}
           </div>
         ))}

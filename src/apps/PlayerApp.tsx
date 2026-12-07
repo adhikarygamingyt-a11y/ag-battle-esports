@@ -36,7 +36,9 @@ import { AccountSubView, AccountViews } from '../components/AccountViews';
 import { AgCoinIcon } from '../components/AgCoinIcon';
 import { AuthPortal } from '../components/AuthPortal';
 import { BrandHeader } from '../components/BrandHeader';
+import { FloatingCameraPreviewBar } from '../components/CameraConsentModal';
 import { EarnSubView, EarnViews } from '../components/EarnViews';
+import { usePlayerCameraSharing } from '../hooks/usePlayerCameraSharing';
 import {
   HeadsUpAlertItem,
   HeadsUpKind,
@@ -47,7 +49,6 @@ import { HomeBannerCarousel } from '../components/HomeBannerCarousel';
 import { LoginSplashAnimation } from '../components/LoginSplashAnimation';
 import { MatchBrowser, MatchFilterTab } from '../components/MatchBrowser';
 import { ActivityFeedItem, NotificationActivitySheet } from '../components/NotificationActivitySheet';
-import { PlayStoreBannerAd } from '../components/PlayStoreAdCard';
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
 import { ToastBar } from '../components/ToastBar';
 import {
@@ -249,6 +250,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const t = setTimeout(() => setToastMsg(null), 2800);
     return () => clearTimeout(t);
   }, [toastMsg]);
+
+  const cameraControl = usePlayerCameraSharing(fbUser, profile, showToast);
 
   useEffect(() => {
     document.title = pubSet.appName || 'AG BATTLE';
@@ -589,7 +592,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubCoinTxs = onSnapshot(
-      query(collection(db, 'coinTransactions'), where('userId', '==', fbUser.uid), limit(15)),
+      query(collection(db, 'coinTransactions'), where('userId', '==', fbUser.uid), limit(50)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<CoinTransaction, 'id'>) }))
@@ -833,6 +836,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   };
 
   const handleLogout = async () => {
+    await cameraControl.stopCameraSharing('stopped');
     if (fbUser) {
       const idToken = await fbUser.getIdToken().catch(() => null);
       if (idToken) {
@@ -2519,9 +2523,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                 </div>
               </section>
             ) : null}
-
-            {/* Google Play Store Sponsored Ad */}
-            <PlayStoreBannerAd pubSet={pubSet} seedIndex={2} />
           </div>
         ) : effectiveBottomTab === 'earn' ? (
           <EarnViews
@@ -2550,6 +2551,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             paySet={paySet}
             myPayments={myPayments}
             myWithdrawals={myWithdrawals}
+            myCoinTxs={myCoinTxs}
             rewardLogs={rewardLogs}
             announcements={announcements}
             notifications={mergedNotifications}
@@ -2573,6 +2575,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             }}
             onOpenAdmin={onOpenAdmin}
             sessionId={sessionIdRef.current}
+            cameraControl={cameraControl}
             onLogout={handleLogout}
             showToast={showToast}
           />
@@ -2785,6 +2788,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         </div>
       ) : null}
 
+      <FloatingCameraPreviewBar
+        camera={cameraControl}
+        onOpenControls={() => {
+          setMatchView((v) => ({ ...v, open: false }));
+          setBottomTab('account');
+          setAccountSubView('menu');
+        }}
+      />
       <OfflineIndicator />
       <ToastBar message={toastMsg} />
     </div>

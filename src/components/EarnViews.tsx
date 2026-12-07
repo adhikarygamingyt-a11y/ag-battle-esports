@@ -19,7 +19,6 @@ import {
 import { useEffect, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import { AgCoinIcon } from './AgCoinIcon';
-import { PlayStoreBannerAd, PlayStoreRewardedAdModal } from './PlayStoreAdCard';
 import {
   claimDailyCheckInReward,
   claimDailyLoginReward,
@@ -911,18 +910,55 @@ export function EarnViews({
           <AgCoinIcon size="md" />
         </div>
 
-        <PlayStoreBannerAd pubSet={pubSet} seedIndex={0} />
-
-        {/* Google Play Store Rewarded Ad Modal */}
-        <PlayStoreRewardedAdModal
-          open={adPlaying}
-          pubSet={pubSet}
-          secondsLeft={adSecondsLeft}
-          totalSeconds={adDuration}
-          title={`${pubSet.appName} +${watchAdCoins} Coin Reward`}
-          subtitle={`Stay for the ${adDuration}-second Google Play Store preview to earn +${watchAdCoins} coins.`}
-          onCancel={() => setAdPlaying(false)}
-        />
+        {/* Native Reward Claim Timer Modal */}
+        {adPlaying ? (
+          <div className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+            <div className="w-full max-w-sm rounded-3xl border border-[#243d75] bg-[#0b1530] p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={logoSrc}
+                    alt={pubSet.appName}
+                    className="w-9 h-9 rounded-full object-cover border border-white/20"
+                  />
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-400">
+                      {pubSet.appName} Reward Check-In
+                    </p>
+                    <h3 className="text-sm font-extrabold text-white">
+                      +{watchAdCoins} 𝐀𝐆 Coin Reward
+                    </h3>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-[#16264d] border border-[#2b4a8c] text-xs font-extrabold text-[#f5b727] tabular-nums">
+                  {adSecondsLeft}s
+                </span>
+              </div>
+              <p className="text-xs text-[#cbd5e1] leading-relaxed">
+                Verifying your daily reward claim. Wait {adSecondsLeft} second
+                {adSecondsLeft === 1 ? '' : 's'} to credit +{watchAdCoins} 𝐀𝐆 coins to your wallet.
+              </p>
+              <div className="h-2 rounded-full bg-[#132245] overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#1ea1ff] to-emerald-400 rounded-full transition-all duration-500"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(((adDuration - adSecondsLeft) / Math.max(1, adDuration)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdPlaying(false)}
+                className="w-full h-10 rounded-xl border border-[#243d75] bg-[#081024] text-xs font-bold text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* History Modal */}
         {watchHistoryOpen ? (
@@ -977,9 +1013,9 @@ export function EarnViews({
             }}
           >
             <div className="w-full max-w-sm rounded-2xl border border-[#20396e] bg-[#0b142b] p-5 space-y-3">
-              <h3 className="text-base font-bold text-white">Watch &amp; Earn Guide</h3>
+              <h3 className="text-base font-bold text-white">Free Coins Guide</h3>
               <p className="text-xs text-[#cbd5e1] leading-relaxed">
-                Complete up to {watchAdsLimit} rewarded previews per day for +{watchAdCoins} coins
+                Complete up to {watchAdsLimit} daily bonus claims for +{watchAdCoins} coins
                 each (+{watchAdsLimit * watchAdCoins} coins/day), plus unlock an extra +
                 {watchAdBonusCoins} coin bonus in Daily Tasks once you finish {watchAdsLimit}/
                 {watchAdsLimit}!
@@ -1068,15 +1104,15 @@ export function EarnViews({
             <div className="flex items-center gap-2.5 mb-2">
               <img src={logoSrc} alt={pubSet.appName} className="w-9 h-9 rounded-full object-cover" />
               <span className="px-3 py-1 rounded-full bg-gradient-to-r from-indigo-500 to-purple-600 text-[11px] font-extrabold tracking-widest text-white uppercase">
-                WATCH &amp; EARN COINS
+                DAILY BONUS COINS
               </span>
             </div>
             <h2 className="text-2xl font-black italic tracking-tight text-white uppercase leading-tight">
-              Watch Ads Play For Free...
+              Claim Free Coins Daily
             </h2>
             <p className="text-xs text-purple-200 mt-1">
               Earn up to {watchAdsLimit * watchAdCoins} free coins daily ({adsToday}/{watchAdsLimit}{' '}
-              watched today)
+              claimed today)
             </p>
           </button>
         ) : null}
@@ -1102,8 +1138,6 @@ export function EarnViews({
           </button>
         ) : null}
       </div>
-
-      <PlayStoreBannerAd pubSet={pubSet} seedIndex={3} />
     </div>
   );
 }
