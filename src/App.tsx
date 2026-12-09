@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react';
 import AdminApp from './apps/AdminApp';
 import PlayerApp from './apps/PlayerApp';
+import { ApkDownloadPage } from './components/ApkDownloadPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StandaloneLegalPage } from './components/StandaloneLegalPage';
 
 type LegalPageMode = 'about' | 'faq' | 'privacy' | 'terms';
 
-function resolveRouteState(): { isAdmin: boolean; legalMode: LegalPageMode | null } {
+function resolveRouteState(): {
+  isAdmin: boolean;
+  isDownload: boolean;
+  legalMode: LegalPageMode | null;
+} {
   if (typeof window === 'undefined') {
-    return { isAdmin: false, legalMode: null };
+    return { isAdmin: false, isDownload: false, legalMode: null };
   }
   let decodedPath = window.location.pathname;
   try {
@@ -19,14 +24,23 @@ function resolveRouteState(): { isAdmin: boolean; legalMode: LegalPageMode | nul
   const path = decodedPath.toLowerCase().trim().replace(/\/+$/, '') || '/';
   const normalized = path.replace(/\s+/g, '-').replace(/&/g, 'and');
 
+  if (
+    normalized === '/ag-battle-apk-download' ||
+    normalized === '/download' ||
+    normalized === '/apk' ||
+    normalized === '/download-apk' ||
+    normalized === '/get-app'
+  ) {
+    return { isAdmin: false, isDownload: true, legalMode: null };
+  }
   if (normalized === '/about-us' || normalized === '/about') {
-    return { isAdmin: false, legalMode: 'about' };
+    return { isAdmin: false, isDownload: false, legalMode: 'about' };
   }
   if (normalized === '/faq' || normalized === '/faqs' || normalized === '/frequently-asked-questions') {
-    return { isAdmin: false, legalMode: 'faq' };
+    return { isAdmin: false, isDownload: false, legalMode: 'faq' };
   }
   if (normalized === '/privacy-policy' || normalized === '/privacy') {
-    return { isAdmin: false, legalMode: 'privacy' };
+    return { isAdmin: false, isDownload: false, legalMode: 'privacy' };
   }
   if (
     normalized === '/terms-and-conditions' ||
@@ -36,9 +50,9 @@ function resolveRouteState(): { isAdmin: boolean; legalMode: LegalPageMode | nul
     normalized === '/trems-and-condition' ||
     normalized === '/trems'
   ) {
-    return { isAdmin: false, legalMode: 'terms' };
+    return { isAdmin: false, isDownload: false, legalMode: 'terms' };
   }
-  return { isAdmin: path.startsWith('/admin'), legalMode: null };
+  return { isAdmin: path.startsWith('/admin'), isDownload: false, legalMode: null };
 }
 
 export default function App() {
@@ -56,19 +70,21 @@ export default function App() {
     if (typeof window !== 'undefined' && !window.location.pathname.toLowerCase().startsWith('/admin')) {
       window.history.pushState({}, '', '/admin');
     }
-    setRouteState({ isAdmin: true, legalMode: null });
+    setRouteState({ isAdmin: true, isDownload: false, legalMode: null });
   };
 
   const openPlayer = () => {
     if (typeof window !== 'undefined' && window.location.pathname.toLowerCase().startsWith('/admin')) {
       window.history.pushState({}, '', '/');
     }
-    setRouteState({ isAdmin: false, legalMode: null });
+    setRouteState({ isAdmin: false, isDownload: false, legalMode: null });
   };
 
   return (
     <ErrorBoundary>
-      {routeState.legalMode ? (
+      {routeState.isDownload ? (
+        <ApkDownloadPage />
+      ) : routeState.legalMode ? (
         <StandaloneLegalPage mode={routeState.legalMode} />
       ) : routeState.isAdmin ? (
         <AdminApp onOpenPlayer={openPlayer} />

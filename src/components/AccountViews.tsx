@@ -9,6 +9,7 @@ import {
   Clock,
   Copy,
   Crown,
+  Download,
   Eye,
   EyeOff,
   Flag,
@@ -1792,6 +1793,18 @@ export function AccountViews({
               )}
             </div>
             <PWAInstallButton appName={pubSet.appName} />
+            <a
+              href="/ag-battle-apk-download"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                <Download className="w-4 h-4 text-[#0ea5e9]" />
+                <span>AG Battle APK Download</span>
+              </span>
+              <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+            </a>
           </div>
         </div>
 

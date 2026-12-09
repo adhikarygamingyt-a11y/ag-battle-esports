@@ -68,11 +68,15 @@ const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, '.data');
 const RECORDINGS_DIR = path.resolve(DATA_DIR, 'recordings');
+const APK_DIR = path.resolve(DATA_DIR, 'apk');
+const APK_CONFIG_FILE = path.resolve(DATA_DIR, 'apk-release.json');
+const APK_BINARY_FILE = path.resolve(APK_DIR, 'ag-battle-latest.apk');
 const VAPID_FILE = path.resolve(DATA_DIR, 'vapid-keys.json');
 const SUBS_FILE = path.resolve(DATA_DIR, 'push-subscriptions.json');
 const SCHEDULED_FILE = path.resolve(DATA_DIR, 'scheduled-pushes.json');
 const STATS_FILE = path.resolve(DATA_DIR, 'push-delivery-stats.json');
 const SUPER_ADMIN_EMAIL = 'adhikarygamingyt@gmail.com';
+const SUPER_ADMIN_UID = 'YQyQTr6i04dKU2UritZ22N9GgM13';
 const ALLOWED_ADMIN_ROLES = new Set([
   'owner',
   'super_admin',
@@ -118,6 +122,78 @@ function resolveRecordingPaths(recordingId: string): { binPath: string; metaPath
     return null;
   }
   return { binPath, metaPath };
+}
+
+interface StoredApkConfig {
+  externalUrl: string;
+  fileName: string;
+  version: string;
+  notes: string;
+  updatedAtMs: number;
+}
+
+function sanitizeApkFileName(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const cleaned = s.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 72);
+  if (cleaned && /^[a-zA-Z0-9._-]{3,72}\.apk$/i.test(cleaned)) {
+    return cleaned;
+  }
+  return 'ag-battle.apk';
+}
+
+function readStoredApkConfig(): StoredApkConfig {
+  try {
+    if (fs.existsSync(APK_CONFIG_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(APK_CONFIG_FILE, 'utf8')) as Partial<StoredApkConfig>;
+      return {
+        externalUrl: typeof parsed.externalUrl === 'string' ? parsed.externalUrl.trim() : '',
+        fileName: sanitizeApkFileName(parsed.fileName),
+        version: typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim().slice(0, 32) : '2.4.0',
+        notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 240) : '',
+        updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    externalUrl: '',
+    fileName: 'ag-battle.apk',
+    version: '2.4.0',
+    notes: '',
+    updatedAtMs: 0,
+  };
+}
+
+function resolveHostedApkBinaryPath(): string | null {
+  if (fs.existsSync(APK_BINARY_FILE)) {
+    return APK_BINARY_FILE;
+  }
+  const publicApk = path.resolve(ROOT_DIR, 'public', 'downloads', 'ag-battle.apk');
+  if (fs.existsSync(publicApk)) {
+    return publicApk;
+  }
+  return null;
+}
+
+function isValidExternalApkUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+      return false;
+    }
+    if (net.isIP(host)) {
+      const lower = host.toLowerCase();
+      if (lower.startsWith('10.') || lower.startsWith('127.') || lower.startsWith('192.168.') || lower.startsWith('169.254.') || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80:')) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function normalizeVapidSubject(rawSubject: string): string {
@@ -354,6 +430,9 @@ async function isAuthorizedAdminCaller(
   token: string,
   decoded: DecodedIdToken
 ): Promise<boolean> {
+  if (decoded.uid === SUPER_ADMIN_UID) {
+    return true;
+  }
   if (!decoded.email_verified) return false;
   if (decoded.email && decoded.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
     return true;
@@ -1471,9 +1550,248 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
+  // ==================== OFFICIAL ANDROID APK RELEASE HOSTING ====================
+  app.get('/api/app/apk-info', (_req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const hostedPath = resolveHostedApkBinaryPath();
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (hostedPath) {
+      let sizeBytes = 0;
+      let mtimeMs = cfg.updatedAtMs;
+      try {
+        const stat = fs.statSync(hostedPath);
+        sizeBytes = stat.size;
+        mtimeMs = stat.mtimeMs || cfg.updatedAtMs;
+      } catch {
+        // Ignore stat read errors
+      }
+      res.json({
+        configured: true,
+        source: 'server_file',
+        downloadUrl: '/api/app/download.apk',
+        fileName: cfg.fileName || 'ag-battle.apk',
+        version: cfg.version || '2.4.0',
+        sizeBytes,
+        notes: cfg.notes || '',
+        updatedAtMs: mtimeMs,
+      });
+      return;
+    }
+
+    if (cfg.externalUrl && isValidExternalApkUrl(cfg.externalUrl)) {
+      res.json({
+        configured: true,
+        source: 'external_url',
+        downloadUrl: cfg.externalUrl,
+        externalUrl: cfg.externalUrl,
+        fileName: cfg.fileName || 'ag-battle.apk',
+        version: cfg.version || '2.4.0',
+        sizeBytes: 0,
+        notes: cfg.notes || '',
+        updatedAtMs: cfg.updatedAtMs,
+      });
+      return;
+    }
+
+    res.json({
+      configured: false,
+      source: 'pwa_only',
+      downloadUrl: '',
+      fileName: cfg.fileName || 'ag-battle.apk',
+      version: cfg.version || '2.4.0',
+      sizeBytes: 0,
+      notes: cfg.notes || '',
+      updatedAtMs: cfg.updatedAtMs,
+    });
+  });
+
+  app.get('/api/app/download.apk', (_req: Request, res: Response) => {
+    const hostedPath = resolveHostedApkBinaryPath();
+    if (!hostedPath) {
+      const cfg = readStoredApkConfig();
+      if (cfg.externalUrl && isValidExternalApkUrl(cfg.externalUrl)) {
+        res.redirect(302, cfg.externalUrl);
+        return;
+      }
+      res.status(404).json({ error: 'APK package has not been uploaded yet.' });
+      return;
+    }
+
+    const cfg = readStoredApkConfig();
+    const safeName = sanitizeApkFileName(cfg.fileName);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(hostedPath);
+  });
+
+  app.post('/api/admin/apk-config', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      externalUrl?: unknown;
+      fileName?: unknown;
+      version?: unknown;
+      notes?: unknown;
+    };
+    const rawUrl = typeof body.externalUrl === 'string' ? body.externalUrl.trim().slice(0, 500) : '';
+    if (rawUrl && !isValidExternalApkUrl(rawUrl)) {
+      res.status(400).json({ error: 'External APK download URL must be a valid public HTTPS URL.' });
+      return;
+    }
+
+    ensureDataDir();
+    const nextCfg: StoredApkConfig = {
+      externalUrl: rawUrl,
+      fileName: sanitizeApkFileName(body.fileName),
+      version:
+        typeof body.version === 'string' && body.version.trim()
+          ? body.version.trim().slice(0, 32)
+          : '2.4.0',
+      notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : '',
+      updatedAtMs: Date.now(),
+    };
+    fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+    res.json({ ok: true, config: nextCfg });
+  });
+
+  app.post(
+    '/api/admin/apk-upload',
+    express.raw({ type: 'application/octet-stream', limit: '150mb' }),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyFirebaseUser(req);
+      if (!authResult) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+      const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+      if (!isAdmin) {
+        res.status(403).json({ error: 'Administrator privileges required' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length < 1024) {
+        res.status(400).json({ error: 'Invalid or empty APK file payload.' });
+        return;
+      }
+      // Verify standard Android APK / ZIP signature ('PK\x03\x04')
+      if (
+        req.body[0] !== 0x50 ||
+        req.body[1] !== 0x4b ||
+        req.body[2] !== 0x03 ||
+        req.body[3] !== 0x04
+      ) {
+        res.status(400).json({ error: 'Uploaded file is not a valid Android APK archive.' });
+        return;
+      }
+
+      ensureDataDir();
+      if (!fs.existsSync(APK_DIR)) {
+        fs.mkdirSync(APK_DIR, { recursive: true, mode: 0o700 });
+      }
+
+      const rawName = String(req.headers['x-apk-filename'] || 'ag-battle.apk').trim();
+      const rawVersion = String(req.headers['x-apk-version'] || '').trim();
+      const prevCfg = readStoredApkConfig();
+      const safeName = sanitizeApkFileName(rawName);
+      const tmpPath = `${APK_BINARY_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+
+      try {
+        fs.writeFileSync(tmpPath, req.body, { mode: 0o600 });
+        fs.renameSync(tmpPath, APK_BINARY_FILE);
+
+        const nextCfg: StoredApkConfig = {
+          externalUrl: prevCfg.externalUrl,
+          fileName: safeName,
+          version: rawVersion ? rawVersion.slice(0, 32) : prevCfg.version,
+          notes: prevCfg.notes,
+          updatedAtMs: Date.now(),
+        };
+        fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+
+        res.json({
+          ok: true,
+          fileName: safeName,
+          sizeBytes: req.body.length,
+          downloadUrl: '/api/app/download.apk',
+        });
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore temp cleanup failure
+        }
+        console.error('APK upload failure:', err);
+        res.status(500).json({ error: 'Failed to store APK release binary.' });
+      }
+    }
+  );
+
+  app.delete('/api/admin/apk-binary', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+
+    try {
+      if (fs.existsSync(APK_BINARY_FILE)) {
+        fs.unlinkSync(APK_BINARY_FILE);
+      }
+    } catch {
+      // Ignore cleanup failure
+    }
+    res.json({ ok: true });
+  });
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found' });
   });
+
+  const DOWNLOAD_PAGE_PATHS = new Set([
+    '/ag-battle-apk-download',
+    '/download',
+    '/apk',
+    '/download-apk',
+    '/get-app',
+  ]);
+
+  const normalizePathnameForRoute = (rawUrl: string): string => {
+    try {
+      const p = new URL(rawUrl || '/', 'http://localhost').pathname;
+      return decodeURIComponent(p).toLowerCase().trim().replace(/\/+$/, '').replace(/\s+/g, '-') || '/';
+    } catch {
+      return '/';
+    }
+  };
+
+  const injectDownloadPageMeta = (html: string): string =>
+    html
+      .replace(/<title>.*?<\/title>/i, '<title>AG Battle APK Download</title>')
+      .replace(
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+        '<meta property="og:title" content="AG Battle APK Download" />'
+      )
+      .replace(
+        /<meta\s+name="apple-mobile-web-app-title"\s+content="[^"]*"\s*\/?>/i,
+        '<meta name="apple-mobile-web-app-title" content="AG Battle APK Download" />'
+      );
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1501,12 +1819,30 @@ async function startServer(): Promise<void> {
       });
     }
     app.get(
-      ['/privacy-policy', '/privacy', '/terms-and-conditions', '/terms'],
+      [
+        '/privacy-policy',
+        '/privacy',
+        '/terms-and-conditions',
+        '/terms',
+        '/about-us',
+        '/about',
+        '/faq',
+        '/faqs',
+        '/ag-battle-apk-download',
+        '/AG-Battle-APK-Download',
+        '/download',
+        '/apk',
+        '/download-apk',
+        '/get-app',
+      ],
       async (req: Request, res: Response, next: NextFunction) => {
         try {
           const indexPath = path.resolve(ROOT_DIR, 'index.html');
           const rawHtml = fs.readFileSync(indexPath, 'utf8');
-          const html = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+          let html = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+          if (DOWNLOAD_PAGE_PATHS.has(normalizePathnameForRoute(req.originalUrl))) {
+            html = injectDownloadPageMeta(html);
+          }
           res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
         } catch (err) {
           next(err);
@@ -1527,7 +1863,17 @@ async function startServer(): Promise<void> {
       if (req.method !== 'GET' || req.path.startsWith('/api/')) {
         return next();
       }
-      res.sendFile(path.resolve(distDir, 'index.html'));
+      const indexFile = path.resolve(distDir, 'index.html');
+      if (DOWNLOAD_PAGE_PATHS.has(normalizePathnameForRoute(req.originalUrl))) {
+        try {
+          const rawHtml = fs.readFileSync(indexFile, 'utf8');
+          res.status(200).set({ 'Content-Type': 'text/html' }).end(injectDownloadPageMeta(rawHtml));
+          return;
+        } catch {
+          // Fallback to sendFile below
+        }
+      }
+      res.sendFile(indexFile);
     });
   }
 

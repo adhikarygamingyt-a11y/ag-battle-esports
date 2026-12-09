@@ -1,5 +1,8 @@
 import {
   Coins,
+  Copy,
+  Download,
+  ExternalLink,
   FileText,
   Globe,
   Image as ImageIcon,
@@ -9,10 +12,12 @@ import {
   Save,
   Settings,
   ShieldCheck,
+  Trash2,
+  UploadCloud,
   Wallet,
 } from 'lucide-react';
-import { useState } from 'react';
-import { DEFAULT_LOGO_URL } from '../firebase';
+import { useEffect, useState } from 'react';
+import { auth, DEFAULT_LOGO_URL } from '../firebase';
 import {
   DEFAULT_ABOUT_TEXT,
   DEFAULT_CONTACT_TEXT,
@@ -76,6 +81,121 @@ export function AdminCustomizer({
   const [savingPhoto, setSavingPhoto] = useState<
     'logo' | 'promo' | 'upi' | 'redeem' | null
   >(null);
+  const [apkExternalUrl, setApkExternalUrl] = useState('');
+  const [apkFileName, setApkFileName] = useState('ag-battle.apk');
+  const [apkHostedSource, setApkHostedSource] = useState<'server_file' | 'external_url' | 'pwa_only'>('pwa_only');
+  const [apkHostedSize, setApkHostedSize] = useState(0);
+  const [apkBusy, setApkBusy] = useState(false);
+
+  const loadApkInfo = async () => {
+    try {
+      const res = await fetch('/api/app/apk-info', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        source?: 'server_file' | 'external_url' | 'pwa_only';
+        externalUrl?: string;
+        downloadUrl?: string;
+        fileName?: string;
+        sizeBytes?: number;
+      };
+      setApkHostedSource(data.source || 'pwa_only');
+      setApkHostedSize(data.sizeBytes || 0);
+      setApkFileName(data.fileName || 'ag-battle.apk');
+      if (data.externalUrl) {
+        setApkExternalUrl(data.externalUrl);
+      } else if (data.source === 'external_url' && data.downloadUrl) {
+        setApkExternalUrl(data.downloadUrl);
+      } else {
+        setApkExternalUrl('');
+      }
+    } catch {
+      // Ignore offline fetch failure
+    }
+  };
+
+  useEffect(() => {
+    void loadApkInfo();
+  }, []);
+
+  const handleSaveApkUrl = async () => {
+    const user = auth.currentUser;
+    if (!user) return showToast('Admin login session required');
+    setApkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/apk-config', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          externalUrl: apkExternalUrl.trim(),
+          fileName: apkFileName.trim() || 'ag-battle.apk',
+          version: setDraft.appVersion || '2.4.0',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to save APK URL');
+      await loadApkInfo();
+      showToast('APK download link saved cleanly');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save APK config');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleUploadApkFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      showToast('Please select a valid .apk Android package file');
+      return;
+    }
+    const user = auth.currentUser;
+    if (!user) return showToast('Admin login session required');
+    setApkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/apk-upload', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/octet-stream',
+          'X-Apk-Filename': file.name,
+          'X-Apk-Version': setDraft.appVersion || '2.4.0',
+        },
+        body: file,
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to upload APK binary');
+      await loadApkInfo();
+      showToast(`Uploaded ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'APK upload failed');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleDeleteApkFile = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setApkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch('/api/admin/apk-binary', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        await loadApkInfo();
+        showToast('Removed hosted APK binary');
+      }
+    } finally {
+      setApkBusy(false);
+    }
+  };
 
   const subTabs: { id: CustomizeSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'brand', label: 'Brand & Home', icon: <Palette className="w-4 h-4" /> },
@@ -1349,6 +1469,109 @@ export function AdminCustomizer({
               >
                 Reset All Settings to Factory Defaults
               </button>
+            </div>
+          </div>
+
+          {/* Android APK Download Page & Package Hosting */}
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <Download className="w-4 h-4 text-[#38bdf8]" />
+                  <span>AG Battle APK Download (/ag-battle-apk-download)</span>
+                </h3>
+                <p className="text-[11.5px] text-[#94a3b8] mt-0.5">
+                  Share your public APK landing page or attach a direct .apk release file for players.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `${window.location.origin}/ag-battle-apk-download`;
+                    void navigator.clipboard?.writeText(url).then(() => {
+                      showToast('Copied AG Battle APK Download link');
+                    });
+                  }}
+                  className="ag-btn sm ghost"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Copy Link</span>
+                </button>
+                <a
+                  href="/ag-battle-apk-download"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ag-btn sm"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open Page</span>
+                </a>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 space-y-2.5">
+                <p className="text-xs font-extrabold text-white">
+                  Option A · Upload Signed .APK File Directly
+                </p>
+                <p className="text-[11px] text-[#94a3b8]">
+                  Current status:{' '}
+                  <strong className="text-[#38bdf8]">
+                    {apkHostedSource === 'server_file'
+                      ? `Hosted (${apkFileName} · ${(apkHostedSize / (1024 * 1024)).toFixed(2)} MB)`
+                      : apkHostedSource === 'external_url'
+                      ? 'External HTTPS APK URL active'
+                      : 'PWA Install Fallback (no .apk attached yet)'}
+                  </strong>
+                </p>
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  disabled={apkBusy}
+                  onChange={(e) => void handleUploadApkFile(e.target.files?.[0])}
+                  className="ag-input text-xs"
+                />
+                {apkHostedSource === 'server_file' ? (
+                  <button
+                    type="button"
+                    disabled={apkBusy}
+                    onClick={() => void handleDeleteApkFile()}
+                    className="ag-btn sm ghost text-red-300 border-red-500/40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Hosted APK Binary</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 space-y-2.5">
+                <p className="text-xs font-extrabold text-white">
+                  Option B · External HTTPS APK Download Link
+                </p>
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Direct HTTPS .APK URL (GitHub Releases / R2 / Firebase)
+                  </span>
+                  <input
+                    className="ag-input font-mono text-xs"
+                    value={apkExternalUrl}
+                    onChange={(e) => setApkExternalUrl(e.target.value)}
+                    placeholder="https://example.com/downloads/ag-battle.apk"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={apkBusy}
+                    onClick={() => void handleSaveApkUrl()}
+                    className="ag-btn sm"
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" />
+                    <span>{apkBusy ? 'Saving...' : 'Save APK Link'}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -560,6 +560,13 @@ export function AuthPortal({
           >
             FAQ
           </a>
+          <span className="text-[#2c4373]" aria-hidden="true">·</span>
+          <a
+            href="/ag-battle-apk-download"
+            className="hover:text-[#38bdf8] underline-offset-2 hover:underline transition-colors"
+          >
+            AG Battle APK Download
+          </a>
         </div>
       </motion.div>
 
