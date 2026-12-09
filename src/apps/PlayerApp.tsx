@@ -2,6 +2,7 @@ import {
   getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -64,6 +65,7 @@ import {
   OperationType,
 } from '../firebase';
 import { loadMyAdminGrant } from '../services/adminManagementService';
+import { isEmbeddedIframe } from '../services/cameraStreamService';
 import {
   cacheProfileLocally,
   changePlayerPassword,
@@ -445,8 +447,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         }
       })
       .catch((err) => {
-        const msg = formatAuthError(err);
-        setAuthError(msg);
+        const code = (err as { code?: string })?.code || '';
+        const actionableRedirectCodes = new Set([
+          'auth/account-exists-with-different-credential',
+          'auth/unauthorized-domain',
+          'auth/operation-not-allowed',
+          'auth/user-disabled',
+          'auth/network-request-failed',
+          'auth/invalid-oauth-provider',
+          'auth/invalid-provider-id',
+        ]);
+        if (actionableRedirectCodes.has(code)) {
+          setAuthError(formatAuthError(err));
+        }
       });
 
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -861,13 +874,16 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     }
   };
 
-  const handleGoogleSignIn = async () => {
+  const signInWithProvider = async (
+    provider: typeof googleProvider | typeof facebookProvider | typeof discordProvider,
+    prefix: string
+  ) => {
     setAuthError(null);
     setBusyAuth(true);
-    const loginEventId = createLoginEventId('google');
+    const loginEventId = createLoginEventId(prefix);
     pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
-      const res = await signInWithPopup(auth, googleProvider);
+      const res = await signInWithPopup(auth, provider);
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
         await syncSignedInUser(res.user, loginEventId);
@@ -875,6 +891,23 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         pendingExplicitLoginEventIdRef.current = null;
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        !isEmbeddedIframe()
+      ) {
+        try {
+          await signInWithRedirect(auth, provider);
+          return;
+        } catch (redirectErr) {
+          pendingExplicitLoginEventIdRef.current = null;
+          const rMsg = formatAuthError(redirectErr);
+          setAuthError(rMsg);
+          showToast(rMsg);
+          return;
+        }
+      }
       pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
@@ -884,51 +917,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     }
   };
 
-  const handleFacebookSignIn = async () => {
-    setAuthError(null);
-    setBusyAuth(true);
-    const loginEventId = createLoginEventId('fb');
-    pendingExplicitLoginEventIdRef.current = loginEventId;
-    try {
-      const res = await signInWithPopup(auth, facebookProvider);
-      if (res.user) {
-        await res.user.getIdToken(true).catch(() => {});
-        await syncSignedInUser(res.user, loginEventId);
-      } else {
-        pendingExplicitLoginEventIdRef.current = null;
-      }
-    } catch (err) {
-      pendingExplicitLoginEventIdRef.current = null;
-      const msg = formatAuthError(err);
-      setAuthError(msg);
-      showToast(msg);
-    } finally {
-      setBusyAuth(false);
-    }
-  };
-
-  const handleDiscordSignIn = async () => {
-    setAuthError(null);
-    setBusyAuth(true);
-    const loginEventId = createLoginEventId('discord');
-    pendingExplicitLoginEventIdRef.current = loginEventId;
-    try {
-      const res = await signInWithPopup(auth, discordProvider);
-      if (res.user) {
-        await res.user.getIdToken(true).catch(() => {});
-        await syncSignedInUser(res.user, loginEventId);
-      } else {
-        pendingExplicitLoginEventIdRef.current = null;
-      }
-    } catch (err) {
-      pendingExplicitLoginEventIdRef.current = null;
-      const msg = formatAuthError(err);
-      setAuthError(msg);
-      showToast(msg);
-    } finally {
-      setBusyAuth(false);
-    }
-  };
+  const handleGoogleSignIn = () => signInWithProvider(googleProvider, 'google');
+  const handleFacebookSignIn = () => signInWithProvider(facebookProvider, 'fb');
+  const handleDiscordSignIn = () => signInWithProvider(discordProvider, 'discord');
 
   const handleLogout = async () => {
     explicitLogoutRef.current = true;

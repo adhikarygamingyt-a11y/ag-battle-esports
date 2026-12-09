@@ -44,6 +44,7 @@ service cloud.firestore {
     function isCallerOwner() {
       return isVerifiedUser() && (
         request.auth.uid == 'c43b705a-c773-4497-b0db-c965bccfb95b' ||
+        request.auth.uid == 'YQyQTr6i04dKU2UritZ22N9GgM13' ||
         ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == 'adhikarygamingyt@gmail.com')
       );
     }

@@ -1220,15 +1220,17 @@ export function formatAuthError(err: unknown): string {
   switch (code) {
     case 'auth/operation-not-allowed':
       return 'This sign-in method is not enabled in Firebase Console yet. Enable it under Authentication > Sign-in method, or use Continue with Google.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'This in-app browser blocked sign-in. Tap "Open App in New Browser Tab" or open this link in Chrome/Safari.';
     case 'auth/invalid-oauth-provider':
     case 'auth/invalid-provider-id':
       return 'Discord OIDC provider (oidc.discord) is not configured in Firebase Console yet. Enable OpenID Connect with provider ID oidc.discord in Firebase Authentication.';
     case 'auth/popup-blocked':
-      return 'Sign-in popup was blocked by your browser. Allow popups for this site and try again.';
+      return 'Sign-in popup was blocked by your browser. Allow popups or tap "Open App in New Browser Tab" and try again.';
     case 'auth/cancelled-popup-request':
       return 'A sign-in popup is already open. Complete or close it and try again.';
     case 'auth/unauthorized-domain':
-      return 'This preview domain is not in Firebase Console > Authentication > Settings > Authorized domains.';
+      return 'This domain is not yet authorized in Firebase Console > Authentication > Settings > Authorized domains.';
     case 'auth/network-request-failed':
       return 'Network error during sign-in. Check your connection and try again.';
     case 'auth/email-already-in-use':
@@ -1390,7 +1392,7 @@ async function ensureUserProfileInternal(
   const userRef = doc(db, 'users', fbUser.uid);
   const lbRef = doc(db, 'leaderboard', fbUser.uid);
 
-  await fbUser.getIdToken().catch(() => {});
+  const tokenRes = await fbUser.getIdTokenResult().catch(() => null);
 
   let snap;
   try {
@@ -1483,7 +1485,12 @@ async function ensureUserProfileInternal(
   const ffuid = (pending?.ffuid || '').trim().slice(0, 20);
   const mobile = (pending?.mobile || '').trim().slice(0, 20);
   const refCode = makeRefCode();
-  const userEmail = (fbUser.email || '').trim().slice(0, 120) || `${fbUser.uid}@player.agbattle`;
+  const tokenEmailRaw = tokenRes?.claims?.email;
+  const tokenEmail =
+    typeof tokenEmailRaw === 'string' && tokenEmailRaw.trim().length >= 3
+      ? tokenEmailRaw.trim().slice(0, 120)
+      : '';
+  const userEmail = tokenEmail || `${fbUser.uid}@player.agbattle`;
 
   const usernameBase = (ign || userEmail.split('@')[0] || 'player')
     .toLowerCase()

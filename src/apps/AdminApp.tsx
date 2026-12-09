@@ -354,6 +354,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       }
       setCheckingGrant(true);
       try {
+        await user.getIdToken(true).catch(() => {});
         const grant = await loadMyAdminGrant(user.uid, user.email);
         setAdminGrant(grant);
         if (isAdminEmail(user.email)) {

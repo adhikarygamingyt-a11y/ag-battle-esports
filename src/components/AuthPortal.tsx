@@ -45,6 +45,12 @@ interface AuthPortalProps {
   showToast: (msg: string) => void;
 }
 
+function detectInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Telegram|WhatsApp|; wv\)/i.test(ua);
+}
+
 export function AuthPortal({
   pubSet,
   fbUser,
@@ -168,6 +174,22 @@ export function AuthPortal({
           </div>
         ) : null}
 
+        {!fbUser && detectInAppBrowser() && typeof window !== 'undefined' ? (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs text-amber-100 space-y-2">
+            <p>
+              In-app browsers (WhatsApp, Instagram, Facebook, Telegram) often block Google login popups. Open this link in Chrome or Safari for instant login.
+            </p>
+            <a
+              href={window.location.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 transition-colors"
+            >
+              Open in Chrome / Browser
+            </a>
+          </div>
+        ) : null}
+
         {regBlocked ? (
           <div className="rounded-2xl border border-[#1d2d53] bg-[#0b142b] p-5 space-y-3">
             <h2 className="text-base font-bold text-white">Registration Closed</h2>
@@ -247,19 +269,36 @@ export function AuthPortal({
             {authError ? (
               <div className="mb-4 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200 space-y-2">
                 <p>{authError}</p>
-                {typeof window !== 'undefined' &&
-                (authError.toLowerCase().includes('popup') ||
-                  authError.toLowerCase().includes('domain') ||
-                  authError.toLowerCase().includes('frame')) ? (
-                  <a
-                    href={window.location.href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center rounded-lg bg-[#1ea1ff] hover:bg-[#0d82f0] px-3 py-1.5 text-[11px] font-bold text-white transition-colors"
-                  >
-                    Open App in New Browser Tab
-                  </a>
-                ) : null}
+                <div className="flex flex-wrap gap-2">
+                  {typeof window !== 'undefined' &&
+                  (authError.toLowerCase().includes('popup') ||
+                    authError.toLowerCase().includes('domain') ||
+                    authError.toLowerCase().includes('frame') ||
+                    authError.toLowerCase().includes('browser')) ? (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center rounded-lg bg-[#1ea1ff] hover:bg-[#0d82f0] px-3 py-1.5 text-[11px] font-bold text-white transition-colors"
+                    >
+                      Open App in New Browser Tab
+                    </a>
+                  ) : null}
+                  {pubSet.google !== false &&
+                  (authError.toLowerCase().includes('not enabled') ||
+                    authError.toLowerCase().includes('not configured') ||
+                    authError.toLowerCase().includes('oidc') ||
+                    authError.toLowerCase().includes('discord')) ? (
+                    <button
+                      type="button"
+                      disabled={busyAuth}
+                      onClick={onGoogleSignIn}
+                      className="inline-flex items-center justify-center rounded-lg bg-white hover:bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-900 transition-colors"
+                    >
+                      Continue with Google
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : null}
 
