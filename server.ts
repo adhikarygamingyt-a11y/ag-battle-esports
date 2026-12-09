@@ -1016,15 +1016,24 @@ async function startServer(): Promise<void> {
   }
 
   interface CameraPublisherPeer extends CameraSessionSummary {
-    ws: WebSocket;
+    transport: 'ws' | 'http';
+    sessionId: string;
+    ws: WebSocket | null;
     isAlive: boolean;
+    lastHttpPollMs: number;
+    pendingMessages: unknown[];
+    pollWaiter?: () => void;
   }
 
   interface CameraViewerPeer {
     viewerId: string;
     uid: string;
-    ws: WebSocket;
+    transport: 'ws' | 'http';
+    ws: WebSocket | null;
     isAlive: boolean;
+    lastHttpPollMs: number;
+    pendingMessages: unknown[];
+    pollWaiter?: () => void;
   }
 
   const cameraPublishers = new Map<string, CameraPublisherPeer>();
@@ -1042,8 +1051,8 @@ async function startServer(): Promise<void> {
     lastConnectedAtMs: s.lastConnectedAtMs,
   });
 
-  const sendWsJson = (ws: WebSocket, payload: unknown) => {
-    if (ws.readyState === WebSocket.OPEN) {
+  const sendWsJson = (ws: WebSocket | null, payload: unknown) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(JSON.stringify(payload));
       } catch {
@@ -1052,10 +1061,64 @@ async function startServer(): Promise<void> {
     }
   };
 
+  const enqueueHttpMessage = (
+    target: { pendingMessages: unknown[]; pollWaiter?: () => void },
+    payload: unknown
+  ) => {
+    if (target.pendingMessages.length >= 250) {
+      target.pendingMessages.shift();
+    }
+    target.pendingMessages.push(payload);
+    if (target.pollWaiter) {
+      const wake = target.pollWaiter;
+      target.pollWaiter = undefined;
+      wake();
+    }
+  };
+
+  const deliverToPublisher = (pub: CameraPublisherPeer | undefined, payload: unknown) => {
+    if (!pub) return;
+    if (pub.transport === 'ws' && pub.ws && pub.ws.readyState === WebSocket.OPEN) {
+      sendWsJson(pub.ws, payload);
+      return;
+    }
+    if (pub.transport === 'http') {
+      enqueueHttpMessage(pub, payload);
+    }
+  };
+
+  const deliverToViewer = (viewer: CameraViewerPeer | undefined, payload: unknown) => {
+    if (!viewer) return;
+    if (viewer.transport === 'ws' && viewer.ws && viewer.ws.readyState === WebSocket.OPEN) {
+      sendWsJson(viewer.ws, payload);
+      return;
+    }
+    if (viewer.transport === 'http') {
+      enqueueHttpMessage(viewer, payload);
+    }
+  };
+
   const broadcastToCameraAdmins = (payload: unknown) => {
     cameraViewers.forEach((viewer) => {
-      sendWsJson(viewer.ws, payload);
+      deliverToViewer(viewer, payload);
     });
+  };
+
+  const closePreviousPublisher = (uid: string, activeSessionId?: string) => {
+    const prevPub = cameraPublishers.get(uid);
+    if (!prevPub) return;
+    if (activeSessionId && prevPub.sessionId === activeSessionId) return;
+    if (prevPub.transport === 'ws' && prevPub.ws) {
+      try {
+        prevPub.ws.close(4000, 'Replaced by new stream');
+      } catch {
+        // Ignore
+      }
+    } else if (prevPub.pollWaiter) {
+      const wake = prevPub.pollWaiter;
+      prevPub.pollWaiter = undefined;
+      wake();
+    }
   };
 
   app.get('/api/camera/sessions', async (req: Request, res: Response) => {
@@ -1076,9 +1139,388 @@ async function startServer(): Promise<void> {
     });
   });
 
+  // HTTPS Signaling Fallback Endpoints (ensures Android WebView / PWA / Cloud Run proxies connect reliably)
+  app.post('/api/camera/http/publisher/start', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const uid = authResult.decoded.uid;
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+      res.status(400).json({ error: 'Invalid UID' });
+      return;
+    }
+
+    const body = (req.body || {}) as { username?: unknown; cameraType?: unknown };
+    const username =
+      typeof body.username === 'string' && body.username.trim()
+        ? body.username.trim().slice(0, 60)
+        : 'Player';
+    const cameraType: 'front' | 'back' | 'screen' =
+      body.cameraType === 'screen' ? 'screen' : body.cameraType === 'back' ? 'back' : 'front';
+
+    closePreviousPublisher(uid);
+
+    const sessionId = `http_pub_${crypto.randomBytes(8).toString('hex')}`;
+    const nowMs = Date.now();
+    const summary: CameraSessionSummary = {
+      uid,
+      username,
+      cameraType,
+      sharingStatus: 'Sharing Active',
+      connectionStatus: 'Connected',
+      active: true,
+      startedAtMs: nowMs,
+      lastConnectedAtMs: nowMs,
+    };
+
+    cameraPublishers.set(uid, {
+      ...summary,
+      transport: 'http',
+      sessionId,
+      ws: null,
+      isAlive: true,
+      lastHttpPollMs: nowMs,
+      pendingMessages: [],
+    });
+    cameraSessionHistory.set(uid, summary);
+    broadcastToCameraAdmins({ type: 'viewer:session_update', session: summary });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, uid, sessionId, transport: 'http' });
+  });
+
+  app.get('/api/camera/http/publisher/poll', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const uid = authResult.decoded.uid;
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+    const pub = cameraPublishers.get(uid);
+    if (!pub || pub.transport !== 'http' || !sessionId || pub.sessionId !== sessionId) {
+      res.status(409).json({ ok: false, active: false, reason: 'Session closed or replaced' });
+      return;
+    }
+
+    pub.isAlive = true;
+    pub.lastHttpPollMs = Date.now();
+
+    if (pub.pendingMessages.length > 0) {
+      const messages = pub.pendingMessages.splice(0, pub.pendingMessages.length);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, active: true, messages });
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(waitTimer);
+        req.off('close', onReqClose);
+        if (pub.pollWaiter === done) {
+          pub.pollWaiter = undefined;
+        }
+        resolve();
+      };
+      const onReqClose = () => done();
+      const waitTimer = setTimeout(done, 10_000);
+      if (pub.pollWaiter) {
+        const prevWake = pub.pollWaiter;
+        pub.pollWaiter = undefined;
+        prevWake();
+      }
+      pub.pollWaiter = done;
+      req.on('close', onReqClose);
+    });
+
+    const currentPub = cameraPublishers.get(uid);
+    if (!currentPub || currentPub.transport !== 'http' || currentPub.sessionId !== sessionId) {
+      if (!res.writableEnded) {
+        res.status(409).json({ ok: false, active: false, reason: 'Session closed or replaced' });
+      }
+      return;
+    }
+    currentPub.isAlive = true;
+    currentPub.lastHttpPollMs = Date.now();
+    const messages = currentPub.pendingMessages.splice(0, currentPub.pendingMessages.length);
+    if (!res.writableEnded) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, active: true, messages });
+    }
+  });
+
+  app.post('/api/camera/http/publisher/signal', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const uid = authResult.decoded.uid;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    const msgType = typeof body.type === 'string' ? body.type : '';
+    const pub = cameraPublishers.get(uid);
+
+    if (msgType === 'publisher:stop') {
+      if (pub && pub.sessionId === sessionId) {
+        cameraPublishers.delete(uid);
+        if (pub.pollWaiter) {
+          const wake = pub.pollWaiter;
+          pub.pollWaiter = undefined;
+          wake();
+        }
+      }
+      const reason = body.reason;
+      const nextStatus: ServerCameraSharingStatus =
+        reason === 'permission_denied'
+          ? 'Permission Denied'
+          : reason === 'offline'
+          ? 'Device Offline'
+          : 'Sharing Stopped';
+      const prevHist = cameraSessionHistory.get(uid);
+      const summary: CameraSessionSummary = {
+        uid,
+        username: pub?.username || prevHist?.username || 'Player',
+        cameraType: pub?.cameraType || prevHist?.cameraType || 'front',
+        sharingStatus: nextStatus,
+        connectionStatus: 'Disconnected',
+        active: false,
+        startedAtMs: pub?.startedAtMs || prevHist?.startedAtMs || Date.now(),
+        lastConnectedAtMs: Date.now(),
+      };
+      cameraSessionHistory.set(uid, summary);
+      broadcastToCameraAdmins({ type: 'viewer:session_update', session: summary });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (!pub || pub.transport !== 'http' || pub.sessionId !== sessionId) {
+      res.status(409).json({ error: 'Publisher session inactive' });
+      return;
+    }
+    pub.isAlive = true;
+    pub.lastHttpPollMs = Date.now();
+
+    if (msgType === 'publisher:update_type') {
+      pub.cameraType =
+        body.cameraType === 'screen' ? 'screen' : body.cameraType === 'back' ? 'back' : 'front';
+      pub.lastConnectedAtMs = Date.now();
+      const summary = serializeCameraSummary(pub);
+      cameraSessionHistory.set(uid, summary);
+      broadcastToCameraAdmins({ type: 'viewer:session_update', session: summary });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (msgType === 'signal:offer' || msgType === 'signal:ice') {
+      const targetViewerId = typeof body.targetViewerId === 'string' ? body.targetViewerId : '';
+      const viewer = cameraViewers.get(targetViewerId);
+      if (viewer) {
+        deliverToViewer(viewer, {
+          type: msgType,
+          fromUid: uid,
+          sdp: msgType === 'signal:offer' ? body.sdp : undefined,
+          candidate: msgType === 'signal:ice' ? body.candidate : undefined,
+        });
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported publisher signal message' });
+  });
+
+  app.post('/api/camera/http/viewer/connect', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator access required' });
+      return;
+    }
+    const viewerId = `adm_http_${authResult.decoded.uid}_${crypto.randomBytes(5).toString('hex')}`;
+    const nowMs = Date.now();
+    cameraViewers.set(viewerId, {
+      viewerId,
+      uid: authResult.decoded.uid,
+      transport: 'http',
+      ws: null,
+      isAlive: true,
+      lastHttpPollMs: nowMs,
+      pendingMessages: [],
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      viewerId,
+      transport: 'http',
+      sessions: Array.from(cameraSessionHistory.values()).map(serializeCameraSummary),
+    });
+  });
+
+  app.get('/api/camera/http/viewer/poll', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator access required' });
+      return;
+    }
+    const viewerId = typeof req.query.viewerId === 'string' ? req.query.viewerId.trim() : '';
+    const viewer = cameraViewers.get(viewerId);
+    if (!viewer || viewer.transport !== 'http' || viewer.uid !== authResult.decoded.uid) {
+      res.status(409).json({ ok: false, active: false, reason: 'Viewer session expired' });
+      return;
+    }
+
+    viewer.isAlive = true;
+    viewer.lastHttpPollMs = Date.now();
+
+    if (viewer.pendingMessages.length > 0) {
+      const messages = viewer.pendingMessages.splice(0, viewer.pendingMessages.length);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, active: true, messages });
+      return;
+    }
+
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(waitTimer);
+        req.off('close', onReqClose);
+        if (viewer.pollWaiter === done) {
+          viewer.pollWaiter = undefined;
+        }
+        resolve();
+      };
+      const onReqClose = () => done();
+      const waitTimer = setTimeout(done, 10_000);
+      if (viewer.pollWaiter) {
+        const prevWake = viewer.pollWaiter;
+        viewer.pollWaiter = undefined;
+        prevWake();
+      }
+      viewer.pollWaiter = done;
+      req.on('close', onReqClose);
+    });
+
+    const currentViewer = cameraViewers.get(viewerId);
+    if (!currentViewer || currentViewer.transport !== 'http') {
+      if (!res.writableEnded) {
+        res.status(409).json({ ok: false, active: false, reason: 'Viewer session closed' });
+      }
+      return;
+    }
+    currentViewer.isAlive = true;
+    currentViewer.lastHttpPollMs = Date.now();
+    const messages = currentViewer.pendingMessages.splice(0, currentViewer.pendingMessages.length);
+    if (!res.writableEnded) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, active: true, messages });
+    }
+  });
+
+  app.post('/api/camera/http/viewer/signal', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator access required' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const viewerId = typeof body.viewerId === 'string' ? body.viewerId.trim() : '';
+    const msgType = typeof body.type === 'string' ? body.type : '';
+    const viewer = cameraViewers.get(viewerId);
+
+    if (msgType === 'viewer:disconnect') {
+      if (viewer && viewer.uid === authResult.decoded.uid) {
+        cameraViewers.delete(viewerId);
+        if (viewer.pollWaiter) {
+          const wake = viewer.pollWaiter;
+          viewer.pollWaiter = undefined;
+          wake();
+        }
+        cameraPublishers.forEach((pub) => {
+          deliverToPublisher(pub, { type: 'publisher:viewer_left', viewerId });
+        });
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    if (!viewer || viewer.transport !== 'http' || viewer.uid !== authResult.decoded.uid) {
+      res.status(409).json({ error: 'Viewer session inactive' });
+      return;
+    }
+    viewer.isAlive = true;
+    viewer.lastHttpPollMs = Date.now();
+
+    const targetUid = typeof body.targetUid === 'string' ? body.targetUid : '';
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+      res.status(400).json({ error: 'Invalid targetUid' });
+      return;
+    }
+    const pub = cameraPublishers.get(targetUid);
+
+    if (msgType === 'viewer:watch') {
+      if (!pub || !pub.active) {
+        deliverToViewer(viewer, {
+          type: 'viewer:unavailable',
+          targetUid,
+          session: cameraSessionHistory.get(targetUid) || null,
+        });
+        res.json({ ok: true, unavailable: true });
+        return;
+      }
+      deliverToPublisher(pub, { type: 'publisher:viewer_joined', viewerId });
+      res.json({ ok: true });
+      return;
+    }
+
+    if (msgType === 'viewer:unwatch') {
+      if (pub) {
+        deliverToPublisher(pub, { type: 'publisher:viewer_left', viewerId });
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    if (msgType === 'signal:answer' || msgType === 'signal:ice') {
+      if (pub && pub.active) {
+        deliverToPublisher(pub, {
+          type: msgType,
+          viewerId,
+          sdp: msgType === 'signal:answer' ? body.sdp : undefined,
+          candidate: msgType === 'signal:ice' ? body.candidate : undefined,
+        });
+      }
+      res.json({ ok: true });
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported viewer signal message' });
+  });
+
   const cameraWss = new WebSocketServer({
     noServer: true,
-    maxPayload: 64 * 1024,
+    maxPayload: 256 * 1024,
   });
 
   httpServer.on('upgrade', (request, socket, head) => {
@@ -1101,9 +1543,34 @@ async function startServer(): Promise<void> {
   });
 
   const cameraHeartbeatTimer = setInterval(() => {
+    const now = Date.now();
     cameraPublishers.forEach((pub, uid) => {
+      if (pub.transport === 'http') {
+        if (now - pub.lastHttpPollMs > 30_000) {
+          cameraPublishers.delete(uid);
+          if (pub.pollWaiter) {
+            const wake = pub.pollWaiter;
+            pub.pollWaiter = undefined;
+            wake();
+          }
+          const closedSummary: CameraSessionSummary = {
+            uid: pub.uid,
+            username: pub.username,
+            cameraType: pub.cameraType,
+            sharingStatus: 'Device Offline',
+            connectionStatus: 'Disconnected',
+            active: false,
+            startedAtMs: pub.startedAtMs,
+            lastConnectedAtMs: now,
+          };
+          cameraSessionHistory.set(uid, closedSummary);
+          broadcastToCameraAdmins({ type: 'viewer:session_update', session: closedSummary });
+        }
+        return;
+      }
+
       if (!pub.isAlive) {
-        pub.ws.terminate();
+        pub.ws?.terminate();
         cameraPublishers.delete(uid);
         const closedSummary: CameraSessionSummary = {
           uid: pub.uid,
@@ -1113,7 +1580,7 @@ async function startServer(): Promise<void> {
           connectionStatus: 'Disconnected',
           active: false,
           startedAtMs: pub.startedAtMs,
-          lastConnectedAtMs: Date.now(),
+          lastConnectedAtMs: now,
         };
         cameraSessionHistory.set(uid, closedSummary);
         broadcastToCameraAdmins({ type: 'viewer:session_update', session: closedSummary });
@@ -1121,21 +1588,36 @@ async function startServer(): Promise<void> {
       }
       pub.isAlive = false;
       try {
-        pub.ws.ping();
+        pub.ws?.ping();
       } catch {
         // Ignore ping errors
       }
     });
 
     cameraViewers.forEach((viewer, viewerId) => {
+      if (viewer.transport === 'http') {
+        if (now - viewer.lastHttpPollMs > 30_000) {
+          cameraViewers.delete(viewerId);
+          if (viewer.pollWaiter) {
+            const wake = viewer.pollWaiter;
+            viewer.pollWaiter = undefined;
+            wake();
+          }
+          cameraPublishers.forEach((pub) => {
+            deliverToPublisher(pub, { type: 'publisher:viewer_left', viewerId });
+          });
+        }
+        return;
+      }
+
       if (!viewer.isAlive) {
-        viewer.ws.terminate();
+        viewer.ws?.terminate();
         cameraViewers.delete(viewerId);
         return;
       }
       viewer.isAlive = false;
       try {
-        viewer.ws.ping();
+        viewer.ws?.ping();
       } catch {
         // Ignore ping errors
       }
@@ -1212,7 +1694,15 @@ async function startServer(): Promise<void> {
               authedRole = 'viewer';
               authedUid = decoded.uid;
               viewerId = `adm_${decoded.uid}_${crypto.randomBytes(4).toString('hex')}`;
-              cameraViewers.set(viewerId, { viewerId, uid: decoded.uid, ws, isAlive });
+              cameraViewers.set(viewerId, {
+                viewerId,
+                uid: decoded.uid,
+                transport: 'ws',
+                ws,
+                isAlive,
+                lastHttpPollMs: Date.now(),
+                pendingMessages: [],
+              });
               sendWsJson(ws, {
                 type: 'auth:ok',
                 role: 'viewer',
@@ -1245,11 +1735,7 @@ async function startServer(): Promise<void> {
         if (msg.type === 'publisher:start') {
           const prevPub = cameraPublishers.get(authedUid);
           if (prevPub && prevPub.ws !== ws) {
-            try {
-              prevPub.ws.close(4000, 'Replaced by new stream');
-            } catch {
-              // Ignore
-            }
+            closePreviousPublisher(authedUid);
           }
           const username =
             typeof msg.username === 'string' && msg.username.trim()
@@ -1269,7 +1755,15 @@ async function startServer(): Promise<void> {
             startedAtMs: nowMs,
             lastConnectedAtMs: nowMs,
           };
-          cameraPublishers.set(authedUid, { ...summary, ws, isAlive: true });
+          cameraPublishers.set(authedUid, {
+            ...summary,
+            transport: 'ws',
+            sessionId: `ws_pub_${authedUid}`,
+            ws,
+            isAlive: true,
+            lastHttpPollMs: nowMs,
+            pendingMessages: [],
+          });
           cameraSessionHistory.set(authedUid, summary);
           broadcastToCameraAdmins({ type: 'viewer:session_update', session: summary });
           return;
@@ -1321,7 +1815,7 @@ async function startServer(): Promise<void> {
           const targetViewerId = typeof msg.targetViewerId === 'string' ? msg.targetViewerId : '';
           const viewer = cameraViewers.get(targetViewerId);
           if (!viewer) return;
-          sendWsJson(viewer.ws, {
+          deliverToViewer(viewer, {
             type: msg.type,
             fromUid: authedUid,
             sdp: msg.type === 'signal:offer' ? msg.sdp : undefined,
@@ -1345,20 +1839,20 @@ async function startServer(): Promise<void> {
             });
             return;
           }
-          sendWsJson(pub.ws, { type: 'publisher:viewer_joined', viewerId });
+          deliverToPublisher(pub, { type: 'publisher:viewer_joined', viewerId });
           return;
         }
 
         if (msg.type === 'viewer:unwatch') {
           if (pub) {
-            sendWsJson(pub.ws, { type: 'publisher:viewer_left', viewerId });
+            deliverToPublisher(pub, { type: 'publisher:viewer_left', viewerId });
           }
           return;
         }
 
         if (msg.type === 'signal:answer' || msg.type === 'signal:ice') {
           if (!pub || !pub.active) return;
-          sendWsJson(pub.ws, {
+          deliverToPublisher(pub, {
             type: msg.type,
             viewerId,
             sdp: msg.type === 'signal:answer' ? msg.sdp : undefined,
@@ -1390,7 +1884,7 @@ async function startServer(): Promise<void> {
       } else if (authedRole === 'viewer' && viewerId) {
         cameraViewers.delete(viewerId);
         cameraPublishers.forEach((pub) => {
-          sendWsJson(pub.ws, { type: 'publisher:viewer_left', viewerId });
+          deliverToPublisher(pub, { type: 'publisher:viewer_left', viewerId });
         });
       }
     });
@@ -1398,7 +1892,7 @@ async function startServer(): Promise<void> {
 
   app.post(
     '/api/recordings/upload',
-    express.raw({ type: 'application/octet-stream', limit: '100mb' }),
+    express.raw({ type: 'application/octet-stream', limit: '150mb' }),
     async (req: Request, res: Response) => {
       const authResult = await verifyFirebaseUser(req);
       if (!authResult) {

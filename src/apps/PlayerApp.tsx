@@ -420,7 +420,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               'Unable to reach server while offline. Please check your internet connection and tap Retry.';
           }
           setAuthError(msg);
-          showToast(msg);
         } finally {
           setLoadingProfile(false);
         }
@@ -810,7 +809,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     e.preventDefault();
     setAuthError(null);
     if (!pubSet.registration) {
-      return showToast('New player registrations are closed');
+      return setAuthError('New player registrations are closed');
     }
     if (
       !firstName.trim() ||
@@ -820,7 +819,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     ) {
       const msg = 'Fill First Name, Phone Number, valid Email Address, and 6+ char Password';
       setAuthError(msg);
-      return showToast(msg);
+      return;
     }
     setBusyAuth(true);
     const loginEventId = createLoginEventId('reg');
@@ -842,9 +841,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       showToast(`Welcome to ${pubSet.appName}!`);
     } catch (err) {
       pendingExplicitLoginEventIdRef.current = null;
-      const msg = formatAuthError(err);
+      const msg = formatAuthError(err, {
+        isAdminContext: isAdminEmail(authEmail),
+        providerLabel: 'Email/password',
+      });
       setAuthError(msg);
-      showToast(msg);
     } finally {
       setBusyAuth(false);
     }
@@ -856,7 +857,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     if (!/^\S+@\S+\.\S+$/.test(authEmail.trim()) || !authPass) {
       const msg = 'Enter your registered email address and password';
       setAuthError(msg);
-      return showToast(msg);
+      return;
     }
     setBusyAuth(true);
     const loginEventId = createLoginEventId('email');
@@ -867,9 +868,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       await syncSignedInUser(user, loginEventId);
     } catch (err) {
       pendingExplicitLoginEventIdRef.current = null;
-      const msg = formatAuthError(err);
+      const msg = formatAuthError(err, {
+        isAdminContext: isAdminEmail(authEmail),
+        providerLabel: 'Email/password',
+      });
       setAuthError(msg);
-      showToast(msg);
     } finally {
       setBusyAuth(false);
     }
@@ -879,6 +882,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     provider: typeof googleProvider | typeof facebookProvider | typeof discordProvider,
     prefix: string
   ) => {
+    const providerLabel =
+      prefix === 'fb' ? 'Facebook' : prefix === 'discord' ? 'Discord' : 'Google';
     setAuthError(null);
     setBusyAuth(true);
     const loginEventId = createLoginEventId(prefix);
@@ -903,16 +908,20 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           return;
         } catch (redirectErr) {
           pendingExplicitLoginEventIdRef.current = null;
-          const rMsg = formatAuthError(redirectErr);
+          const rMsg = formatAuthError(redirectErr, {
+            isAdminContext: false,
+            providerLabel,
+          });
           setAuthError(rMsg);
-          showToast(rMsg);
           return;
         }
       }
       pendingExplicitLoginEventIdRef.current = null;
-      const msg = formatAuthError(err);
+      const msg = formatAuthError(err, {
+        isAdminContext: false,
+        providerLabel,
+      });
       setAuthError(msg);
-      showToast(msg);
     } finally {
       setBusyAuth(false);
     }

@@ -1215,16 +1215,26 @@ export interface PendingRegistrationMeta {
 
 const pendingRegKey = (uid: string) => `ag_pending_reg_${uid}`;
 
-export function formatAuthError(err: unknown): string {
+export function formatAuthError(
+  err: unknown,
+  options?: { isAdminContext?: boolean; providerLabel?: string }
+): string {
   const code = (err as { code?: string })?.code || '';
+  const providerLabel = options?.providerLabel || 'Email/password';
   switch (code) {
     case 'auth/operation-not-allowed':
-      return 'This sign-in method is not enabled in Firebase Console yet. Enable it under Authentication > Sign-in method, or use Continue with Google.';
+      if (options?.isAdminContext) {
+        return 'Email/Password sign-in is disabled in Firebase Console for this project. Tap "Continue with Google" below for instant access, or enable Email/Password under Authentication → Sign-in method.';
+      }
+      return `${providerLabel} login is unavailable right now. Please tap "Continue with Google" below for instant access.`;
     case 'auth/operation-not-supported-in-this-environment':
       return 'This in-app browser blocked sign-in. Tap "Open App in New Browser Tab" or open this link in Chrome/Safari.';
     case 'auth/invalid-oauth-provider':
     case 'auth/invalid-provider-id':
-      return 'Discord OIDC provider (oidc.discord) is not configured in Firebase Console yet. Enable OpenID Connect with provider ID oidc.discord in Firebase Authentication.';
+      if (options?.isAdminContext) {
+        return 'Discord OIDC provider (oidc.discord) is not configured in Firebase Console yet. Enable OpenID Connect with provider ID oidc.discord in Firebase Authentication, or use Continue with Google.';
+      }
+      return 'Discord login is unavailable right now. Please tap "Continue with Google" below for instant access.';
     case 'auth/popup-blocked':
       return 'Sign-in popup was blocked by your browser. Allow popups or tap "Open App in New Browser Tab" and try again.';
     case 'auth/cancelled-popup-request':
@@ -1246,7 +1256,7 @@ export function formatAuthError(err: unknown): string {
     case 'auth/requires-recent-login':
       return 'For security, please log out and sign back in before completing this action.';
     case 'auth/account-exists-with-different-credential':
-      return 'An account already exists with this email using a different sign-in provider.';
+      return 'An account already exists with this email using Google or another sign-in method. Please tap "Continue with Google" below.';
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed before completing.';
     case 'auth/user-disabled':
@@ -1490,7 +1500,12 @@ async function ensureUserProfileInternal(
     typeof tokenEmailRaw === 'string' && tokenEmailRaw.trim().length >= 3
       ? tokenEmailRaw.trim().slice(0, 120)
       : '';
-  const userEmail = tokenEmail || `${fbUser.uid}@player.agbattle`;
+  const fbUserEmail = (fbUser.email || '').trim().slice(0, 120);
+  const userEmail = tokenEmail || (fbUserEmail.length >= 3 ? fbUserEmail : '') || `${fbUser.uid}@player.agbattle`;
+  const tokenVerified =
+    typeof tokenRes?.claims?.email_verified === 'boolean'
+      ? tokenRes.claims.email_verified
+      : Boolean(fbUser.emailVerified);
 
   const usernameBase = (ign || userEmail.split('@')[0] || 'player')
     .toLowerCase()
@@ -1515,7 +1530,7 @@ async function ensureUserProfileInternal(
     totalCoinsSpent: 0,
     banned: false,
     accountStatus: 'active',
-    verified: Boolean(fbUser.emailVerified),
+    verified: tokenVerified,
     refCode,
     refBy: '',
     lastRefClaimId: '',

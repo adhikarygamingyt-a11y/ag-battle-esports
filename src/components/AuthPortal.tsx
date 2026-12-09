@@ -5,6 +5,8 @@ import { User } from 'firebase/auth';
 import { ADMIN_EMAIL, DEFAULT_LOGO_URL } from '../firebase';
 import {
   DEFAULT_SUPPORT_EMAIL,
+  formatAuthError,
+  isAdminEmail,
   sendResetPassword,
   validatePromoCode,
 } from '../services/agBattleService';
@@ -117,7 +119,12 @@ export function AuthPortal({
       showToast(`Password reset email sent to ${target}`);
       setForgotOpen(false);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not send reset email');
+      showToast(
+        formatAuthError(err, {
+          isAdminContext: isAdminEmail(target),
+          providerLabel: 'Password reset',
+        })
+      );
     } finally {
       setResetBusy(false);
     }
@@ -267,9 +274,9 @@ export function AuthPortal({
             </div>
 
             {authError ? (
-              <div className="mb-4 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200 space-y-2">
-                <p>{authError}</p>
-                <div className="flex flex-wrap gap-2">
+              <div className="mb-4 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-3 text-xs text-red-100 space-y-2.5">
+                <p className="leading-relaxed">{authError}</p>
+                <div className="flex flex-col gap-2">
                   {typeof window !== 'undefined' &&
                   (authError.toLowerCase().includes('popup') ||
                     authError.toLowerCase().includes('domain') ||
@@ -279,23 +286,27 @@ export function AuthPortal({
                       href={window.location.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center justify-center rounded-lg bg-[#1ea1ff] hover:bg-[#0d82f0] px-3 py-1.5 text-[11px] font-bold text-white transition-colors"
+                      className="w-full h-10 inline-flex items-center justify-center rounded-xl bg-[#1ea1ff] hover:bg-[#0d82f0] px-3 text-xs font-bold text-white transition-colors"
                     >
                       Open App in New Browser Tab
                     </a>
                   ) : null}
                   {pubSet.google !== false &&
                   (authError.toLowerCase().includes('not enabled') ||
+                    authError.toLowerCase().includes('unavailable') ||
+                    authError.toLowerCase().includes('disabled') ||
                     authError.toLowerCase().includes('not configured') ||
+                    authError.toLowerCase().includes('another sign-in') ||
                     authError.toLowerCase().includes('oidc') ||
-                    authError.toLowerCase().includes('discord')) ? (
+                    authError.toLowerCase().includes('discord') ||
+                    authError.toLowerCase().includes('google')) ? (
                     <button
                       type="button"
                       disabled={busyAuth}
                       onClick={onGoogleSignIn}
-                      className="inline-flex items-center justify-center rounded-lg bg-white hover:bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-900 transition-colors"
+                      className="w-full h-10 inline-flex items-center justify-center rounded-xl bg-white hover:bg-slate-100 px-3 text-xs font-extrabold text-slate-900 shadow-sm transition-colors disabled:opacity-60"
                     >
-                      Continue with Google
+                      {busyAuth ? 'Connecting to Google...' : 'Continue with Google (Instant Login)'}
                     </button>
                   ) : null}
                 </div>
@@ -305,13 +316,16 @@ export function AuthPortal({
             {/* Primary Official Google Account Sign-In */}
             {pubSet.google !== false ? (
               <div className="mb-5 space-y-2">
+                <p className="text-[11px] font-bold text-center text-[#38bdf8] tracking-widest uppercase">
+                  Recommended · Instant 1-Tap Login
+                </p>
                 <GoogleSignInButton
                   label={showReg ? 'Sign up with Google' : 'Sign in with Google'}
                   loading={busyAuth}
                   onClick={onGoogleSignIn}
                 />
                 <p className="text-[11px] text-center text-[#94a3b8]">
-                  Sign in with your Google account for instant arena access &amp; Gmail support
+                  Instant arena access with your Gmail / Google account — no password needed
                 </p>
               </div>
             ) : null}
@@ -319,7 +333,7 @@ export function AuthPortal({
             <div className="flex items-center gap-3 mb-5">
               <div className="h-px flex-1 bg-[#1b2d56]" />
               <span className="text-[11px] font-bold text-[#94a3b8] tracking-widest uppercase">
-                {pubSet.google !== false ? 'Or continue with email' : 'Sign in with email'}
+                {pubSet.google !== false ? 'Or email & password' : 'Sign in with email'}
               </span>
               <div className="h-px flex-1 bg-[#1b2d56]" />
             </div>

@@ -1,6 +1,8 @@
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -96,6 +98,7 @@ import {
   sendTargetedNotification,
   writeAdminActivityLog,
 } from '../services/adminManagementService';
+import { isEmbeddedIframe } from '../services/cameraStreamService';
 import {
   DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY,
   DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE,
@@ -192,6 +195,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [payFilter, setPayFilter] = useState<PayFilter>('pending');
   const [adminEmailInput, setAdminEmailInput] = useState<string>('');
   const [adminPassInput, setAdminPassInput] = useState('');
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [previewPayment, setPreviewPayment] = useState<PaymentRequest | null>(null);
 
@@ -344,10 +348,26 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   }, []);
 
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/account-exists-with-different-credential' ||
+        code === 'auth/unauthorized-domain' ||
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/user-disabled' ||
+        code === 'auth/network-request-failed'
+      ) {
+        setAdminAuthError(formatAuthError(err, { isAdminContext: true }));
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFbUser(user);
       setAuthReady(true);
       setIdleLocked(false);
+      if (user) {
+        setAdminAuthError(null);
+      }
       if (!user || !user.emailVerified) {
         setAdminGrant(null);
         return;
@@ -643,11 +663,28 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   }, [authorizedAdmin, tournaments]);
 
   const handleGoogleSignIn = async () => {
+    setAdminAuthError(null);
     setBusyAuth(true);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      showToast(formatAuthError(err));
+      const code = (err as { code?: string })?.code || '';
+      if (
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment') &&
+        !isEmbeddedIframe()
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectErr) {
+          setAdminAuthError(
+            formatAuthError(redirectErr, { isAdminContext: true, providerLabel: 'Google' })
+          );
+          return;
+        }
+      }
+      setAdminAuthError(formatAuthError(err, { isAdminContext: true, providerLabel: 'Google' }));
     } finally {
       setBusyAuth(false);
     }
@@ -655,14 +692,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
   const handleAdminEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAdminAuthError(null);
     if (!adminEmailInput.trim() || !adminPassInput) {
-      return showToast('Enter admin Gmail and password');
+      return setAdminAuthError('Enter admin Gmail and password');
     }
     setBusyAuth(true);
     try {
       await loginPlayerWithEmail(adminEmailInput, adminPassInput);
     } catch (err) {
-      showToast(formatAuthError(err));
+      setAdminAuthError(
+        formatAuthError(err, { isAdminContext: true, providerLabel: 'Email/password' })
+      );
     } finally {
       setBusyAuth(false);
     }
@@ -1298,6 +1338,19 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                 Sign in with an authorized administrator account to manage tournaments, room IDs,
                 players, and payouts.
               </p>
+              {adminAuthError ? (
+                <div className="mb-3 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-100 space-y-2">
+                  <p className="leading-relaxed">{adminAuthError}</p>
+                  <button
+                    type="button"
+                    disabled={busyAuth}
+                    onClick={handleGoogleSignIn}
+                    className="w-full h-10 rounded-xl bg-white hover:bg-slate-100 text-xs font-extrabold text-slate-900 transition-colors"
+                  >
+                    {busyAuth ? 'Connecting to Google...' : 'Continue with Google'}
+                  </button>
+                </div>
+              ) : null}
               <GoogleSignInButton
                 label="Sign in with Google"
                 loading={busyAuth}

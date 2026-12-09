@@ -6,12 +6,13 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Upload,
   UploadCloud,
   Video,
   VideoOff,
   X,
 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { PlayerCameraController } from '../hooks/usePlayerCameraSharing';
 import {
   CameraSharingStatus,
@@ -107,6 +108,8 @@ export function CameraConsentModal({
   myCredentials = {},
   onClose,
 }: CameraConsentModalProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     if (open) {
       camera.clearError();
@@ -242,24 +245,58 @@ export function CameraConsentModal({
             </div>
           ) : null}
 
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/mp4,video/webm,video/quicktime,video/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) {
+                void camera.uploadManualRecording(file);
+              }
+            }}
+          />
+
           {!camera.screenSupported ? (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-amber-200 space-y-2">
+            <div className="rounded-lg border border-sky-500/35 bg-sky-950/25 p-3 text-[11px] text-slate-200 space-y-2.5">
               <div className="flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <Smartphone className="w-4 h-4 text-[#38bdf8] shrink-0 mt-0.5" />
                 <span>
-                  Screen sharing (MediaProjection / getDisplayMedia) is unavailable on this browser or Android WebView. Open AG BATTLE in Chrome or a browser supporting screen capture to share your screen.
+                  {camera.isEmbedded
+                    ? 'Screen sharing requires a standalone HTTPS browser tab outside preview frames.'
+                    : camera.isAndroid
+                    ? 'Android browsers restrict live background screen capture while playing. Record your match with your phone’s built-in Screen Recorder and upload it below, or use Live Front/Back Camera Sharing.'
+                    : 'Live screen capture is unavailable in this browser. Upload a recorded match video below or use Live Camera Sharing.'}
                 </span>
               </div>
-              {typeof window !== 'undefined' ? (
-                <a
-                  href={window.location.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center rounded-lg bg-[#1ea1ff] hover:bg-[#0d8ce6] px-3 py-1.5 text-[11px] font-extrabold text-white"
+              <div className="flex flex-wrap gap-2">
+                {camera.isEmbedded && typeof window !== 'undefined' ? (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 min-w-[160px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] px-3 text-[11.5px] font-extrabold text-white transition-colors"
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    <span>Open App in New Tab</span>
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={camera.uploadingManualRecording || camera.busy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex-1 min-w-[180px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] disabled:opacity-60 px-3 text-[11.5px] font-extrabold text-white transition-colors"
                 >
-                  Open App in New Browser Tab
-                </a>
-              ) : null}
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {camera.uploadingManualRecording
+                      ? 'Uploading Video...'
+                      : 'Upload Match Screen Recording'}
+                  </span>
+                </button>
+              </div>
             </div>
           ) : camera.displayCaptureBlocked ? (
             <div className="rounded-lg border border-amber-500/40 bg-amber-950/30 p-2.5 text-[11px] text-amber-200 space-y-2">
@@ -319,12 +356,21 @@ export function CameraConsentModal({
         <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3.5 space-y-2 text-xs text-[#cbd5e1]">
           <div className="flex items-center gap-2 font-bold text-emerald-300">
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>How to Enable Screen Sharing Protocol</span>
+            <span>How to Complete Fair-Play Verification</span>
           </div>
           <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#94a3b8] leading-relaxed">
-            <li>Open the app over HTTPS in a standalone browser tab (not inside an embed frame).</li>
-            <li>Tap <strong className="text-slate-200">Start Screen Sharing</strong> and approve the OS/browser Screen Cast dialog.</li>
-            <li>Keep sharing on while playing; tap <strong className="text-slate-200">Stop Screen Sharing</strong> when finished to upload footage cleanly for Admin verification.</li>
+            {camera.screenSupported ? (
+              <>
+                <li>Open AG BATTLE over HTTPS in a standalone browser tab.</li>
+                <li>Tap <strong className="text-slate-200">Start Screen Sharing</strong> and approve the OS/browser Screen Cast dialog.</li>
+                <li>Keep sharing on while playing; tap <strong className="text-slate-200">Stop Screen Sharing</strong> when finished to save footage for Admin review.</li>
+              </>
+            ) : (
+              <>
+                <li><strong className="text-slate-200">Screen Recording Upload:</strong> Record your match using your phone&apos;s built-in Screen Recorder, then tap <strong className="text-slate-200">Upload Match Screen Recording</strong> above.</li>
+                <li><strong className="text-slate-200">Live Camera Hand-Cam:</strong> Turn ON Optional Camera Sharing below, pick <strong className="text-slate-200">Front Cam</strong> or <strong className="text-slate-200">Back Cam</strong>, and tap <strong className="text-slate-200">Start Camera Sharing</strong>.</li>
+              </>
+            )}
           </ol>
         </div>
 
@@ -366,7 +412,7 @@ export function CameraConsentModal({
             </p>
             <span className="text-[10.5px] font-semibold text-[#94a3b8]">
               {camera.cameraType === 'screen'
-                ? 'Screen Share'
+                ? 'Screen Share / Upload'
                 : camera.cameraType === 'front'
                 ? 'Front Camera'
                 : 'Back Camera'}
@@ -375,17 +421,20 @@ export function CameraConsentModal({
           <div className="grid grid-cols-3 gap-2">
             {(['front', 'back', 'screen'] as const).map((lens) => {
               const selected = camera.cameraType === lens;
-              const disabledLens = lens === 'screen' && !camera.screenSupported;
               return (
                 <button
                   key={lens}
                   type="button"
-                  disabled={camera.busy || disabledLens}
-                  onClick={() => void camera.switchCameraType(lens)}
+                  disabled={camera.busy}
+                  onClick={() => {
+                    if (lens === 'screen' && !camera.screenSupported && !camera.streaming) {
+                      void camera.switchCameraType('screen');
+                      return;
+                    }
+                    void camera.switchCameraType(lens);
+                  }}
                   className={`h-9 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition-colors px-1.5 ${
-                    disabledLens
-                      ? 'border-[#18274a] bg-[#070d1e] text-slate-600 cursor-not-allowed'
-                      : selected
+                    selected
                       ? 'border-[#1ea1ff] bg-[#1ea1ff]/20 text-white'
                       : 'border-[#233a6b] bg-[#081024] text-[#94a3b8] hover:text-white'
                   }`}

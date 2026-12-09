@@ -685,3 +685,130 @@ export async function deleteRecordingBinaryAsset(
     },
   }).catch(() => {});
 }
+
+async function probeVideoDurationSec(file: File): Promise<number> {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') {
+    return Math.max(1, Math.round(file.size / 150_000));
+  }
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    let settled = false;
+    const finish = (sec: number) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      resolve(Math.max(1, Math.min(86400, Math.round(sec))));
+    };
+    const timer = window.setTimeout(() => {
+      finish(Math.max(1, Math.round(file.size / 150_000)));
+    }, 2500);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : file.size / 150_000;
+      finish(dur);
+    };
+    video.onerror = () => {
+      finish(Math.max(1, Math.round(file.size / 150_000)));
+    };
+    video.src = url;
+  });
+}
+
+export async function uploadManualScreenRecording(params: {
+  fbUser: User;
+  file: File;
+  username: string;
+  userEmail: string;
+  matchId?: string;
+  matchTitle?: string;
+  roomId?: string;
+  onStatusChange?: (status: ScreenRecordingStatus, note?: string) => void;
+}): Promise<string> {
+  const { fbUser, file, username, userEmail, matchId, matchTitle, roomId, onStatusChange } = params;
+  if (!file || file.size <= 0) {
+    throw new Error('Selected video file is empty.');
+  }
+  if (file.size > 145 * 1024 * 1024) {
+    throw new Error('Recording file exceeds the 145 MB upload limit. Please trim or compress the clip.');
+  }
+
+  const lowerType = (file.type || '').toLowerCase();
+  const isMp4 = lowerType.includes('mp4') || file.name.toLowerCase().endsWith('.mp4') || lowerType.includes('quicktime');
+  const mimeType = isMp4 ? 'video/mp4' : 'video/webm';
+
+  const recordingId = createScreenRecordingId(fbUser.uid);
+  const nowMs = Date.now();
+  const durationSec = await probeVideoDurationSec(file);
+  const startedAtMs = Math.max(0, nowMs - durationSec * 1000);
+  const cleanUsername = (username || 'Player').trim().slice(0, 60) || 'Player';
+  const cleanEmail = (userEmail || fbUser.email || `${fbUser.uid}@player.agbattle`).trim().slice(0, 120);
+  const cleanMatchId = (matchId || '').trim().slice(0, 80);
+  const cleanMatchTitle = (matchTitle || '').trim().slice(0, 100);
+  const cleanRoomId = (roomId || '').trim().slice(0, 60);
+
+  onStatusChange?.('Uploading');
+  await upsertRecordingMetadata(
+    recordingId,
+    {
+      userId: fbUser.uid,
+      username: cleanUsername,
+      userEmail: cleanEmail,
+      ...(cleanMatchId ? { matchId: cleanMatchId } : {}),
+      ...(cleanMatchTitle ? { matchTitle: cleanMatchTitle } : {}),
+      ...(cleanRoomId ? { roomId: cleanRoomId } : {}),
+      startedAtMs,
+      endedAtMs: nowMs,
+      durationSec,
+      status: 'Uploading',
+      mimeType,
+      sizeBytes: file.size,
+    },
+    true
+  );
+
+  try {
+    const uploaded = await uploadRecordingBlobWithFallback(fbUser, recordingId, file, mimeType);
+    await upsertRecordingMetadata(
+      recordingId,
+      {
+        endedAtMs: nowMs,
+        durationSec,
+        status: 'Saved',
+        storageProvider: uploaded.storageProvider,
+        storagePath: uploaded.storagePath.slice(0, 300),
+        mimeType,
+        sizeBytes: file.size,
+        errorNote: '',
+      },
+      false
+    );
+    onStatusChange?.('Saved');
+
+    void recordUserActivity({
+      userId: fbUser.uid,
+      username: cleanUsername,
+      email: cleanEmail,
+      eventType: 'screen_recording_saved',
+      title: 'Match Screen Recording Uploaded',
+      details: `${durationSec}s · ${Math.max(1, Math.round(file.size / 1024))} KB${
+        cleanMatchTitle ? ` · ${cleanMatchTitle}` : ''
+      }`,
+    });
+
+    return recordingId;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Screen recording upload failed.';
+    onStatusChange?.('Failed', errMsg);
+    await upsertRecordingMetadata(
+      recordingId,
+      {
+        status: 'Failed',
+        errorNote: errMsg.slice(0, 240),
+      },
+      false
+    );
+    throw err;
+  }
+}

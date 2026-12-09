@@ -4,6 +4,7 @@ import { updateCameraSessionState } from '../services/agBattleService';
 import {
   BrowserCameraPermissionState,
   CameraPublisherClient,
+  isAndroidDevice,
   isCameraHardwareSupported,
   isDisplayCapturePolicyAllowed,
   isDisplayCapturePolicyBlockedError,
@@ -17,6 +18,7 @@ import {
 import {
   recoverPendingScreenRecordings,
   ScreenRecorderController,
+  uploadManualScreenRecording,
 } from '../services/screenRecordingService';
 import {
   CameraFacingType,
@@ -29,12 +31,15 @@ export interface PlayerCameraController {
   supported: boolean;
   screenSupported: boolean;
   displayCaptureBlocked: boolean;
+  isEmbedded: boolean;
+  isAndroid: boolean;
   permissionState: BrowserCameraPermissionState;
   sharingEnabled: boolean;
   sharingStatus: CameraSharingStatus;
   cameraType: CameraFacingType;
   streaming: boolean;
   busy: boolean;
+  uploadingManualRecording: boolean;
   errorMsg: string | null;
   localStream: MediaStream | null;
   lastConnectedAtMs: number;
@@ -54,6 +59,7 @@ export interface PlayerCameraController {
     roomId?: string;
   }) => Promise<void>;
   stopScreenSharing: () => Promise<void>;
+  uploadManualRecording: (file: File) => Promise<void>;
   stopCameraSharing: (reason?: 'stopped' | 'permission_denied' | 'offline' | 'disconnected') => Promise<void>;
   switchCameraType: (nextType: CameraFacingType) => Promise<void>;
   refreshPermissionState: () => Promise<void>;
@@ -67,6 +73,8 @@ export function usePlayerCameraSharing(
 ): PlayerCameraController {
   const [supported] = useState(() => isCameraHardwareSupported());
   const [screenSupported] = useState(() => isScreenShareSupported());
+  const [isEmbedded] = useState(() => isEmbeddedIframe());
+  const [isAndroid] = useState(() => isAndroidDevice());
   const [displayCaptureBlocked, setDisplayCaptureBlocked] = useState(
     () => isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()
   );
@@ -76,6 +84,7 @@ export function usePlayerCameraSharing(
   const [cameraType, setCameraType] = useState<CameraFacingType>('front');
   const [streaming, setStreaming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploadingManualRecording, setUploadingManualRecording] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [lastConnectedAtMs, setLastConnectedAtMs] = useState<number>(0);
@@ -636,6 +645,48 @@ export function usePlayerCameraSharing(
     showToast('Screen sharing stopped.');
   }, [showToast, stopCameraSharing]);
 
+  const uploadManualRecording = useCallback(
+    async (file: File) => {
+      const user = fbUserRef.current;
+      const prof = profileRef.current;
+      if (!user || !prof) return;
+
+      setErrorMsg(null);
+      setLastRecordingError(null);
+      setUploadingManualRecording(true);
+      try {
+        const ctx = matchContextRef.current;
+        const recId = await uploadManualScreenRecording({
+          fbUser: user,
+          file,
+          username: prof.username || prof.ign || prof.name || 'Player',
+          userEmail: prof.email || user.email || `${user.uid}@player.agbattle`,
+          matchId: ctx.matchId,
+          matchTitle: ctx.matchTitle,
+          roomId: ctx.roomId,
+          onStatusChange: (status, note) => {
+            setRecordingStatus(status);
+            if (note && (status === 'Failed' || status === 'Stopped')) {
+              setLastRecordingError(note);
+            } else if (status === 'Saved' || status === 'Uploading') {
+              setLastRecordingError(null);
+            }
+          },
+        });
+        setActiveRecordingId(recId);
+        showToast('Match screen recording uploaded securely for Admin verification.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Screen recording upload failed.';
+        setLastRecordingError(msg);
+        setRecordingStatus('Failed');
+        showToast(msg);
+      } finally {
+        setUploadingManualRecording(false);
+      }
+    },
+    [showToast]
+  );
+
   const switchCameraType = useCallback(
     async (nextType: CameraFacingType) => {
       if (nextType === cameraTypeRef.current) return;
@@ -726,12 +777,15 @@ export function usePlayerCameraSharing(
     supported,
     screenSupported,
     displayCaptureBlocked,
+    isEmbedded,
+    isAndroid,
     permissionState,
     sharingEnabled,
     sharingStatus,
     cameraType,
     streaming,
     busy,
+    uploadingManualRecording,
     errorMsg,
     localStream,
     lastConnectedAtMs,
@@ -747,6 +801,7 @@ export function usePlayerCameraSharing(
     startCameraPreview,
     startScreenSharing,
     stopScreenSharing,
+    uploadManualRecording,
     stopCameraSharing: (reason = 'stopped') => stopCameraSharing(reason),
     switchCameraType,
     refreshPermissionState,

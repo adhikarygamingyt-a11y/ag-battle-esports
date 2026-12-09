@@ -1753,7 +1753,7 @@ export function AccountViews({
                     ? 'Blocked in embed frame — open in browser tab'
                     : cameraControl.screenSupported
                     ? `Status: ${cameraControl.recordingStatus}`
-                    : 'Not supported on this device'}
+                    : 'Upload match recording or start Live Camera'}
                 </p>
               </div>
               {cameraControl.streaming && cameraControl.cameraType === 'screen' ? (
@@ -1781,14 +1781,13 @@ export function AccountViews({
                   onClick={() => {
                     if (!cameraControl.screenSupported) {
                       setCameraModalOpen(true);
-                      showToast('Screen sharing is not supported in this browser or WebView.');
                       return;
                     }
                     void cameraControl.startScreenSharing();
                   }}
                   className="h-9 px-3.5 rounded-xl bg-[#0ea5e9] hover:bg-[#0284c7] text-[11px] font-extrabold text-white shrink-0"
                 >
-                  Start Screen Sharing
+                  {cameraControl.screenSupported ? 'Start Screen Sharing' : 'Upload / Cam'}
                 </button>
               )}
             </div>

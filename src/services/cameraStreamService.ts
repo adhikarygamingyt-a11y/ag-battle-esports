@@ -21,6 +21,7 @@ export type BrowserCameraPermissionState =
 interface AndroidCameraBridge {
   requestCameraPermission?: () => boolean | Promise<boolean> | void;
   hasCameraPermission?: () => boolean;
+  requestScreenCapture?: () => boolean | Promise<boolean> | void;
 }
 
 declare global {
@@ -41,6 +42,17 @@ export const CAMERA_RTC_CONFIG: RTCConfiguration = {
 function getCameraWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${protocol}//${window.location.host}/api/camera/ws`;
+}
+
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent || '');
+}
+
+export function isAndroidWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /; wv\)/i.test(ua) || (/Android/i.test(ua) && /Version\/[0-9.]+\s+Chrome\//i.test(ua));
 }
 
 function getAndroidBridge(): AndroidCameraBridge | null {
@@ -273,6 +285,10 @@ export async function fetchAdminCameraSessions(
 
 export class CameraPublisherClient {
   private ws: WebSocket | null = null;
+  private transport: 'ws' | 'http' | null = null;
+  private httpSessionId = '';
+  private getTokenFn: (() => Promise<string>) | null = null;
+  private pollAbortController: AbortController | null = null;
   private peerMap = new Map<string, RTCPeerConnection>();
   private pendingIceMap = new Map<string, RTCIceCandidateInit[]>();
   private stream: MediaStream | null = null;
@@ -296,10 +312,33 @@ export class CameraPublisherClient {
     this.stream = params.stream;
     this.username = params.username;
     this.cameraType = params.cameraType;
+    this.getTokenFn = params.getToken;
+    this.transport = null;
+    this.httpSessionId = '';
 
     const token = await params.getToken();
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(getCameraWsUrl());
+
+    try {
+      await this.connectWebSocket(token);
+      this.transport = 'ws';
+    } catch (wsErr) {
+      if (this.disposed) throw wsErr;
+      // Seamless automatic fallback to authenticated HTTPS signaling when WS upgrade is blocked by proxy/WebView
+      await this.connectHttpFallback();
+      this.transport = 'http';
+    }
+  }
+
+  private connectWebSocket(token: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(getCameraWsUrl());
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('WebSocket unavailable'));
+        return;
+      }
+
       this.ws = ws;
       let settled = false;
 
@@ -311,9 +350,10 @@ export class CameraPublisherClient {
           } catch {
             // Ignore
           }
-          reject(new Error('Timed out connecting to encrypted camera stream server.'));
+          if (this.ws === ws) this.ws = null;
+          reject(new Error('WebSocket handshake timed out.'));
         }
-      }, 10_000);
+      }, 3500);
 
       ws.onopen = () => {
         ws.send(
@@ -349,62 +389,182 @@ export class CameraPublisherClient {
           return;
         }
 
-        if (msg.type === 'publisher:viewer_joined' && typeof msg.viewerId === 'string') {
-          void this.createOfferForViewer(msg.viewerId);
-          return;
-        }
-
-        if (msg.type === 'publisher:viewer_left' && typeof msg.viewerId === 'string') {
-          this.closeViewerPeer(msg.viewerId);
-          return;
-        }
-
-        if (
-          msg.type === 'signal:answer' &&
-          typeof msg.viewerId === 'string' &&
-          msg.sdp &&
-          typeof msg.sdp === 'object'
-        ) {
-          void this.handleViewerAnswer(
-            msg.viewerId,
-            msg.sdp as RTCSessionDescriptionInit
-          );
-          return;
-        }
-
-        if (
-          msg.type === 'signal:ice' &&
-          typeof msg.viewerId === 'string' &&
-          msg.candidate &&
-          typeof msg.candidate === 'object'
-        ) {
-          void this.handleViewerIce(msg.viewerId, msg.candidate as RTCIceCandidateInit);
-        }
+        this.handleInboundSignal(msg);
       };
 
       ws.onerror = () => {
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
-          reject(new Error('Could not establish secure WebRTC signaling connection.'));
+          if (this.ws === ws) this.ws = null;
+          reject(new Error('WebSocket signaling unavailable.'));
         }
       };
 
       ws.onclose = (ev) => {
         window.clearTimeout(timer);
-        this.clearHeartbeat();
-        this.closeAllPeers();
+        if (this.ws === ws) this.ws = null;
         if (!settled) {
           settled = true;
-          reject(new Error(ev.reason || 'Camera signaling channel closed.'));
+          reject(new Error(ev.reason || 'WebSocket signaling closed.'));
           return;
         }
-        if (!this.disposed) {
-          this.disposed = true;
-          this.onUnexpectedDisconnect?.(ev.reason || 'Stream connection closed');
+        if (this.transport === 'ws') {
+          this.clearHeartbeat();
+          this.closeAllPeers();
+          if (!this.disposed) {
+            this.disposed = true;
+            this.onUnexpectedDisconnect?.(ev.reason || 'Stream connection closed');
+          }
         }
       };
     });
+  }
+
+  private async connectHttpFallback(): Promise<void> {
+    if (!this.getTokenFn) {
+      throw new Error('Authentication token provider missing.');
+    }
+    const token = await this.getTokenFn();
+    const res = await fetch('/api/camera/http/publisher/start', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        username: this.username,
+        cameraType: this.cameraType,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        errBody.error ||
+          (res.status === 401
+            ? 'Authentication expired. Please sign in again to start sharing.'
+            : 'Unable to connect to Fair-Play stream server. Please check your internet connection.')
+      );
+    }
+
+    const data = (await res.json()) as { ok?: boolean; sessionId?: string };
+    if (!data.ok || !data.sessionId) {
+      throw new Error('Invalid signaling session response from server.');
+    }
+    this.httpSessionId = data.sessionId;
+    this.transport = 'http';
+    void this.runHttpPollLoop();
+  }
+
+  private async runHttpPollLoop(): Promise<void> {
+    let consecutiveFailures = 0;
+    while (!this.disposed && this.transport === 'http' && this.httpSessionId && this.getTokenFn) {
+      const ac = new AbortController();
+      this.pollAbortController = ac;
+      try {
+        const token = await this.getTokenFn();
+        const res = await fetch(
+          `/api/camera/http/publisher/poll?sessionId=${encodeURIComponent(this.httpSessionId)}`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            cache: 'no-store',
+            signal: ac.signal,
+          }
+        );
+
+        if (res.status === 409) {
+          if (!this.disposed) {
+            this.disposed = true;
+            this.closeAllPeers();
+            this.onUnexpectedDisconnect?.('Stream session replaced or closed');
+          }
+          return;
+        }
+
+        if (!res.ok) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 4) {
+            if (!this.disposed) {
+              this.disposed = true;
+              this.closeAllPeers();
+              this.onUnexpectedDisconnect?.('Stream signaling connection interrupted');
+            }
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+
+        consecutiveFailures = 0;
+        const data = (await res.json()) as {
+          active?: boolean;
+          messages?: Array<Record<string, unknown>>;
+        };
+        if (Array.isArray(data.messages)) {
+          for (const msg of data.messages) {
+            this.handleInboundSignal(msg);
+          }
+        }
+      } catch (err) {
+        if (this.disposed || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 4) {
+          if (!this.disposed) {
+            this.disposed = true;
+            this.closeAllPeers();
+            this.onUnexpectedDisconnect?.('Lost connection to Fair-Play signaling server');
+          }
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 1200));
+      } finally {
+        if (this.pollAbortController === ac) {
+          this.pollAbortController = null;
+        }
+      }
+    }
+  }
+
+  private handleInboundSignal(msg: Record<string, unknown>): void {
+    if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'publisher:viewer_joined' && typeof msg.viewerId === 'string') {
+      void this.createOfferForViewer(msg.viewerId);
+      return;
+    }
+
+    if (msg.type === 'publisher:viewer_left' && typeof msg.viewerId === 'string') {
+      this.closeViewerPeer(msg.viewerId);
+      return;
+    }
+
+    if (
+      msg.type === 'signal:answer' &&
+      typeof msg.viewerId === 'string' &&
+      msg.sdp &&
+      typeof msg.sdp === 'object'
+    ) {
+      void this.handleViewerAnswer(
+        msg.viewerId,
+        msg.sdp as RTCSessionDescriptionInit
+      );
+      return;
+    }
+
+    if (
+      msg.type === 'signal:ice' &&
+      typeof msg.viewerId === 'string' &&
+      msg.candidate &&
+      typeof msg.candidate === 'object'
+    ) {
+      void this.handleViewerIce(msg.viewerId, msg.candidate as RTCIceCandidateInit);
+    }
   }
 
   async replaceStream(nextStream: MediaStream, cameraType: CameraFacingType): Promise<void> {
@@ -430,7 +590,15 @@ export class CameraPublisherClient {
   stop(reason: 'stopped' | 'permission_denied' | 'offline' = 'stopped'): void {
     this.disposed = true;
     this.clearHeartbeat();
-    this.sendJson({ type: 'publisher:stop', reason });
+    this.sendJson({ type: 'publisher:stop', reason }, true);
+    if (this.pollAbortController) {
+      try {
+        this.pollAbortController.abort();
+      } catch {
+        // Ignore
+      }
+      this.pollAbortController = null;
+    }
     this.closeAllPeers();
     if (this.ws) {
       try {
@@ -440,6 +608,8 @@ export class CameraPublisherClient {
       }
       this.ws = null;
     }
+    this.transport = null;
+    this.httpSessionId = '';
     this.stream = null;
   }
 
@@ -561,7 +731,26 @@ export class CameraPublisherClient {
     }
   }
 
-  private sendJson(payload: Record<string, unknown>): void {
+  private sendJson(payload: Record<string, unknown>, keepalive = false): void {
+    if (this.transport === 'http') {
+      if (!this.httpSessionId || !this.getTokenFn) return;
+      const sid = this.httpSessionId;
+      void this.getTokenFn()
+        .then((token) =>
+          fetch('/api/camera/http/publisher/signal', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ ...payload, sessionId: sid }),
+            keepalive,
+          })
+        )
+        .catch(() => {});
+      return;
+    }
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     }
@@ -580,6 +769,10 @@ interface CameraAdminViewerCallbacks {
 
 export class CameraAdminViewerClient {
   private ws: WebSocket | null = null;
+  private transport: 'ws' | 'http' | null = null;
+  private httpViewerId = '';
+  private getTokenFn: (() => Promise<string>) | null = null;
+  private pollAbortController: AbortController | null = null;
   private peerMap = new Map<string, RTCPeerConnection>();
   private pendingIceMap = new Map<string, RTCIceCandidateInit[]>();
   private watchedUids = new Set<string>();
@@ -594,9 +787,40 @@ export class CameraAdminViewerClient {
 
   async connect(getToken: () => Promise<string>): Promise<void> {
     this.disposed = false;
+    this.getTokenFn = getToken;
+    this.transport = null;
+    this.httpViewerId = '';
     const token = await getToken();
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(getCameraWsUrl());
+
+    try {
+      await this.connectWebSocket(token);
+      this.transport = 'ws';
+    } catch (wsErr) {
+      if (this.disposed) throw wsErr;
+      try {
+        await this.connectHttpFallback();
+        this.transport = 'http';
+      } catch (httpErr) {
+        const msg =
+          httpErr instanceof Error
+            ? httpErr.message
+            : 'Unable to connect to live camera preview server.';
+        this.callbacks.onConnectionError?.(msg);
+        throw httpErr;
+      }
+    }
+  }
+
+  private connectWebSocket(token: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(getCameraWsUrl());
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('WebSocket unavailable'));
+        return;
+      }
+
       this.ws = ws;
       let settled = false;
 
@@ -608,9 +832,10 @@ export class CameraAdminViewerClient {
           } catch {
             // Ignore
           }
-          reject(new Error('Camera viewer authentication timed out.'));
+          if (this.ws === ws) this.ws = null;
+          reject(new Error('Camera viewer WebSocket timed out.'));
         }
-      }, 10_000);
+      }, 3500);
 
       ws.onopen = () => {
         ws.send(
@@ -649,69 +874,186 @@ export class CameraAdminViewerClient {
           return;
         }
 
-        if (msg.type === 'viewer:session_update' && msg.session && typeof msg.session === 'object') {
-          const session = msg.session as CameraSessionSummary;
-          this.callbacks.onSessionUpdate(session);
-          if (!session.active) {
-            this.closePeer(session.uid);
-          }
-          return;
-        }
-
-        if (msg.type === 'viewer:unavailable' && typeof msg.targetUid === 'string') {
-          this.closePeer(msg.targetUid);
-          if (msg.session && typeof msg.session === 'object') {
-            this.callbacks.onSessionUpdate(msg.session as CameraSessionSummary);
-          }
-          return;
-        }
-
-        if (
-          msg.type === 'signal:offer' &&
-          typeof msg.fromUid === 'string' &&
-          msg.sdp &&
-          typeof msg.sdp === 'object'
-        ) {
-          void this.handlePublisherOffer(
-            msg.fromUid,
-            msg.sdp as RTCSessionDescriptionInit
-          );
-          return;
-        }
-
-        if (
-          msg.type === 'signal:ice' &&
-          typeof msg.fromUid === 'string' &&
-          msg.candidate &&
-          typeof msg.candidate === 'object'
-        ) {
-          void this.handlePublisherIce(msg.fromUid, msg.candidate as RTCIceCandidateInit);
-        }
+        this.handleInboundMessage(msg);
       };
 
       ws.onerror = () => {
         if (!settled) {
           settled = true;
           window.clearTimeout(timer);
-          const msg = 'Unable to connect to live camera preview server.';
-          this.callbacks.onConnectionError?.(msg);
-          reject(new Error(msg));
+          if (this.ws === ws) this.ws = null;
+          reject(new Error('WebSocket viewer connection failed.'));
         }
       };
 
       ws.onclose = (ev) => {
         window.clearTimeout(timer);
-        this.authed = false;
-        this.clearHeartbeat();
-        this.closeAllPeers();
+        if (this.ws === ws) this.ws = null;
         if (!settled) {
           settled = true;
-          const msg = ev.reason || 'Live camera signaling closed.';
-          this.callbacks.onConnectionError?.(msg);
-          reject(new Error(msg));
+          reject(new Error(ev.reason || 'Live camera signaling closed.'));
+          return;
+        }
+        if (this.transport === 'ws') {
+          this.authed = false;
+          this.clearHeartbeat();
+          this.closeAllPeers();
+          if (!this.disposed) {
+            this.callbacks.onConnectionError?.(ev.reason || 'Live camera signaling closed.');
+          }
         }
       };
     });
+  }
+
+  private async connectHttpFallback(): Promise<void> {
+    if (!this.getTokenFn) {
+      throw new Error('Authentication provider unavailable.');
+    }
+    const token = await this.getTokenFn();
+    const res = await fetch('/api/camera/http/viewer/connect', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: '{}',
+    });
+
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || 'Unable to connect to live camera preview server.');
+    }
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      viewerId?: string;
+      sessions?: CameraSessionSummary[];
+    };
+    if (!data.ok || !data.viewerId) {
+      throw new Error('Invalid viewer session response.');
+    }
+
+    this.httpViewerId = data.viewerId;
+    this.transport = 'http';
+    this.authed = true;
+    this.callbacks.onInitialSessions(Array.isArray(data.sessions) ? data.sessions : []);
+    this.watchedUids.forEach((uid) => {
+      this.sendJson({ type: 'viewer:watch', targetUid: uid });
+    });
+    void this.runHttpPollLoop();
+  }
+
+  private async runHttpPollLoop(): Promise<void> {
+    let consecutiveFailures = 0;
+    while (!this.disposed && this.transport === 'http' && this.httpViewerId && this.getTokenFn) {
+      const ac = new AbortController();
+      this.pollAbortController = ac;
+      try {
+        const token = await this.getTokenFn();
+        const res = await fetch(
+          `/api/camera/http/viewer/poll?viewerId=${encodeURIComponent(this.httpViewerId)}`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            cache: 'no-store',
+            signal: ac.signal,
+          }
+        );
+
+        if (res.status === 409) {
+          if (!this.disposed) {
+            this.authed = false;
+            this.closeAllPeers();
+            this.callbacks.onConnectionError?.('Live camera viewer session expired. Click Refresh.');
+          }
+          return;
+        }
+
+        if (!res.ok) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 5) {
+            if (!this.disposed) {
+              this.callbacks.onConnectionError?.('Unable to connect to live camera preview server.');
+            }
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+
+        consecutiveFailures = 0;
+        const data = (await res.json()) as {
+          messages?: Array<Record<string, unknown>>;
+        };
+        if (Array.isArray(data.messages)) {
+          for (const msg of data.messages) {
+            this.handleInboundMessage(msg);
+          }
+        }
+      } catch (err) {
+        if (this.disposed || (err instanceof Error && err.name === 'AbortError')) {
+          return;
+        }
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 5) {
+          if (!this.disposed) {
+            this.callbacks.onConnectionError?.('Unable to connect to live camera preview server.');
+          }
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+      } finally {
+        if (this.pollAbortController === ac) {
+          this.pollAbortController = null;
+        }
+      }
+    }
+  }
+
+  private handleInboundMessage(msg: Record<string, unknown>): void {
+    if (!msg || typeof msg.type !== 'string') return;
+
+    if (msg.type === 'viewer:session_update' && msg.session && typeof msg.session === 'object') {
+      const session = msg.session as CameraSessionSummary;
+      this.callbacks.onSessionUpdate(session);
+      if (!session.active) {
+        this.closePeer(session.uid);
+      }
+      return;
+    }
+
+    if (msg.type === 'viewer:unavailable' && typeof msg.targetUid === 'string') {
+      this.closePeer(msg.targetUid);
+      if (msg.session && typeof msg.session === 'object') {
+        this.callbacks.onSessionUpdate(msg.session as CameraSessionSummary);
+      }
+      return;
+    }
+
+    if (
+      msg.type === 'signal:offer' &&
+      typeof msg.fromUid === 'string' &&
+      msg.sdp &&
+      typeof msg.sdp === 'object'
+    ) {
+      void this.handlePublisherOffer(
+        msg.fromUid,
+        msg.sdp as RTCSessionDescriptionInit
+      );
+      return;
+    }
+
+    if (
+      msg.type === 'signal:ice' &&
+      typeof msg.fromUid === 'string' &&
+      msg.candidate &&
+      typeof msg.candidate === 'object'
+    ) {
+      void this.handlePublisherIce(msg.fromUid, msg.candidate as RTCIceCandidateInit);
+    }
   }
 
   watch(uid: string): void {
@@ -736,6 +1078,15 @@ export class CameraAdminViewerClient {
     this.disposed = true;
     this.authed = false;
     this.clearHeartbeat();
+    this.sendJson({ type: 'viewer:disconnect' }, true);
+    if (this.pollAbortController) {
+      try {
+        this.pollAbortController.abort();
+      } catch {
+        // Ignore
+      }
+      this.pollAbortController = null;
+    }
     this.watchedUids.clear();
     this.closeAllPeers();
     if (this.ws) {
@@ -746,6 +1097,8 @@ export class CameraAdminViewerClient {
       }
       this.ws = null;
     }
+    this.transport = null;
+    this.httpViewerId = '';
   }
 
   private async handlePublisherOffer(
@@ -868,7 +1221,26 @@ export class CameraAdminViewerClient {
     }
   }
 
-  private sendJson(payload: Record<string, unknown>): void {
+  private sendJson(payload: Record<string, unknown>, keepalive = false): void {
+    if (this.transport === 'http') {
+      if (!this.httpViewerId || !this.getTokenFn) return;
+      const vid = this.httpViewerId;
+      void this.getTokenFn()
+        .then((token) =>
+          fetch('/api/camera/http/viewer/signal', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ ...payload, viewerId: vid }),
+            keepalive,
+          })
+        )
+        .catch(() => {});
+      return;
+    }
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
     }
