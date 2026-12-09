@@ -49,6 +49,7 @@ import {
 } from '../components/HeadsUpNotificationBanner';
 import { HomeBannerCarousel } from '../components/HomeBannerCarousel';
 import { LoginSplashAnimation } from '../components/LoginSplashAnimation';
+import { MaintenanceScreen } from '../components/MaintenanceScreen';
 import { MatchBrowser, MatchFilterTab } from '../components/MatchBrowser';
 import { ActivityFeedItem, NotificationActivitySheet } from '../components/NotificationActivitySheet';
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
@@ -2000,26 +2001,33 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   // Maintenance gate
   if (pubSet.maintenance) {
     return (
-      <div className="ag-wrap">
-        <div className="py-9 text-center">
-          <BrandHeader appName={pubSet.appName} logoUrl={pubSet.logoUrl} size="lg" />
-        </div>
-        <div className="ag-card text-center">
-          <h2 className="ag-h2">Under maintenance</h2>
-          <p className="text-[13px] text-[#7d8db0]">
-            {pubSet.maintenanceMessage || `${pubSet.appName} is being updated. Please check back soon.`}
-          </p>
-          {pubSet.announcement ? (
-            <div className="ag-notice mt-4 text-left">{pubSet.announcement}</div>
-          ) : null}
-          {fbUser ? (
-            <button type="button" className="ag-btn ghost mt-4" onClick={handleLogout}>
-              Logout
-            </button>
-          ) : null}
-        </div>
+      <>
+        <MaintenanceScreen
+          appName={pubSet.appName}
+          logoUrl={pubSet.logoUrl}
+          message={pubSet.maintenanceMessage}
+          announcement={pubSet.announcement}
+          showLogout={Boolean(fbUser)}
+          onLogout={handleLogout}
+          onCheckStatus={async () => {
+            try {
+              const snap = await getDoc(doc(db, 'settings', 'public'));
+              if (snap.exists()) {
+                const next = resolvePublicSettings(snap.data() as PublicSettings);
+                setPubSet(next);
+                if (next.maintenance) {
+                  showToast('Maintenance is still in progress. Please check back shortly.');
+                }
+              } else {
+                showToast('Maintenance is still in progress.');
+              }
+            } catch {
+              showToast('Unable to refresh status right now.');
+            }
+          }}
+        />
         <ToastBar message={toastMsg} />
-      </div>
+      </>
     );
   }
 

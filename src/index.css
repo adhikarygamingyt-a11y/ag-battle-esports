@@ -538,4 +538,107 @@
       flex-wrap: wrap;
     }
   }
+
+  .ag-maint-grid {
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.065) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.065) 1px, transparent 1px);
+    background-size: 48px 48px;
+    will-change: transform;
+    animation: ag-maint-grid-drift 18s linear infinite;
+  }
+
+  .ag-maint-grid-mask {
+    -webkit-mask-image: radial-gradient(ellipse 76% 64% at 50% 44%, #000 18%, rgba(0, 0, 0, 0.45) 58%, transparent 100%);
+    mask-image: radial-gradient(ellipse 76% 64% at 50% 44%, #000 18%, rgba(0, 0, 0, 0.45) 58%, transparent 100%);
+  }
+
+  .ag-maint-atmosphere {
+    will-change: opacity, transform;
+    animation: ag-maint-atmosphere-breathe 11s ease-in-out infinite;
+  }
+
+  .ag-maint-sweep {
+    will-change: transform, opacity;
+    animation: ag-maint-sweep-move 16s ease-in-out infinite alternate;
+  }
+
+  .ag-maint-horizon-trace {
+    will-change: transform, opacity;
+    animation: ag-maint-horizon-slide 6.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  .ag-maint-orbit-cw {
+    transform-origin: center;
+    will-change: transform;
+    animation: ag-maint-spin 72s linear infinite;
+  }
+
+  .ag-maint-orbit-ccw {
+    transform-origin: center;
+    will-change: transform;
+    animation: ag-maint-spin 54s linear infinite reverse;
+  }
 }
+
+@keyframes ag-maint-grid-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 48px, 0);
+  }
+}
+
+@keyframes ag-maint-atmosphere-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06) translate3d(0, -10px, 0);
+  }
+}
+
+@keyframes ag-maint-sweep-move {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(-28%, -8%, 0) rotate(-14deg);
+  }
+  50% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0.35;
+    transform: translate3d(28%, 8%, 0) rotate(-14deg);
+  }
+}
+
+@keyframes ag-maint-horizon-slide {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0);
+  }
+  18% {
+    opacity: 0.9;
+  }
+  82% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@keyframes ag-maint-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
