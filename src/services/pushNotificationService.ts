@@ -1,5 +1,7 @@
 import { FirebaseApp } from 'firebase/app';
+import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
+import { auth, db } from '../firebase';
 import { AppNotification, NotificationCategory, UserProfile } from '../types/ag';
 
 export type OsNotificationResult = 'shown' | 'denied' | 'unsupported';
@@ -98,6 +100,64 @@ async function fetchServerVapidPublicKey(): Promise<string | null> {
   }
 }
 
+async function computeEndpointHash(endpoint: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const encoded = new TextEncoder().encode(endpoint);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback hash below
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < endpoint.length; i += 1) {
+    const ch = endpoint.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+async function persistPushSubscriptionInFirestore(
+  subscription: PushSubscriptionJSON,
+  eligibility: PushEligibility
+): Promise<boolean> {
+  const uid = auth.currentUser?.uid;
+  const endpoint = typeof subscription.endpoint === 'string' ? subscription.endpoint.trim() : '';
+  const p256dh = typeof subscription.keys?.p256dh === 'string' ? subscription.keys.p256dh.trim() : '';
+  const authSecret = typeof subscription.keys?.auth === 'string' ? subscription.keys.auth.trim() : '';
+  if (!uid || !endpoint || !p256dh || !authSecret) return false;
+
+  try {
+    const endpointHash = await computeEndpointHash(endpoint);
+    const ua =
+      typeof navigator !== 'undefined' && navigator.userAgent
+        ? navigator.userAgent.slice(0, 200)
+        : '';
+    await setDoc(doc(db, 'pushSubscriptions', endpointHash), {
+      endpointHash,
+      uid,
+      endpoint: endpoint.slice(0, 2048),
+      p256dh: p256dh.slice(0, 512),
+      auth: authSecret.slice(0, 256),
+      active: Boolean(eligibility.active),
+      verified: Boolean(eligibility.verified),
+      participant: Boolean(eligibility.participant),
+      importanceNotice: Boolean(eligibility.importanceNotice),
+      userAgent: ua,
+      updatedAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureDevicePushSubscribed(params: {
   idToken: string;
   eligibility: PushEligibility;
@@ -134,18 +194,22 @@ export async function ensureDevicePushSubscribed(params: {
       });
     }
 
-    const res = await fetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${params.idToken}`,
-      },
-      body: JSON.stringify({
-        subscription: sub.toJSON(),
-        eligibility: params.eligibility,
-      }),
-    });
-    return res.ok;
+    const subJson = sub.toJSON();
+    const [fsOk, apiRes] = await Promise.all([
+      persistPushSubscriptionInFirestore(subJson, params.eligibility),
+      fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.idToken}`,
+        },
+        body: JSON.stringify({
+          subscription: subJson,
+          eligibility: params.eligibility,
+        }),
+      }).catch(() => null),
+    ]);
+    return Boolean((apiRes && apiRes.ok) || fsOk);
   } catch {
     return false;
   }
@@ -158,18 +222,21 @@ export async function syncRawPushSubscription(params: {
 }): Promise<boolean> {
   if (!params.idToken || !params.subscription?.endpoint) return false;
   try {
-    const res = await fetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${params.idToken}`,
-      },
-      body: JSON.stringify({
-        subscription: params.subscription,
-        eligibility: params.eligibility,
-      }),
-    });
-    return res.ok;
+    const [fsOk, apiRes] = await Promise.all([
+      persistPushSubscriptionInFirestore(params.subscription, params.eligibility),
+      fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${params.idToken}`,
+        },
+        body: JSON.stringify({
+          subscription: params.subscription,
+          eligibility: params.eligibility,
+        }),
+      }).catch(() => null),
+    ]);
+    return Boolean((apiRes && apiRes.ok) || fsOk);
   } catch {
     return false;
   }
@@ -181,16 +248,61 @@ export async function unsubscribeDevicePush(idToken: string): Promise<void> {
     const reg = await getReadyServiceWorkerRegistration();
     const sub = reg ? await reg.pushManager?.getSubscription() : null;
     if (!sub?.endpoint) return;
-    await fetch('/api/push/unsubscribe', {
+    const endpointHash = await computeEndpointHash(sub.endpoint);
+    await Promise.all([
+      deleteDoc(doc(db, 'pushSubscriptions', endpointHash)).catch(() => {}),
+      fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      }).catch(() => {}),
+    ]);
+  } catch {
+    // Ignore cleanup errors on logout
+  }
+}
+
+export async function scheduleBackgroundTestPush(params: {
+  idToken: string;
+  delaySec?: number;
+  title?: string;
+  message?: string;
+}): Promise<{ ok: boolean; scheduled?: boolean; totalTargets?: number; sent?: number; error?: string }> {
+  if (!params.idToken) return { ok: false, error: 'Sign in required' };
+  try {
+    const res = await fetch('/api/push/test-self', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
+        Authorization: `Bearer ${params.idToken}`,
       },
-      body: JSON.stringify({ endpoint: sub.endpoint }),
-    }).catch(() => {});
+      body: JSON.stringify({
+        delaySec: typeof params.delaySec === 'number' ? params.delaySec : 5,
+        title: params.title,
+        message: params.message,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      scheduled?: boolean;
+      totalTargets?: number;
+      sent?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      return { ok: false, error: json.error || 'Could not queue background test push' };
+    }
+    return {
+      ok: Boolean(json.ok),
+      scheduled: json.scheduled,
+      totalTargets: json.totalTargets,
+      sent: json.sent,
+    };
   } catch {
-    // Ignore cleanup errors on logout
+    return { ok: false, error: 'Push server unreachable right now' };
   }
 }
 

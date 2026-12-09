@@ -49,8 +49,15 @@ self.addEventListener('push', (event) => {
         renotify: true,
         requireInteraction: false,
         silent: false,
-        vibrate: [200, 100, 200],
+        dir: 'auto',
+        vibrate: [250, 100, 250],
         timestamp: Date.now(),
+        actions: [
+          {
+            action: 'open',
+            title: 'Open App',
+          },
+        ],
         data: {
           url,
           notificationId,

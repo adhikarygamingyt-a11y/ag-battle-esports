@@ -5,17 +5,30 @@ import {
   BrowserCameraPermissionState,
   CameraPublisherClient,
   isCameraHardwareSupported,
+  isDisplayCapturePolicyAllowed,
+  isDisplayCapturePolicyBlockedError,
+  isEmbeddedIframe,
   isScreenShareSupported,
   openCameraLocalStream,
   openScreenShareStream,
   queryCameraPermissionState,
   requestCameraPermissionOnly,
 } from '../services/cameraStreamService';
-import { CameraFacingType, CameraSharingStatus, UserProfile } from '../types/ag';
+import {
+  recoverPendingScreenRecordings,
+  ScreenRecorderController,
+} from '../services/screenRecordingService';
+import {
+  CameraFacingType,
+  CameraSharingStatus,
+  ScreenRecordingStatus,
+  UserProfile,
+} from '../types/ag';
 
 export interface PlayerCameraController {
   supported: boolean;
   screenSupported: boolean;
+  displayCaptureBlocked: boolean;
   permissionState: BrowserCameraPermissionState;
   sharingEnabled: boolean;
   sharingStatus: CameraSharingStatus;
@@ -25,8 +38,22 @@ export interface PlayerCameraController {
   errorMsg: string | null;
   localStream: MediaStream | null;
   lastConnectedAtMs: number;
+  recordingStatus: ScreenRecordingStatus;
+  recordingDurationSec: number;
+  activeRecordingId: string | null;
+  lastRecordingError: string | null;
+  selectedMatchId: string;
+  selectedMatchTitle: string;
+  selectedRoomId: string;
+  setMatchContext: (matchId: string, matchTitle: string, roomId: string) => void;
   enableCameraSharing: (enabled: boolean) => Promise<void>;
   startCameraPreview: () => Promise<void>;
+  startScreenSharing: (matchCtx?: {
+    matchId?: string;
+    matchTitle?: string;
+    roomId?: string;
+  }) => Promise<void>;
+  stopScreenSharing: () => Promise<void>;
   stopCameraSharing: (reason?: 'stopped' | 'permission_denied' | 'offline' | 'disconnected') => Promise<void>;
   switchCameraType: (nextType: CameraFacingType) => Promise<void>;
   refreshPermissionState: () => Promise<void>;
@@ -40,6 +67,9 @@ export function usePlayerCameraSharing(
 ): PlayerCameraController {
   const [supported] = useState(() => isCameraHardwareSupported());
   const [screenSupported] = useState(() => isScreenShareSupported());
+  const [displayCaptureBlocked, setDisplayCaptureBlocked] = useState(
+    () => isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()
+  );
   const [permissionState, setPermissionState] = useState<BrowserCameraPermissionState>('unknown');
   const [sharingEnabled, setSharingEnabled] = useState(false);
   const [sharingStatus, setSharingStatus] = useState<CameraSharingStatus>('Sharing Stopped');
@@ -50,19 +80,52 @@ export function usePlayerCameraSharing(
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [lastConnectedAtMs, setLastConnectedAtMs] = useState<number>(0);
 
+  const [recordingStatus, setRecordingStatus] = useState<ScreenRecordingStatus>('Stopped');
+  const [recordingDurationSec, setRecordingDurationSec] = useState(0);
+  const [activeRecordingId, setActiveRecordingId] = useState<string | null>(null);
+  const [lastRecordingError, setLastRecordingError] = useState<string | null>(null);
+  const [selectedMatchId, setSelectedMatchId] = useState('');
+  const [selectedMatchTitle, setSelectedMatchTitle] = useState('');
+  const [selectedRoomId, setSelectedRoomId] = useState('');
+
   const streamRef = useRef<MediaStream | null>(null);
   const publisherRef = useRef<CameraPublisherClient | null>(null);
+  const recorderRef = useRef<ScreenRecorderController | null>(null);
+  const durationTimerRef = useRef<number | null>(null);
   const fbUserRef = useRef(fbUser);
   const profileRef = useRef(profile);
   const cameraTypeRef = useRef(cameraType);
   const sharingEnabledRef = useRef(sharingEnabled);
   const streamingRef = useRef(streaming);
+  const matchContextRef = useRef({
+    matchId: selectedMatchId,
+    matchTitle: selectedMatchTitle,
+    roomId: selectedRoomId,
+  });
 
   fbUserRef.current = fbUser;
   profileRef.current = profile;
   cameraTypeRef.current = cameraType;
   sharingEnabledRef.current = sharingEnabled;
   streamingRef.current = streaming;
+  matchContextRef.current = {
+    matchId: selectedMatchId,
+    matchTitle: selectedMatchTitle,
+    roomId: selectedRoomId,
+  };
+
+  const clearDurationTimer = useCallback(() => {
+    if (durationTimerRef.current !== null) {
+      window.clearInterval(durationTimerRef.current);
+      durationTimerRef.current = null;
+    }
+  }, []);
+
+  const setMatchContext = useCallback((matchId: string, matchTitle: string, roomId: string) => {
+    setSelectedMatchId(matchId);
+    setSelectedMatchTitle(matchTitle);
+    setSelectedRoomId(roomId);
+  }, []);
 
   const refreshPermissionState = useCallback(async () => {
     const state = await queryCameraPermissionState();
@@ -87,14 +150,34 @@ export function usePlayerCameraSharing(
     setLocalStream(null);
   }, []);
 
+  const finalizeActiveRecorder = useCallback(
+    async (reason: 'stopped' | 'offline' | 'disconnected' = 'stopped') => {
+      clearDurationTimer();
+      const rec = recorderRef.current;
+      if (!rec) return;
+      recorderRef.current = null;
+      await rec.stopAndPersist(reason);
+      setActiveRecordingId(null);
+      setRecordingDurationSec(0);
+    },
+    [clearDurationTimer]
+  );
+
   const stopCameraSharing = useCallback(
     async (
       reason: 'stopped' | 'permission_denied' | 'offline' | 'disconnected' = 'stopped',
       keepSharingEnabled = true
     ) => {
       const wasStreaming = streamingRef.current;
+      const activeType = cameraTypeRef.current;
       streamingRef.current = false;
       setStreaming(false);
+
+      // Finalize screen recording BEFORE releasing tracks so remaining buffers flush cleanly
+      await finalizeActiveRecorder(
+        reason === 'offline' ? 'offline' : reason === 'disconnected' ? 'disconnected' : 'stopped'
+      );
+
       releaseLocalTracks();
 
       if (publisherRef.current) {
@@ -118,7 +201,7 @@ export function usePlayerCameraSharing(
           : 'Sharing Stopped';
       setSharingStatus(nextStatus);
 
-      if (reason === 'permission_denied') {
+      if (reason === 'permission_denied' && activeType !== 'screen') {
         setPermissionState('denied');
         setSharingEnabled(false);
       }
@@ -128,21 +211,21 @@ export function usePlayerCameraSharing(
         await updateCameraSessionState(uid, profileRef.current, {
           active: false,
           sharingEnabled:
-            reason === 'permission_denied'
+            reason === 'permission_denied' && activeType !== 'screen'
               ? false
               : keepSharingEnabled
               ? sharingEnabledRef.current
               : false,
           sharingStatus: nextStatus,
-          cameraType: cameraTypeRef.current,
+          cameraType: activeType,
           lastConnectedAtMs: Date.now(),
         });
       }
     },
-    [releaseLocalTracks]
+    [finalizeActiveRecorder, releaseLocalTracks]
   );
 
-  // Hydrate opt-in preference and camera facing choice from profile without EVER auto-starting streaming
+  // Hydrate opt-in preference and camera choice + recover interrupted recordings on load
   useEffect(() => {
     if (!profile) {
       setSharingEnabled(false);
@@ -174,32 +257,49 @@ export function usePlayerCameraSharing(
       }
     }
     void refreshPermissionState();
+    if (fbUserRef.current) {
+      void recoverPendingScreenRecordings(fbUserRef.current, recorderRef.current?.recordingId || null);
+    }
   }, [profile?.uid, refreshPermissionState]);
 
-  // Stop camera immediately on logout or auth clear
+  // Stop sharing immediately on logout or auth clear
   useEffect(() => {
     if (!fbUser) {
       void stopCameraSharing('stopped', false);
     }
   }, [fbUser, stopCameraSharing]);
 
-  // Stop camera immediately if device goes offline or page unloads (never auto-restart on online)
+  // Stop sharing cleanly on offline/pagehide; recover pending recordings when back online
   useEffect(() => {
     const handleOffline = () => {
       if (streamingRef.current) {
         void stopCameraSharing('offline');
-        showToast('Device went offline. Camera sharing stopped automatically.');
+        showToast('Device went offline. Screen/camera sharing stopped and buffered locally.');
       } else if (sharingEnabledRef.current) {
         setSharingStatus('Device Offline');
       }
     };
 
     const handleOnline = () => {
-      // Do NOT auto-restart camera streaming on reconnect; only update idle status if previously offline
       setSharingStatus((prev) => (prev === 'Device Offline' ? 'Sharing Stopped' : prev));
+      if (fbUserRef.current) {
+        void recoverPendingScreenRecordings(
+          fbUserRef.current,
+          recorderRef.current?.recordingId || null
+        ).then((count) => {
+          if (count > 0) {
+            showToast(`Recovered and saved ${count} pending screen recording(s).`);
+          }
+        });
+      }
     };
 
     const handlePageHide = () => {
+      if (recorderRef.current) {
+        void recorderRef.current.stopAndPersist('offline');
+        recorderRef.current = null;
+      }
+      clearDurationTimer();
       if (streamingRef.current || publisherRef.current || streamRef.current) {
         if (publisherRef.current) {
           publisherRef.current.stop('offline');
@@ -221,18 +321,22 @@ export function usePlayerCameraSharing(
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handlePageHide);
     };
-  }, [releaseLocalTracks, showToast, stopCameraSharing]);
+  }, [clearDurationTimer, releaseLocalTracks, showToast, stopCameraSharing]);
 
-  // Unmount cleanup
   useEffect(() => {
     return () => {
+      clearDurationTimer();
+      if (recorderRef.current) {
+        void recorderRef.current.stopAndPersist('stopped');
+        recorderRef.current = null;
+      }
       if (publisherRef.current) {
         publisherRef.current.stop('stopped');
         publisherRef.current = null;
       }
       releaseLocalTracks();
     };
-  }, [releaseLocalTracks]);
+  }, [clearDurationTimer, releaseLocalTracks]);
 
   const enableCameraSharing = useCallback(
     async (enabled: boolean) => {
@@ -250,7 +354,7 @@ export function usePlayerCameraSharing(
           sharingStatus: 'Sharing Stopped',
           cameraType: cameraTypeRef.current,
         });
-        showToast('Camera sharing disabled.');
+        showToast('Fair-play sharing disabled.');
         return;
       }
 
@@ -266,7 +370,7 @@ export function usePlayerCameraSharing(
             sharingStatus: 'Sharing Stopped',
             cameraType: 'screen',
           });
-          showToast('Fair-Play Screen Sharing enabled. Tap Start Screen Share when ready.');
+          showToast('Screen sharing enabled. Tap Start Screen Sharing when ready.');
           return;
         }
         const perm = await requestCameraPermissionOnly();
@@ -290,7 +394,6 @@ export function usePlayerCameraSharing(
           return;
         }
 
-        // Permission granted: DO NOT auto-start streaming! Only mark opt-in enabled.
         setPermissionState('granted');
         setSharingEnabled(true);
         setSharingStatus('Sharing Stopped');
@@ -309,123 +412,229 @@ export function usePlayerCameraSharing(
     [showToast, stopCameraSharing]
   );
 
-  const startCameraPreview = useCallback(async () => {
-    const user = fbUserRef.current;
-    const prof = profileRef.current;
-    if (!user || !prof) return;
-    if (!sharingEnabledRef.current) {
-      setErrorMsg('Please turn on "Enable Camera Sharing" first.');
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setSharingStatus('Device Offline');
-      setErrorMsg('Your device is offline. Reconnect to start live camera sharing.');
-      return;
-    }
-
-    setErrorMsg(null);
-    setBusy(true);
-    const activeType = cameraTypeRef.current;
-    try {
-      const stream =
-        activeType === 'screen'
-          ? await openScreenShareStream()
-          : await openCameraLocalStream(activeType);
-      const videoTrack = stream.getVideoTracks()[0];
-      if (!videoTrack) {
-        stream.getTracks().forEach((t) => t.stop());
-        throw new Error('No video feed returned by device.');
-      }
-
-      videoTrack.onended = () => {
-        if (streamingRef.current) {
-          void stopCameraSharing(activeType === 'screen' ? 'stopped' : 'permission_denied');
-          showToast(
-            activeType === 'screen'
-              ? 'Screen sharing stopped.'
-              : 'Camera permission or hardware feed ended.'
-          );
-        }
-      };
-
-      const publisher = new CameraPublisherClient(() => {
-        if (streamingRef.current) {
-          void stopCameraSharing('disconnected');
-          showToast('Live fair-play stream disconnected.');
-        }
-      });
-
-      const username = prof.username || prof.ign || prof.name || 'Player';
-      await publisher.start({
-        getToken: () => user.getIdToken(),
+  const beginRecordingIfScreen = useCallback(
+    async (stream: MediaStream, user: User, prof: UserProfile) => {
+      setLastRecordingError(null);
+      const ctx = matchContextRef.current;
+      const recorder = new ScreenRecorderController({
+        fbUser: user,
         stream,
-        username,
-        cameraType: activeType,
+        username: prof.username || prof.ign || prof.name || 'Player',
+        userEmail: prof.email || user.email || `${user.uid}@player.agbattle`,
+        matchId: ctx.matchId,
+        matchTitle: ctx.matchTitle,
+        roomId: ctx.roomId,
+        onStatusChange: (status, note) => {
+          setRecordingStatus(status);
+          if (note && (status === 'Failed' || status === 'Stopped')) {
+            setLastRecordingError(note);
+          } else if (status === 'Saved' || status === 'Recording') {
+            setLastRecordingError(null);
+          }
+        },
       });
+      await recorder.start(stream);
+      recorderRef.current = recorder;
+      setActiveRecordingId(recorder.recordingId);
+      setRecordingStatus('Recording');
+      setRecordingDurationSec(0);
+      clearDurationTimer();
+      durationTimerRef.current = window.setInterval(() => {
+        setRecordingDurationSec((prev) => prev + 1);
+      }, 1000);
+    },
+    [clearDurationTimer]
+  );
 
-      streamRef.current = stream;
-      publisherRef.current = publisher;
-      streamingRef.current = true;
-      const nowMs = Date.now();
-      setLocalStream(stream);
-      setStreaming(true);
-      if (activeType !== 'screen') {
-        setPermissionState('granted');
+  const startCaptureInternal = useCallback(
+    async (activeType: CameraFacingType, requirePreEnable: boolean) => {
+      const user = fbUserRef.current;
+      const prof = profileRef.current;
+      if (!user || !prof) return;
+      if (requirePreEnable && !sharingEnabledRef.current) {
+        setErrorMsg('Please turn on "Enable Fair-Play Sharing" first.');
+        return;
       }
-      setSharingStatus('Sharing Active');
-      setLastConnectedAtMs(nowMs);
+      if (activeType === 'screen' && !screenSupported) {
+        const msg =
+          'Screen sharing (MediaProjection / getDisplayMedia) is not supported on this device or WebView.';
+        setErrorMsg(msg);
+        setLastRecordingError(msg);
+        setRecordingStatus('Failed');
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSharingStatus('Device Offline');
+        setErrorMsg('Your device is offline. Reconnect before starting live sharing.');
+        return;
+      }
 
-      await updateCameraSessionState(user.uid, prof, {
-        active: true,
-        consentGranted: true,
-        sharingEnabled: true,
-        sharingStatus: 'Sharing Active',
-        cameraType: activeType,
-        lastConnectedAtMs: nowMs,
-      });
-      showToast(
-        activeType === 'screen'
-          ? 'Fair-Play screen sharing active — visible only to authorized admins.'
-          : 'Camera sharing active — live preview is visible only to authorized admins.'
-      );
-    } catch (err) {
-      releaseLocalTracks();
-      if (publisherRef.current) {
-        publisherRef.current.stop('stopped');
-        publisherRef.current = null;
-      }
-      const isDenied =
-        err instanceof Error &&
-        (err.name === 'NotAllowedError' ||
-          err.name === 'PermissionDeniedError' ||
-          err.name === 'SecurityError');
-      if (isDenied) {
-        if (activeType === 'screen') {
-          setSharingStatus('Permission Denied');
-          setErrorMsg('Screen sharing permission was canceled or denied.');
-        } else {
-          setPermissionState('denied');
-          setSharingEnabled(false);
-          setSharingStatus('Permission Denied');
-          setErrorMsg(
-            'Camera permission (android.permission.CAMERA) was denied. Grant camera permission in device settings to start preview.'
-          );
+      setErrorMsg(null);
+      setLastRecordingError(null);
+      setBusy(true);
+      try {
+        // If another sharing mode is active, clean it up cleanly first
+        if (streamingRef.current) {
+          await stopCameraSharing('stopped', true);
         }
-        await updateCameraSessionState(user.uid, prof, {
-          active: false,
-          consentGranted: activeType === 'screen' ? sharingEnabledRef.current : false,
-          sharingEnabled: activeType === 'screen' ? sharingEnabledRef.current : false,
-          sharingStatus: 'Permission Denied',
+
+        const stream =
+          activeType === 'screen'
+            ? await openScreenShareStream()
+            : await openCameraLocalStream(activeType);
+        const videoTrack = stream.getVideoTracks()[0];
+        if (!videoTrack) {
+          stream.getTracks().forEach((t) => t.stop());
+          throw new Error('No video feed returned by device.');
+        }
+
+        videoTrack.onended = () => {
+          if (streamingRef.current) {
+            void stopCameraSharing(activeType === 'screen' ? 'stopped' : 'permission_denied');
+            showToast(
+              activeType === 'screen'
+                ? 'Screen sharing stopped. Saving recording...'
+                : 'Camera permission or hardware feed ended.'
+            );
+          }
+        };
+
+        const publisher = new CameraPublisherClient(() => {
+          if (streamingRef.current) {
+            void stopCameraSharing('disconnected');
+            showToast('Live fair-play stream disconnected.');
+          }
+        });
+
+        const username = prof.username || prof.ign || prof.name || 'Player';
+        await publisher.start({
+          getToken: () => user.getIdToken(),
+          stream,
+          username,
           cameraType: activeType,
         });
-      } else {
-        setSharingStatus('Stream Disconnected');
-        setErrorMsg(err instanceof Error ? err.message : 'Unable to start sharing preview.');
+
+        if (activeType === 'screen') {
+          try {
+            await beginRecordingIfScreen(stream, user, prof);
+          } catch (recErr) {
+            const recMsg =
+              recErr instanceof Error ? recErr.message : 'Screen recording failed to start.';
+            setLastRecordingError(recMsg);
+            setRecordingStatus('Failed');
+            showToast(recMsg);
+          }
+        }
+
+        streamRef.current = stream;
+        publisherRef.current = publisher;
+        streamingRef.current = true;
+        const nowMs = Date.now();
+        setCameraType(activeType);
+        setSharingEnabled(true);
+        setLocalStream(stream);
+        setStreaming(true);
+        if (activeType !== 'screen') {
+          setPermissionState('granted');
+        }
+        setSharingStatus('Sharing Active');
+        setLastConnectedAtMs(nowMs);
+
+        await updateCameraSessionState(user.uid, prof, {
+          active: true,
+          consentGranted: true,
+          sharingEnabled: true,
+          sharingStatus: 'Sharing Active',
+          cameraType: activeType,
+          lastConnectedAtMs: nowMs,
+        });
+        showToast(
+          activeType === 'screen'
+            ? 'Screen sharing & secure recording active.'
+            : 'Camera sharing active — live preview is visible only to authorized admins.'
+        );
+      } catch (err) {
+        await finalizeActiveRecorder('stopped');
+        releaseLocalTracks();
+        if (publisherRef.current) {
+          publisherRef.current.stop('stopped');
+          publisherRef.current = null;
+        }
+        const isPolicyBlocked =
+          activeType === 'screen' && isDisplayCapturePolicyBlockedError(err);
+        const isDenied =
+          !isPolicyBlocked &&
+          err instanceof Error &&
+          (err.name === 'NotAllowedError' ||
+            err.name === 'PermissionDeniedError' ||
+            err.name === 'SecurityError');
+        if (isPolicyBlocked) {
+          setDisplayCaptureBlocked(true);
+          setSharingStatus('Sharing Stopped');
+          setRecordingStatus('Stopped');
+          setErrorMsg(
+            'Screen sharing is blocked inside an embedded preview frame (Permissions-Policy: display-capture). Tap "Open App in New Browser Tab" below, then tap Start Screen Sharing.'
+          );
+        } else if (isDenied) {
+          if (activeType === 'screen') {
+            setSharingStatus('Permission Denied');
+            setRecordingStatus('Stopped');
+            setErrorMsg('Screen sharing permission was canceled or denied.');
+          } else {
+            setPermissionState('denied');
+            setSharingEnabled(false);
+            setSharingStatus('Permission Denied');
+            setErrorMsg(
+              'Camera permission (android.permission.CAMERA) was denied. Grant camera permission in device settings to start preview.'
+            );
+          }
+          await updateCameraSessionState(user.uid, prof, {
+            active: false,
+            consentGranted: activeType === 'screen' ? sharingEnabledRef.current : false,
+            sharingEnabled: activeType === 'screen' ? sharingEnabledRef.current : false,
+            sharingStatus: 'Permission Denied',
+            cameraType: activeType,
+          });
+        } else {
+          setSharingStatus('Stream Disconnected');
+          setErrorMsg(err instanceof Error ? err.message : 'Unable to start sharing preview.');
+        }
+      } finally {
+        setBusy(false);
       }
-    } finally {
-      setBusy(false);
-    }
-  }, [releaseLocalTracks, showToast, stopCameraSharing]);
+    },
+    [beginRecordingIfScreen, finalizeActiveRecorder, releaseLocalTracks, screenSupported, showToast, stopCameraSharing]
+  );
+
+  const startCameraPreview = useCallback(async () => {
+    await startCaptureInternal(cameraTypeRef.current, cameraTypeRef.current !== 'screen');
+  }, [startCaptureInternal]);
+
+  const startScreenSharing = useCallback(
+    async (matchCtx?: { matchId?: string; matchTitle?: string; roomId?: string }) => {
+      if (matchCtx) {
+        setMatchContext(
+          matchCtx.matchId || '',
+          matchCtx.matchTitle || '',
+          matchCtx.roomId || ''
+        );
+        matchContextRef.current = {
+          matchId: matchCtx.matchId || '',
+          matchTitle: matchCtx.matchTitle || '',
+          roomId: matchCtx.roomId || '',
+        };
+      }
+      setCameraType('screen');
+      cameraTypeRef.current = 'screen';
+      await startCaptureInternal('screen', false);
+    },
+    [setMatchContext, startCaptureInternal]
+  );
+
+  const stopScreenSharing = useCallback(async () => {
+    await stopCameraSharing('stopped', true);
+    showToast('Screen sharing stopped.');
+  }, [showToast, stopCameraSharing]);
 
   const switchCameraType = useCallback(
     async (nextType: CameraFacingType) => {
@@ -440,11 +649,15 @@ export function usePlayerCameraSharing(
           await updateCameraSessionState(user.uid, prof, {
             active: false,
             sharingEnabled: sharingEnabledRef.current,
-            sharingStatus: sharingStatus,
+            sharingStatus,
             cameraType: nextType,
           });
         }
         return;
+      }
+
+      if (nextType !== 'screen' && recorderRef.current) {
+        await finalizeActiveRecorder('stopped');
       }
 
       setBusy(true);
@@ -472,6 +685,9 @@ export function usePlayerCameraSharing(
         if (publisherRef.current) {
           await publisherRef.current.replaceStream(nextStream, nextType);
         }
+        if (nextType === 'screen' && user && prof) {
+          await beginRecordingIfScreen(nextStream, user, prof).catch(() => {});
+        }
         if (oldStream) {
           oldStream.getTracks().forEach((t) => {
             t.onended = null;
@@ -493,7 +709,7 @@ export function usePlayerCameraSharing(
         }
         showToast(
           nextType === 'screen'
-            ? 'Switched to Fair-Play Screen Share.'
+            ? 'Switched to Fair-Play Screen Share & Recording.'
             : `Switched to ${nextType === 'front' ? 'Front' : 'Back'} camera.`
         );
       } catch (err) {
@@ -503,12 +719,13 @@ export function usePlayerCameraSharing(
         setBusy(false);
       }
     },
-    [sharingStatus, showToast, stopCameraSharing]
+    [beginRecordingIfScreen, finalizeActiveRecorder, sharingStatus, showToast, stopCameraSharing]
   );
 
   return {
     supported,
     screenSupported,
+    displayCaptureBlocked,
     permissionState,
     sharingEnabled,
     sharingStatus,
@@ -518,11 +735,24 @@ export function usePlayerCameraSharing(
     errorMsg,
     localStream,
     lastConnectedAtMs,
+    recordingStatus,
+    recordingDurationSec,
+    activeRecordingId,
+    lastRecordingError,
+    selectedMatchId,
+    selectedMatchTitle,
+    selectedRoomId,
+    setMatchContext,
     enableCameraSharing,
     startCameraPreview,
+    startScreenSharing,
+    stopScreenSharing,
     stopCameraSharing: (reason = 'stopped') => stopCameraSharing(reason),
     switchCameraType,
     refreshPermissionState,
-    clearError: () => setErrorMsg(null),
+    clearError: () => {
+      setErrorMsg(null);
+      setLastRecordingError(null);
+    },
   };
 }

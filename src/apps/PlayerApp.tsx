@@ -1,4 +1,5 @@
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -64,8 +65,11 @@ import {
 } from '../firebase';
 import { loadMyAdminGrant } from '../services/adminManagementService';
 import {
+  cacheProfileLocally,
   changePlayerPassword,
+  clearCachedProfileLocally,
   confirmForcedPasswordResetViaEmail,
+  createLoginEventId,
   DEFAULT_PAYMENT_SETTINGS,
   DEFAULT_PUBLIC_SETTINGS,
   DEFAULT_TOURNAMENT_RULES,
@@ -77,12 +81,14 @@ import {
   joinTournamentSlot,
   loginPlayerWithEmail,
   parseHiddenModes,
+  readCachedProfileLocally,
   recordBlockedLoginAttempt,
   recordLoginSuccess,
   recordLogoutEvent,
   recordUserActivity,
   registerPlayerWithEmail,
   resolvePublicSettings,
+  restoreExistingSession,
   updateOnlinePresence,
 } from '../services/agBattleService';
 import {
@@ -105,6 +111,7 @@ import {
   resolvePushDestination,
   saveReadNotificationIds,
   saveStoredActivityAlerts,
+  scheduleBackgroundTestPush,
   StoredActivityAlert,
   syncRawPushSubscription,
   unsubscribeDevicePush,
@@ -143,7 +150,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const wasSignedOutRef = useRef(true);
   const sessionStartRef = useRef(Date.now());
   const sessionIdRef = useRef<string | undefined>(undefined);
-  const recordedLoginUidRef = useRef<string | null>(null);
+  const pendingExplicitLoginEventIdRef = useRef<string | null>(null);
+  const processedLoginEventsRef = useRef<Set<string>>(new Set());
+  const restoredSessionUidRef = useRef<string | null>(null);
+  const explicitLogoutRef = useRef(false);
+  const inFlightSyncRef = useRef<{ uid: string; promise: Promise<void> } | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -284,43 +295,61 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   }, []);
 
   const syncSignedInUser = useCallback(
-    async (user: User) => {
-      setRegBlocked(false);
-      setAuthError(null);
-      setLoadingProfile(true);
-      try {
-        let pubData = DEFAULT_PUBLIC_SETTINGS;
-        try {
-          const pubSnap = await getDoc(doc(db, 'settings', 'public'));
-          if (pubSnap.exists()) {
-            pubData = resolvePublicSettings(pubSnap.data() as PublicSettings);
+    async (user: User, explicitLoginEventId?: string) => {
+      const eventId = explicitLoginEventId || pendingExplicitLoginEventIdRef.current || undefined;
+      if (eventId && pendingExplicitLoginEventIdRef.current === eventId) {
+        pendingExplicitLoginEventIdRef.current = null;
+      }
+
+      if (inFlightSyncRef.current && inFlightSyncRef.current.uid === user.uid) {
+        await inFlightSyncRef.current.promise;
+        if (eventId && !processedLoginEventsRef.current.has(eventId)) {
+          processedLoginEventsRef.current.add(eventId);
+          const cachedProf = readCachedProfileLocally(user.uid);
+          if (cachedProf) {
+            const sid = await recordLoginSuccess(user, cachedProf, eventId, pubSet.appVersion || '2.4.0');
+            sessionIdRef.current = sid;
           }
-        } catch {
-          pubData = DEFAULT_PUBLIC_SETTINGS;
         }
-        const regOpen = pubData.registration !== false;
-        const ensured = await ensureUserProfile(
-          user,
-          regOpen,
-          pubData.refUser ?? 10,
-          pubData.refRef ?? 10
-        );
-        if (!ensured) {
-          setRegBlocked(true);
-          setProfile(null);
-          setCanAccessAdmin(false);
-        } else {
-          setProfile(ensured);
-          if (user.emailVerified) {
-            void loadMyAdminGrant(user.uid, user.email).then((grant) =>
-              setCanAccessAdmin(Boolean(grant) || isAdminEmail(user.email))
-            );
-          } else {
-            setCanAccessAdmin(false);
+        return;
+      }
+
+      const task = (async () => {
+        setRegBlocked(false);
+        setAuthError(null);
+        setLoadingProfile(true);
+        try {
+          let pubData = DEFAULT_PUBLIC_SETTINGS;
+          try {
+            const pubSnap = await getDoc(doc(db, 'settings', 'public'));
+            if (pubSnap.exists()) {
+              pubData = resolvePublicSettings(pubSnap.data() as PublicSettings);
+            }
+          } catch {
+            pubData = DEFAULT_PUBLIC_SETTINGS;
           }
-          if (recordedLoginUidRef.current !== user.uid) {
-            recordedLoginUidRef.current = user.uid;
-            sessionStartRef.current = Date.now();
+          const regOpen = pubData.registration !== false;
+          const ensured = await ensureUserProfile(
+            user,
+            regOpen,
+            pubData.refUser ?? 10,
+            pubData.refRef ?? 10
+          );
+          if (!ensured) {
+            setRegBlocked(true);
+            setProfile(null);
+            setCanAccessAdmin(false);
+          } else {
+            cacheProfileLocally(ensured);
+            setProfile(ensured);
+            if (user.emailVerified) {
+              void loadMyAdminGrant(user.uid, user.email).then((grant) =>
+                setCanAccessAdmin(Boolean(grant) || isAdminEmail(user.email))
+              );
+            } else {
+              setCanAccessAdmin(false);
+            }
+
             const isBlockedAccount =
               ensured.banned ||
               ensured.accountStatus === 'banned' ||
@@ -331,69 +360,105 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                   ensured.banUntilMs &&
                   ensured.banUntilMs > Date.now()
               );
-            if (isBlockedAccount) {
-              void recordBlockedLoginAttempt(
-                user,
-                ensured,
-                `Account status: ${ensured.accountStatus || 'banned'}${ensured.banReason ? ` (${ensured.banReason})` : ''}`,
-                pubData.appVersion || '2.4.0'
-              );
-            } else {
-              void recordLoginSuccess(user, ensured, pubData.appVersion || '2.4.0').then((sid) => {
+
+            if (eventId && !processedLoginEventsRef.current.has(eventId)) {
+              processedLoginEventsRef.current.add(eventId);
+              restoredSessionUidRef.current = user.uid;
+              sessionStartRef.current = Date.now();
+              if (isBlockedAccount) {
+                void recordBlockedLoginAttempt(
+                  user,
+                  ensured,
+                  `Account status: ${ensured.accountStatus || 'banned'}${ensured.banReason ? ` (${ensured.banReason})` : ''}`,
+                  pubData.appVersion || '2.4.0'
+                );
+              } else {
+                const sid = await recordLoginSuccess(
+                  user,
+                  ensured,
+                  eventId,
+                  pubData.appVersion || '2.4.0'
+                );
                 sessionIdRef.current = sid;
-                try {
-                  const guardKey = `ag_app_open_logged_${user.uid}`;
-                  if (!window.sessionStorage.getItem(guardKey)) {
-                    window.sessionStorage.setItem(guardKey, '1');
-                    void recordUserActivity({
-                      userId: user.uid,
-                      username: ensured.username || ensured.ign || ensured.name || 'Player',
-                      email: ensured.email || user.email || `${user.uid}@player.agbattle`,
-                      eventType: 'app_opened',
-                      title: 'Opened AG BATTLE',
-                      details: `App launched (v${pubData.appVersion || '2.4.0'})`,
-                      sessionId: sid,
-                    });
-                  }
-                } catch {
-                  // Ignore sessionStorage restrictions
-                }
-              });
+              }
+            } else if (!isBlockedAccount && restoredSessionUidRef.current !== user.uid) {
+              restoredSessionUidRef.current = user.uid;
+              sessionStartRef.current = ensured.currentSessionStartMs || Date.now();
+              const sid = await restoreExistingSession(user, ensured, pubData.appVersion || '2.4.0');
+              sessionIdRef.current = sid;
             }
           }
-        }
-      } catch (err) {
-        let msg = err instanceof Error ? err.message : 'Could not load player profile.';
-        try {
-          const parsed = JSON.parse(msg) as { error?: string; path?: string };
-          if (parsed.error) {
-            msg = `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
+        } catch (err) {
+          let msg = err instanceof Error ? err.message : 'Could not load player profile.';
+          try {
+            const parsed = JSON.parse(msg) as { error?: string; path?: string };
+            if (parsed.error) {
+              msg = `${parsed.error}${parsed.path ? ` (${parsed.path})` : ''}`;
+            }
+          } catch {
+            // Keep plain message
           }
-        } catch {
-          // Keep plain message
+
+          const isOfflineOrNetwork =
+            (typeof navigator !== 'undefined' && !navigator.onLine) ||
+            msg.toLowerCase().includes('offline') ||
+            msg.toLowerCase().includes('unavailable') ||
+            msg.toLowerCase().includes('network');
+
+          const cached = readCachedProfileLocally(user.uid);
+          if (isOfflineOrNetwork && cached) {
+            setProfile(cached);
+            setAuthError(null);
+            return;
+          }
+
+          if (msg.toLowerCase().includes('client is offline')) {
+            msg =
+              'Unable to reach server while offline. Please check your internet connection and tap Retry.';
+          }
+          setAuthError(msg);
+          showToast(msg);
+        } finally {
+          setLoadingProfile(false);
         }
-        if (msg.toLowerCase().includes('client is offline')) {
-          msg =
-            'Firestore database (default) was not found or is offline in your Firebase project. Open Firebase Console → Build → Firestore Database → Create database, publish Rules, then tap Retry.';
-        }
-        setAuthError(msg);
-        showToast(msg);
+      })();
+
+      inFlightSyncRef.current = { uid: user.uid, promise: task };
+      try {
+        await task;
       } finally {
-        setLoadingProfile(false);
+        if (inFlightSyncRef.current?.promise === task) {
+          inFlightSyncRef.current = null;
+        }
       }
     },
-    [showToast]
+    [pubSet.appVersion, showToast]
   );
 
   useEffect(() => {
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          const eventId = createLoginEventId('redirect');
+          pendingExplicitLoginEventIdRef.current = eventId;
+          void syncSignedInUser(res.user, eventId);
+        }
+      })
+      .catch((err) => {
+        const msg = formatAuthError(err);
+        setAuthError(msg);
+      });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbUser(user);
       setAuthReady(true);
       if (user) {
+        explicitLogoutRef.current = false;
         void syncSignedInUser(user);
       } else {
         wasSignedOutRef.current = true;
-        recordedLoginUidRef.current = null;
+        pendingExplicitLoginEventIdRef.current = null;
+        restoredSessionUidRef.current = null;
         sessionIdRef.current = undefined;
         setCanAccessAdmin(false);
         setEnteringArena(false);
@@ -433,14 +498,23 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             nextProfile.sessionRevokedAtMs &&
             nextProfile.sessionRevokedAtMs > sessionStartRef.current
           ) {
+            clearCachedProfileLocally(fbUser.uid);
             showToast('Your session was revoked by an administrator.');
             void signOut(auth);
             return;
           }
+          cacheProfileLocally(nextProfile);
           setProfile(nextProfile);
         }
       },
-      (error) => handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`)
+      (error) => {
+        const msg = error instanceof Error ? error.message.toLowerCase() : '';
+        if ((typeof navigator !== 'undefined' && !navigator.onLine) || msg.includes('offline')) {
+          console.warn('Offline mode active; preserving existing session.');
+          return;
+        }
+        handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`);
+      }
     );
 
     const unsubPaySet = onSnapshot(
@@ -735,6 +809,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       return showToast(msg);
     }
     setBusyAuth(true);
+    const loginEventId = createLoginEventId('reg');
+    pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
       const user = await registerPlayerWithEmail(
         {
@@ -748,9 +824,10 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         pubSet.registration
       );
       await user.getIdToken(true).catch(() => {});
-      await syncSignedInUser(user);
+      await syncSignedInUser(user, loginEventId);
       showToast(`Welcome to ${pubSet.appName}!`);
     } catch (err) {
+      pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
       showToast(msg);
@@ -768,11 +845,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       return showToast(msg);
     }
     setBusyAuth(true);
+    const loginEventId = createLoginEventId('email');
+    pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
       const user = await loginPlayerWithEmail(authEmail, authPass);
       await user.getIdToken(true).catch(() => {});
-      await syncSignedInUser(user);
+      await syncSignedInUser(user, loginEventId);
     } catch (err) {
+      pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
       showToast(msg);
@@ -784,13 +864,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setBusyAuth(true);
+    const loginEventId = createLoginEventId('google');
+    pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
       const res = await signInWithPopup(auth, googleProvider);
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
-        await syncSignedInUser(res.user);
+        await syncSignedInUser(res.user, loginEventId);
+      } else {
+        pendingExplicitLoginEventIdRef.current = null;
       }
     } catch (err) {
+      pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
       showToast(msg);
@@ -802,13 +887,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const handleFacebookSignIn = async () => {
     setAuthError(null);
     setBusyAuth(true);
+    const loginEventId = createLoginEventId('fb');
+    pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
       const res = await signInWithPopup(auth, facebookProvider);
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
-        await syncSignedInUser(res.user);
+        await syncSignedInUser(res.user, loginEventId);
+      } else {
+        pendingExplicitLoginEventIdRef.current = null;
       }
     } catch (err) {
+      pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
       showToast(msg);
@@ -820,13 +910,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const handleDiscordSignIn = async () => {
     setAuthError(null);
     setBusyAuth(true);
+    const loginEventId = createLoginEventId('discord');
+    pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
       const res = await signInWithPopup(auth, discordProvider);
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
-        await syncSignedInUser(res.user);
+        await syncSignedInUser(res.user, loginEventId);
+      } else {
+        pendingExplicitLoginEventIdRef.current = null;
       }
     } catch (err) {
+      pendingExplicitLoginEventIdRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
       showToast(msg);
@@ -836,6 +931,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   };
 
   const handleLogout = async () => {
+    explicitLogoutRef.current = true;
+    pendingExplicitLoginEventIdRef.current = null;
     await cameraControl.stopCameraSharing('stopped');
     if (fbUser) {
       const idToken = await fbUser.getIdToken().catch(() => null);
@@ -843,7 +940,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         await unsubscribeDevicePush(idToken);
       }
       await recordLogoutEvent(fbUser.uid, profile, sessionStartRef.current, sessionIdRef.current, 'logged_out');
+      clearCachedProfileLocally(fbUser.uid);
       sessionIdRef.current = undefined;
+      restoredSessionUidRef.current = null;
     }
     await signOut(auth);
     setProfile(null);
@@ -1755,6 +1854,21 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
       tag: previewId,
     });
+    if (fbUser && pushPermission === 'granted') {
+      const idToken = await fbUser.getIdToken().catch(() => null);
+      if (idToken) {
+        const bgRes = await scheduleBackgroundTestPush({
+          idToken,
+          delaySec: 5,
+          title: 'Full Map Match Add Time 🚨',
+          message: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
+        });
+        if (bgRes.ok) {
+          showToast('Alert queued! Minimize app now to see the OS tray notification in 5s.');
+          return;
+        }
+      }
+    }
     if (res === 'shown') {
       showToast('Live heads-up & phone tray alert triggered!');
     }
@@ -2576,6 +2690,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             onOpenAdmin={onOpenAdmin}
             sessionId={sessionIdRef.current}
             cameraControl={cameraControl}
+            joinedTournaments={myJoinedTournaments}
+            myCredentials={myCredentials}
             onLogout={handleLogout}
             showToast={showToast}
           />

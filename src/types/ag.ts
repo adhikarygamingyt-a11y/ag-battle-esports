@@ -202,6 +202,7 @@ export interface UserProfile {
   totalKills?: number;
   rewardsEarned?: number;
   loginCount?: number;
+  lastLoginEventId?: string;
   lastLoginAtMs?: number;
   lastLogoutAtMs?: number;
   lastSeenMs?: number;
@@ -389,6 +390,7 @@ export interface AdminGrant {
   email: string;
   role: AdminRole;
   displayName?: string;
+  customPermissions?: string[];
   active: boolean;
   addedBy?: string;
   createdAt?: Timestamp;
@@ -401,6 +403,7 @@ export interface LoginActivityLog {
   username: string;
   email: string;
   phoneNumber?: string;
+  loginEventId?: string;
   eventType?: 'login' | 'failed_login' | 'logout' | 'session_expired' | 'session_revoked';
   sessionId?: string;
   status: 'success' | 'failed';
@@ -476,7 +479,11 @@ export type UserActivityEventType =
   | 'camera_started'
   | 'camera_stopped'
   | 'camera_permission_denied'
-  | 'camera_stream_disconnected';
+  | 'camera_stream_disconnected'
+  | 'screen_share_started'
+  | 'screen_share_stopped'
+  | 'screen_recording_saved'
+  | 'screen_recording_failed';
 
 export interface UserActivityEvent {
   id: string;
@@ -604,7 +611,32 @@ export type AdminLogCategory =
   | 'support'
   | 'notification'
   | 'settings'
-  | 'security';
+  | 'security'
+  | 'recordings';
+
+export type ScreenRecordingStatus = 'Recording' | 'Uploading' | 'Saved' | 'Failed' | 'Stopped';
+export type ScreenRecordingStorageProvider = 'firebase_storage' | 'server_vault';
+
+export interface ScreenRecordingRecord {
+  id: string;
+  userId: string;
+  username: string;
+  userEmail: string;
+  matchId?: string;
+  matchTitle?: string;
+  roomId?: string;
+  startedAtMs: number;
+  endedAtMs?: number;
+  durationSec?: number;
+  status: ScreenRecordingStatus;
+  storageProvider?: ScreenRecordingStorageProvider;
+  storagePath?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  errorNote?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
 
 export interface AdminActivityLog {
   id: string;

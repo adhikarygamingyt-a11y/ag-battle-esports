@@ -49,6 +49,7 @@ export type AdminTab =
   | 'monitor'
   | 'logins'
   | 'camera'
+  | 'recordings'
   | 'coins'
   | 'support'
   | 'push'

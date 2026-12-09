@@ -7,6 +7,7 @@ import {
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -26,6 +27,7 @@ import {
   Download,
   ExternalLink,
   FileText,
+  Film,
   Headphones,
   Image as ImageIcon,
   LayoutDashboard,
@@ -47,6 +49,7 @@ import { AdminBannerManager } from '../components/AdminBannerManager';
 import { AdminCameraPreviewPanel } from '../components/AdminCameraPreviewPanel';
 import { AdminCustomizer } from '../components/AdminCustomizer';
 import { AdminDashboard, AdminTab } from '../components/AdminDashboard';
+import { AdminScreenRecordingsPanel } from '../components/AdminScreenRecordingsPanel';
 import {
   AdminActivityLogsView,
   AdminRolesView,
@@ -75,6 +78,7 @@ import {
   AdminActorMeta,
   adminAdjustUserCoins,
   adminCancelTournamentWithRefunds,
+  adminClearForcePasswordReset,
   adminInitiatePasswordReset,
   adminModerateUser,
   adminRevokeUserSessions,
@@ -85,6 +89,7 @@ import {
   exportTransactionsCsv,
   hasAdminPermission,
   loadMyAdminGrant,
+  reconcileUserLoginCounts,
   refundApprovedPayment,
   ROLE_LABELS,
   sanitizeUserForAdmin,
@@ -127,6 +132,7 @@ import {
   PaymentRequest,
   PaymentSettings,
   PublicSettings,
+  ScreenRecordingRecord,
   SupportTicket,
   TOURNAMENT_MODES,
   Tournament,
@@ -176,6 +182,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [adminLogs, setAdminLogs] = useState<AdminActivityLog[]>([]);
   const [adminsList, setAdminsList] = useState<AdminGrant[]>([]);
+  const [screenRecordings, setScreenRecordings] = useState<ScreenRecordingRecord[]>([]);
 
   const [slotsByTournament, setSlotsByTournament] = useState<Record<string, TournamentSlot[]>>({});
   const [credsByTournament, setCredsByTournament] = useState<Record<string, TournamentCredentials>>({});
@@ -556,6 +563,22 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       (error) => handleFirestoreError(error, OperationType.LIST, 'userActivityLogs')
     );
 
+    const canViewRecordings = hasAdminPermission(adminGrant, 'recordings_view');
+    const unsubScreenRecordings = canViewRecordings
+      ? onSnapshot(
+          query(collection(db, 'screenRecordings'), orderBy('startedAtMs', 'desc'), limit(150)),
+          (snap) => {
+            setScreenRecordings(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<ScreenRecordingRecord, 'id'>),
+              }))
+            );
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'screenRecordings')
+        )
+      : () => {};
+
     return () => {
       unsubPaySet();
       unsubBanners();
@@ -573,8 +596,9 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       unsubAdmins();
       unsubSessions();
       unsubUserActivity();
+      unsubScreenRecordings();
     };
-  }, [authReady, authorizedAdmin]);
+  }, [authReady, authorizedAdmin, adminGrant]);
 
   // Listen to each tournament's slots & private credentials for admin management
   useEffect(() => {
@@ -688,6 +712,15 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         },
         actorMeta
       );
+      if (newInitialStatus === 'open' || newInitialStatus === 'upcoming') {
+        void dispatchAdminPushQuietly({
+          title: `New Tournament: ${newTitle.trim()} 🎮`,
+          message: `${newMode} (${newMatchType}) · Map: ${newMap.trim() || 'Bermuda'} · Prize ${newPrize} 𝐀𝐆 · Entry ${newFee} 𝐀𝐆. Join now!`,
+          category: 'tournament',
+          targetType: 'all',
+          url: '/?dest=home',
+        });
+      }
       setNewTitle('');
       setNewRules('');
       setNewCardImage('');
@@ -732,6 +765,19 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         },
         actorMeta
       );
+      if (t.status !== 'ongoing' && draft.status === 'ongoing') {
+        const participantIds = Array.from(
+          new Set((slotsByTournament[t.id] || []).map((s) => s.userId).filter(Boolean))
+        );
+        void dispatchAdminPushQuietly({
+          title: `${draft.title} is LIVE Now 🔥`,
+          message: `Match has started! Open AG BATTLE right now to check Room Details & Fair-Play screen sharing.`,
+          category: 'tournament',
+          targetType: participantIds.length > 0 ? 'users' : 'all',
+          targetUserIds: participantIds.length > 0 ? participantIds : undefined,
+          url: '/?dest=contests',
+        });
+      }
       showToast('Tournament updated');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update tournament');
@@ -1045,10 +1091,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     action: 'send_reset_email' | 'force_reset_next_login' | 'clear_force_reset'
   ) => {
     if (action === 'clear_force_reset') {
-      await updateDoc(doc(db, 'users', targetUser.uid), {
-        forcePasswordReset: false,
-        updatedAt: serverTimestamp(),
-      });
+      await adminClearForcePasswordReset(targetUser, actorMeta);
       showToast(`Cleared forced password reset for ${targetUser.ign}`);
       return;
     }
@@ -1318,6 +1361,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     (p) => p.cameraSessionActive && p.cameraSharingStatus === 'Sharing Active'
   ).length;
 
+  const activeRecordingsCount = screenRecordings.filter((r) => r.status === 'Recording').length;
+
   const allNavItems: {
     id: AdminTab;
     label: string;
@@ -1327,14 +1372,21 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   }[] = [
     { id: 'dash', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" />, perm: 'dashboard' },
     { id: 'users', label: 'User Management', icon: <Users className="w-4 h-4 shrink-0" />, perm: 'users_view' },
-    { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'users_view' },
-    { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'users_view' },
+    { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'sessions_view' },
+    { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'logins_view' },
     {
       id: 'camera',
       label: 'Camera & Screen',
       icon: <Camera className="w-4 h-4 shrink-0" />,
       badge: activeCameraUsersCount,
-      perm: 'users_view',
+      perm: 'screen_share_view',
+    },
+    {
+      id: 'recordings',
+      label: 'Screen Recording History',
+      icon: <Film className="w-4 h-4 shrink-0" />,
+      badge: activeRecordingsCount || screenRecordings.length,
+      perm: 'recordings_view',
     },
     { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
     { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
@@ -1367,7 +1419,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
   ];
 
-  const navItems = allNavItems.filter((item) => hasAdminPermission(actorMeta.role, item.perm));
+  const navItems = allNavItems.filter((item) => hasAdminPermission(adminGrant, item.perm));
   const activeNavTitle = navItems.find((n) => n.id === atab)?.label || 'Dashboard';
 
   return (
@@ -2543,8 +2595,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           <AdminUsersPanel
             players={players}
             joinedUserIds={joinedUserIds}
-            canModerate={hasAdminPermission(actorMeta.role, 'users_moderate')}
-            canManageCoins={hasAdminPermission(actorMeta.role, 'coins')}
+            canModerate={hasAdminPermission(adminGrant, 'users_moderate')}
+            canManageCoins={hasAdminPermission(adminGrant, 'coins')}
             actorEmail={actorMeta.email}
             onInspectUser={(u, initialTab = 'overview') =>
               setInspectedUserState({ uid: u.uid, tab: initialTab })
@@ -2561,12 +2613,22 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             userActivityLogs={userActivityLogs}
             onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'sessions' })}
             onRevokeSessions={handleRevokeSessions}
-            onOpenCameraPreview={() => setAtab('camera')}
+            onOpenCameraPreview={
+              hasAdminPermission(adminGrant, 'screen_share_view')
+                ? () => setAtab('camera')
+                : undefined
+            }
           />
         )}
 
         {/* LOGIN & DEVICE ACTIVITY TAB */}
-        {atab === 'logins' && <LoginActivityView loginLogs={loginLogs} />}
+        {atab === 'logins' && (
+          <LoginActivityView
+            loginLogs={loginLogs}
+            onReconcileLoginCounts={() => reconcileUserLoginCounts(players, actorMeta)}
+            showToast={showToast}
+          />
+        )}
 
         {/* VOLUNTARY LIVE CAMERA PREVIEW TAB */}
         {atab === 'camera' && (
@@ -2574,6 +2636,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             fbUser={fbUser}
             players={players}
             onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'overview' })}
+            showToast={showToast}
+          />
+        )}
+
+        {/* SCREEN RECORDING HISTORY TAB */}
+        {atab === 'recordings' && (
+          <AdminScreenRecordingsPanel
+            recordings={screenRecordings}
+            canDelete={hasAdminPermission(adminGrant, 'recordings_delete')}
+            actor={actorMeta}
+            requestReauth={requestReauth}
             showToast={showToast}
           />
         )}
@@ -2601,8 +2674,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             notifications={notifications}
             actor={actorMeta}
             canDelete={
-              hasAdminPermission(actorMeta.role, 'support') ||
-              hasAdminPermission(actorMeta.role, 'settings')
+              hasAdminPermission(adminGrant, 'support') ||
+              hasAdminPermission(adminGrant, 'settings')
             }
             showToast={showToast}
           />
@@ -2931,8 +3004,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           supportTickets={supportTickets}
           banLogs={banLogs}
           adminLogs={adminLogs}
-          canModerate={hasAdminPermission(actorMeta.role, 'users_moderate')}
-          canManageCoins={hasAdminPermission(actorMeta.role, 'coins')}
+          canModerate={hasAdminPermission(adminGrant, 'users_moderate')}
+          canManageCoins={hasAdminPermission(adminGrant, 'coins')}
           actorEmail={actorMeta.email}
           onClose={() => setInspectedUserState(null)}
           onAdjustCoins={handleAdminCoinAdjust}

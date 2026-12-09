@@ -25,7 +25,10 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { auth, DEFAULT_LOGO_URL, googleProvider, isOwnerEmail } from '../firebase';
 import {
+  ADMIN_PERMISSION_LABELS,
   AdminActorMeta,
+  AdminPermission,
+  ALL_ADMIN_PERMISSIONS,
   addTicketInternalNote,
   adminUpdateSupportTicket,
   deleteAppNotification,
@@ -36,6 +39,7 @@ import {
   removeAdminGrant,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
+  ROLE_PERMISSIONS,
   sendTargetedNotification,
   upsertAdminGrant,
 } from '../services/adminManagementService';
@@ -68,10 +72,19 @@ import { formatFirestoreTime, formatRelativeTimeAgo } from '../utils/imageUtils'
 
 /* ==================== 1. LOGIN & ACTIVITY TRACKING VIEW ==================== */
 
-export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[] }) {
+export function LoginActivityView({
+  loginLogs,
+  onReconcileLoginCounts,
+  showToast,
+}: {
+  loginLogs: LoginActivityLog[];
+  onReconcileLoginCounts?: () => Promise<{ scanned: number; updated: number }>;
+  showToast?: (msg: string) => void;
+}) {
   const [dateFilter, setDateFilter] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'success' | 'failed' | 'suspicious'>('all');
+  const [reconciling, setReconciling] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -112,14 +125,42 @@ export function LoginActivityView({ loginLogs }: { loginLogs: LoginActivityLog[]
     });
   }, [loginLogs, statusFilter, dateFilter, userSearch]);
 
+  const handleReconcile = async () => {
+    if (!onReconcileLoginCounts) return;
+    setReconciling(true);
+    try {
+      const res = await onReconcileLoginCounts();
+      showToast?.(
+        res.updated > 0
+          ? `Verified ${res.scanned} login logs and fixed ${res.updated} user count(s).`
+          : `All user login counts already match ${res.scanned} verified login logs.`
+      );
+    } finally {
+      setReconciling(false);
+    }
+  };
+
   return (
     <main className="space-y-4">
       <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
-        <div>
-          <h2 className="text-base font-extrabold text-white">User Login &amp; Device Activity</h2>
-          <p className="text-xs text-[#94a3b8]">
-            Monitor login &amp; logout timestamps, auth method, phone/email, IP address, country/state/city/ISP, device model, browser/WebView, and multi-device alerts.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-white">User Login &amp; Device Activity</h2>
+            <p className="text-xs text-[#94a3b8]">
+              Monitor verified login &amp; logout events, auth method, phone/email, IP/geo, device model, and multi-device alerts.
+            </p>
+          </div>
+          {onReconcileLoginCounts ? (
+            <button
+              type="button"
+              disabled={reconciling}
+              onClick={() => void handleReconcile()}
+              className="ag-btn sm ghost shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{reconciling ? 'Verifying...' : 'Verify & Repair Login Counts'}</span>
+            </button>
+          ) : null}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1357,6 +1398,10 @@ export function AdminRolesView({
   const [emailInput, setEmailInput] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [role, setRole] = useState<AdminRole>('tournament_manager');
+  const [useCustomPerms, setUseCustomPerms] = useState(false);
+  const [selectedPerms, setSelectedPerms] = useState<AdminPermission[]>(
+    ROLE_PERMISSIONS.tournament_manager
+  );
 
   const handlePickPlayer = (uid: string) => {
     setUidInput(uid);
@@ -1365,6 +1410,24 @@ export function AdminRolesView({
       setEmailInput(p.email);
       setDisplayName(p.name || p.ign);
     }
+    const existingAdmin = admins.find((a) => a.id === uid);
+    if (existingAdmin) {
+      const r = existingAdmin.role || 'admin';
+      setRole(r);
+      if (Array.isArray(existingAdmin.customPermissions) && existingAdmin.customPermissions.length > 0) {
+        setUseCustomPerms(true);
+        setSelectedPerms(existingAdmin.customPermissions as AdminPermission[]);
+      } else {
+        setUseCustomPerms(false);
+        setSelectedPerms(ROLE_PERMISSIONS[r] || []);
+      }
+    }
+  };
+
+  const togglePerm = (perm: AdminPermission) => {
+    setSelectedPerms((prev) =>
+      prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
+    );
   };
 
   const handleSaveAdmin = (e: React.FormEvent) => {
@@ -1374,12 +1437,20 @@ export function AdminRolesView({
     }
     requestReauth(`Assign ${ROLE_LABELS[role]} role to ${emailInput}`, async () => {
       await upsertAdminGrant(
-        { uid: uidInput, email: emailInput, role, displayName, active: true },
+        {
+          uid: uidInput,
+          email: emailInput,
+          role,
+          displayName,
+          active: true,
+          customPermissions: useCustomPerms ? selectedPerms : undefined,
+        },
         actor
       );
       setUidInput('');
       setEmailInput('');
       setDisplayName('');
+      setUseCustomPerms(false);
       showToast('Administrator role updated');
     });
   };
@@ -1473,7 +1544,13 @@ export function AdminRolesView({
             <select
               className="ag-input"
               value={role}
-              onChange={(e) => setRole(e.target.value as AdminRole)}
+              onChange={(e) => {
+                const nextRole = e.target.value as AdminRole;
+                setRole(nextRole);
+                if (!useCustomPerms) {
+                  setSelectedPerms(ROLE_PERMISSIONS[nextRole] || []);
+                }
+              }}
             >
               {(Object.keys(ROLE_LABELS) as AdminRole[])
                 .filter((r) => r !== 'owner' || (isOwnerEmail(actor.email) && isOwnerEmail(emailInput)))
@@ -1484,6 +1561,41 @@ export function AdminRolesView({
                 ))}
             </select>
           </div>
+        </div>
+        <div className="rounded-xl border border-[#1a2b54] bg-[#070e22] p-3 space-y-2">
+          <label className="flex items-center gap-2 text-xs font-bold text-[#cbd5e1] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={useCustomPerms}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                setUseCustomPerms(enabled);
+                if (enabled && selectedPerms.length === 0) {
+                  setSelectedPerms(ROLE_PERMISSIONS[role] || []);
+                }
+              }}
+              className="accent-[#38bdf8]"
+            />
+            <span>Customize granular panel permissions (overrides default role preset)</span>
+          </label>
+          {useCustomPerms ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
+              {ALL_ADMIN_PERMISSIONS.filter((perm) => perm !== 'rbac' || actor.role === 'owner' || role === 'super_admin').map((perm) => (
+                <label
+                  key={perm}
+                  className="flex items-center gap-2 rounded-lg border border-[#1d315c] bg-[#0b1530] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedPerms.includes(perm)}
+                    onChange={() => togglePerm(perm)}
+                    className="accent-[#38bdf8]"
+                  />
+                  <span>{ADMIN_PERMISSION_LABELS[perm]}</span>
+                </label>
+              ))}
+            </div>
+          ) : null}
         </div>
         <button type="submit" className="ag-btn sm">
           Save Administrator Role
@@ -1619,6 +1731,8 @@ export function AdminActivityLogsView({
             <option value="ban">Bans &amp; Suspensions</option>
             <option value="tournament">Tournaments</option>
             <option value="payment">Payments &amp; Refunds</option>
+            <option value="recordings">Screen Recordings</option>
+            <option value="security">Security &amp; Login Audits</option>
             <option value="support">Support Tickets</option>
             <option value="notification">Push Notifications</option>
             <option value="rbac">Admin Roles</option>

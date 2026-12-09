@@ -209,6 +209,7 @@
         "coinExpiresAtMs": { "type": "number" },
         "lastRewardLogId": { "type": "string", "maxLength": 128 },
         "lastWithdrawalId": { "type": "string", "maxLength": 128 },
+        "lastLoginEventId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -377,6 +378,7 @@
         "role": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
         "displayName": { "type": "string", "maxLength": 80 },
         "active": { "type": "boolean" },
+        "customPermissions": { "type": "array" },
         "addedBy": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -428,6 +430,7 @@
         "email": { "type": "string", "minLength": 3, "maxLength": 120 },
         "phoneNumber": { "type": "string", "maxLength": 20 },
         "eventType": { "type": "string", "enum": ["login", "failed_login", "logout", "session_expired", "session_revoked"] },
+        "loginEventId": { "type": "string", "maxLength": 128 },
         "sessionId": { "type": "string", "maxLength": 128 },
         "status": { "type": "string", "enum": ["success", "failed"] },
         "method": { "type": "string", "enum": ["google", "email", "phone", "facebook", "discord"] },
@@ -499,7 +502,8 @@
             "wallet_deposit", "withdrawal_requested", "coins_received", "coins_spent",
             "coin_expired", "profile_updated", "settings_changed", "password_reset_requested",
             "password_changed", "account_deactivated", "account_deleted", "account_restored",
-            "camera_started", "camera_stopped", "camera_permission_denied", "camera_stream_disconnected"
+            "camera_started", "camera_stopped", "camera_permission_denied", "camera_stream_disconnected",
+            "screen_share_started", "screen_share_stopped", "screen_recording_saved", "screen_recording_failed"
           ]
         },
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
@@ -609,7 +613,7 @@
       "type": "object",
       "properties": {
         "action": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "category": { "type": "string", "enum": ["user", "coin", "ban", "tournament", "payment", "reward", "rbac", "support", "notification", "settings", "security"] },
+        "category": { "type": "string", "enum": ["user", "coin", "ban", "tournament", "payment", "reward", "rbac", "support", "notification", "settings", "security", "recordings"] },
         "targetType": { "type": "string", "minLength": 1, "maxLength": 40 },
         "targetId": { "type": "string", "maxLength": 128 },
         "targetLabel": { "type": "string", "maxLength": 120 },
@@ -620,6 +624,51 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["action", "category", "targetType", "targetId", "targetLabel", "details", "adminId", "adminEmail", "adminRole", "createdAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Persisted Web Push endpoint subscription bound to an authenticated player device.",
+      "type": "object",
+      "properties": {
+        "endpointHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "endpoint": { "type": "string", "minLength": 16, "maxLength": 2048 },
+        "p256dh": { "type": "string", "minLength": 16, "maxLength": 512 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 256 },
+        "active": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "participant": { "type": "boolean" },
+        "importanceNotice": { "type": "boolean" },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["endpointHash", "uid", "endpoint", "p256dh", "auth", "active", "verified", "participant", "importanceNotice", "updatedAtMs", "updatedAt"]
+    },
+    "ScreenRecording": {
+      "title": "ScreenRecording",
+      "description": "Fair-play player screen recording metadata linked to encrypted cloud vault or Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "userEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "matchId": { "type": "string", "maxLength": 80 },
+        "matchTitle": { "type": "string", "maxLength": 100 },
+        "roomId": { "type": "string", "maxLength": 60 },
+        "startedAtMs": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "status": { "type": "string", "enum": ["Recording", "Uploading", "Saved", "Failed", "Stopped"] },
+        "storageProvider": { "type": "string", "enum": ["firebase_storage", "server_vault"] },
+        "storagePath": { "type": "string", "maxLength": 300 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "errorNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "username", "userEmail", "startedAtMs", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -646,6 +695,8 @@
     "/supportTickets/{ticketId}": { "schema": { "$ref": "#/entities/SupportTicket" }, "description": "Player support tickets and cheat/fraud reports." },
     "/supportTickets/{ticketId}/internalNotes/{noteId}": { "schema": { "$ref": "#/entities/SupportInternalNote" }, "description": "Admin-only internal investigation notes on tickets." },
     "/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Targeted or broadcast notifications for players." },
-    "/adminLogs/{logId}": { "schema": { "$ref": "#/entities/AdminActivityLog" }, "description": "Immutable admin audit log trail." }
+    "/pushSubscriptions/{subId}": { "schema": { "$ref": "#/entities/PushSubscription" }, "description": "Persisted Web Push endpoint subscriptions for closed-app mobile OS tray delivery." },
+    "/adminLogs/{logId}": { "schema": { "$ref": "#/entities/AdminActivityLog" }, "description": "Immutable admin audit log trail." },
+    "/screenRecordings/{recId}": { "schema": { "$ref": "#/entities/ScreenRecording" }, "description": "Fair-play player screen recording metadata and storage pointers." }
   }
 }

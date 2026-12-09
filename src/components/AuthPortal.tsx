@@ -245,27 +245,42 @@ export function AuthPortal({
             </div>
 
             {authError ? (
-              <div className="mb-4 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200">
-                {authError}
+              <div className="mb-4 rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-200 space-y-2">
+                <p>{authError}</p>
+                {typeof window !== 'undefined' &&
+                (authError.toLowerCase().includes('popup') ||
+                  authError.toLowerCase().includes('domain') ||
+                  authError.toLowerCase().includes('frame')) ? (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center rounded-lg bg-[#1ea1ff] hover:bg-[#0d82f0] px-3 py-1.5 text-[11px] font-bold text-white transition-colors"
+                  >
+                    Open App in New Browser Tab
+                  </a>
+                ) : null}
               </div>
             ) : null}
 
             {/* Primary Official Google Account Sign-In */}
-            <div className="mb-5 space-y-2">
-              <GoogleSignInButton
-                label={showReg ? 'Sign up with Google' : 'Sign in with Google'}
-                loading={busyAuth}
-                onClick={onGoogleSignIn}
-              />
-              <p className="text-[11px] text-center text-[#94a3b8]">
-                Sign in with your Google account for instant arena access &amp; Gmail support
-              </p>
-            </div>
+            {pubSet.google !== false ? (
+              <div className="mb-5 space-y-2">
+                <GoogleSignInButton
+                  label={showReg ? 'Sign up with Google' : 'Sign in with Google'}
+                  loading={busyAuth}
+                  onClick={onGoogleSignIn}
+                />
+                <p className="text-[11px] text-center text-[#94a3b8]">
+                  Sign in with your Google account for instant arena access &amp; Gmail support
+                </p>
+              </div>
+            ) : null}
 
             <div className="flex items-center gap-3 mb-5">
               <div className="h-px flex-1 bg-[#1b2d56]" />
               <span className="text-[11px] font-bold text-[#94a3b8] tracking-widest uppercase">
-                Or continue with email
+                {pubSet.google !== false ? 'Or continue with email' : 'Sign in with email'}
               </span>
               <div className="h-px flex-1 bg-[#1b2d56]" />
             </div>

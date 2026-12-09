@@ -15,7 +15,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  increment,
   query,
   runTransaction,
   serverTimestamp,
@@ -1245,6 +1247,8 @@ export function formatAuthError(err: unknown): string {
       return 'An account already exists with this email using a different sign-in provider.';
     case 'auth/popup-closed-by-user':
       return 'Sign-in window was closed before completing.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled by an administrator.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
     default:
@@ -1340,6 +1344,42 @@ export function ensureUserProfile(
   return run;
 }
 
+const cachedProfileKey = (uid: string) => `ag_cached_profile_${uid}`;
+
+export function cacheProfileLocally(profile: UserProfile): void {
+  if (!profile?.uid) return;
+  try {
+    localStorage.setItem(cachedProfileKey(profile.uid), JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readCachedProfileLocally(uid: string): UserProfile | null {
+  if (!uid) return null;
+  try {
+    const raw = localStorage.getItem(cachedProfileKey(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfile;
+    return parsed && parsed.uid === uid ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCachedProfileLocally(uid?: string | null): void {
+  if (!uid) return;
+  try {
+    localStorage.removeItem(cachedProfileKey(uid));
+  } catch {
+    // Ignore
+  }
+}
+
+export function createLoginEventId(prefix = 'le'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 async function ensureUserProfileInternal(
   fbUser: User,
   registrationOpen: boolean,
@@ -1356,12 +1396,24 @@ async function ensureUserProfileInternal(
   try {
     snap = await getDoc(userRef);
   } catch (error) {
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    const isOfflineErr =
+      (typeof navigator !== 'undefined' && !navigator.onLine) ||
+      msg.includes('offline') ||
+      msg.includes('unavailable') ||
+      msg.includes('network');
+    if (isOfflineErr) {
+      const cached = readCachedProfileLocally(fbUser.uid);
+      if (cached) {
+        return cached;
+      }
+    }
     handleFirestoreError(error, OperationType.GET, userPath);
   }
 
   if (snap.exists()) {
     const existing = snap.data() as Partial<UserProfile>;
-    const repairPayload = buildUserRepairPayload(existing, fbUser);
+    const repairPayload = buildUserRepairPayload(existing, fbUser.uid, fbUser);
     if (repairPayload) {
       await updateDoc(userRef, {
         ...repairPayload,
@@ -1543,19 +1595,20 @@ export async function updateFullUserProfile(
   const cleanFirst = payload.firstName.trim().slice(0, 40);
   const cleanLast = payload.lastName.trim().slice(0, 40);
   const fullName = (`${cleanFirst} ${cleanLast}`.trim() || payload.ign.trim() || 'Player').slice(0, 80);
-  const cleanIgn = payload.ign.trim().slice(0, 60);
+  const cleanIgn = payload.ign.trim().slice(0, 60) || fullName.slice(0, 60) || 'Player';
   const cleanMobile = payload.mobile.trim().slice(0, 20);
+  const profilePatch = {
+    name: fullName,
+    firstName: cleanFirst,
+    lastName: cleanLast,
+    mobile: cleanMobile,
+    registeredPhone: cleanMobile,
+    ign: cleanIgn,
+    ffuid: payload.ffuid.trim().slice(0, 20),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      name: fullName,
-      firstName: cleanFirst,
-      lastName: cleanLast,
-      mobile: cleanMobile,
-      registeredPhone: cleanMobile,
-      ign: cleanIgn,
-      ffuid: payload.ffuid.trim().slice(0, 20),
-      updatedAt: serverTimestamp(),
-    });
+    await runWithUserRepair(uid, () => updateDoc(doc(db, 'users', uid), profilePatch));
     await updateDoc(doc(db, 'leaderboard', uid), {
       ign: cleanIgn,
       updatedAt: serverTimestamp(),
@@ -1576,10 +1629,11 @@ export async function updateFullUserProfile(
 export async function updateImportanceNotice(uid: string, enabled: boolean): Promise<void> {
   const path = `users/${uid}`;
   try {
-    await updateDoc(doc(db, 'users', uid), {
-      importanceNotice: enabled,
+    const patch = {
+      importanceNotice: Boolean(enabled),
       updatedAt: serverTimestamp(),
-    });
+    };
+    await runWithUserRepair(uid, () => updateDoc(doc(db, 'users', uid), patch));
     void recordUserActivity({
       userId: uid,
       username: auth.currentUser?.displayName || 'Player',
@@ -1698,30 +1752,32 @@ export async function applyReferralCode(
     const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
     const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
 
-    const batch = writeBatch(db);
-    const userUpdate: Record<string, unknown> = {
-      refBy: code,
-      coins: baseCoins + refUserBonus,
-      updatedAt: serverTimestamp(),
-    };
-    if (expired) {
-      userUpdate.winningCoins = 0;
-      userUpdate.watchCoins = 0;
-    }
-    if (refUserBonus > 0) {
-      userUpdate.coinClaimedAtMs = nowMs;
-      userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
-    }
-    batch.update(doc(db, 'users', user.uid), userUpdate);
-    batch.set(doc(db, 'referralClaims', user.uid), {
-      claimerUid: user.uid,
-      ownerUid: data.ownerUid,
-      code,
-      referrerBonus: refOwnerBonus,
-      claimedByReferrer: false,
-      createdAt: serverTimestamp(),
+    await runWithUserRepair(user.uid, async () => {
+      const batch = writeBatch(db);
+      const userUpdate: Record<string, unknown> = {
+        refBy: code,
+        coins: baseCoins + refUserBonus,
+        updatedAt: serverTimestamp(),
+      };
+      if (expired) {
+        userUpdate.winningCoins = 0;
+        userUpdate.watchCoins = 0;
+      }
+      if (refUserBonus > 0) {
+        userUpdate.coinClaimedAtMs = nowMs;
+        userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+      }
+      batch.update(doc(db, 'users', user.uid), userUpdate);
+      batch.set(doc(db, 'referralClaims', user.uid), {
+        claimerUid: user.uid,
+        ownerUid: data.ownerUid,
+        code,
+        referrerBonus: refOwnerBonus,
+        claimedByReferrer: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
     });
-    await batch.commit();
     return 'ok';
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `referralCodes/${code}`);
@@ -1741,25 +1797,27 @@ export async function claimReferralBonus(
     const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
     const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
 
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'referralClaims', claim.id), {
-      claimedByReferrer: true,
+    await runWithUserRepair(user.uid, async () => {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'referralClaims', claim.id), {
+        claimedByReferrer: true,
+      });
+      const userUpdate: Record<string, unknown> = {
+        coins: baseCoins + refOwnerBonus,
+        lastRefClaimId: claim.id,
+        updatedAt: serverTimestamp(),
+      };
+      if (expired) {
+        userUpdate.winningCoins = 0;
+        userUpdate.watchCoins = 0;
+      }
+      if (refOwnerBonus > 0) {
+        userUpdate.coinClaimedAtMs = nowMs;
+        userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+      }
+      batch.update(doc(db, 'users', user.uid), userUpdate);
+      await batch.commit();
     });
-    const userUpdate: Record<string, unknown> = {
-      coins: baseCoins + refOwnerBonus,
-      lastRefClaimId: claim.id,
-      updatedAt: serverTimestamp(),
-    };
-    if (expired) {
-      userUpdate.winningCoins = 0;
-      userUpdate.watchCoins = 0;
-    }
-    if (refOwnerBonus > 0) {
-      userUpdate.coinClaimedAtMs = nowMs;
-      userUpdate.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
-    }
-    batch.update(doc(db, 'users', user.uid), userUpdate);
-    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `referralClaims/${claim.id}`);
   }
@@ -1769,14 +1827,17 @@ export async function claimReferralBonus(
 
 function buildUserRepairPayload(
   existing: Partial<UserProfile>,
+  targetUid: string,
   fbUser: User | null
 ): Record<string, unknown> | null {
   const repair: Record<string, unknown> = {};
-  const uid = fbUser?.uid || existing.uid || '';
+  const uid = targetUid || (typeof existing.uid === 'string' ? existing.uid : '') || fbUser?.uid || '';
+  const matchingFbUser = fbUser && (!uid || fbUser.uid === uid) ? fbUser : null;
   const fallbackName = (
     (typeof existing.name === 'string' ? existing.name : '') ||
-    fbUser?.displayName ||
-    fbUser?.email?.split('@')[0] ||
+    (typeof existing.ign === 'string' ? existing.ign : '') ||
+    matchingFbUser?.displayName ||
+    matchingFbUser?.email?.split('@')[0] ||
     'Player'
   )
     .trim()
@@ -1800,7 +1861,7 @@ function buildUserRepairPayload(
     existing.email.length > 120
   ) {
     repair.email =
-      (fbUser?.email || '').trim().slice(0, 120) || `${uid}@player.agbattle`;
+      (matchingFbUser?.email || '').trim().slice(0, 120) || `${uid || 'user'}@player.agbattle`;
   }
   if (
     typeof existing.coins !== 'number' ||
@@ -1854,6 +1915,12 @@ function buildUserRepairPayload(
     ['playTaskClaimDate', 16],
     ['lastRewardLogId', 128],
     ['lastWithdrawalId', 128],
+    ['lastLoginEventId', 128],
+    ['currentSessionId', 128],
+    ['suspiciousReason', 240],
+    ['cameraConsentPurpose', 100],
+    ['banReason', 300],
+    ['bannedBy', 120],
     ['deviceType', 40],
     ['deviceModel', 60],
     ['osName', 40],
@@ -1883,6 +1950,19 @@ function buildUserRepairPayload(
     ['tournamentsWon', 100000],
     ['totalKills', 1000000],
     ['rewardsEarned', 10000000],
+    ['loginCount', 10000000],
+    ['lastLoginAtMs', 9999999999999],
+    ['lastLogoutAtMs', 9999999999999],
+    ['lastSeenMs', 9999999999999],
+    ['lastActiveAtMs', 9999999999999],
+    ['currentSessionStartMs', 9999999999999],
+    ['banUntilMs', 9999999999999],
+    ['sessionRevokedAtMs', 9999999999999],
+    ['passwordResetRequestedAtMs', 9999999999999],
+    ['deactivatedAtMs', 9999999999999],
+    ['deletedAtMs', 9999999999999],
+    ['cameraLastActiveAtMs', 9999999999999],
+    ['cameraLastConnectedAtMs', 9999999999999],
     ['dailyStreak', 365],
     ['spinsUsedToday', 50],
     ['adsWatchedToday', 100],
@@ -1906,11 +1986,43 @@ function buildUserRepairPayload(
   if ('spinDoubleActive' in existing && typeof existing.spinDoubleActive !== 'boolean') {
     repair.spinDoubleActive = false;
   }
+  if ('verified' in existing && typeof existing.verified !== 'boolean') {
+    repair.verified = Boolean(matchingFbUser?.emailVerified);
+  }
+  if ('forcePasswordReset' in existing && typeof existing.forcePasswordReset !== 'boolean') {
+    repair.forcePasswordReset = false;
+  }
+  if ('suspiciousFlag' in existing && typeof existing.suspiciousFlag !== 'boolean') {
+    repair.suspiciousFlag = false;
+  }
+  if ('cameraConsentGranted' in existing && typeof existing.cameraConsentGranted !== 'boolean') {
+    repair.cameraConsentGranted = false;
+  }
+  if ('cameraSharingEnabled' in existing && typeof existing.cameraSharingEnabled !== 'boolean') {
+    repair.cameraSharingEnabled = false;
+  }
+  if ('cameraSessionActive' in existing && typeof existing.cameraSessionActive !== 'boolean') {
+    repair.cameraSessionActive = false;
+  }
+  if (
+    'accountStatus' in existing &&
+    !['active', 'suspended', 'banned', 'restricted', 'deactivated', 'deleted'].includes(
+      String(existing.accountStatus)
+    )
+  ) {
+    repair.accountStatus = existing.banned ? 'banned' : 'active';
+  }
+  if (
+    'sessionStatus' in existing &&
+    !['online', 'idle', 'logged_out', 'expired', 'revoked'].includes(String(existing.sessionStatus))
+  ) {
+    repair.sessionStatus = 'online';
+  }
   if (
     'authMethod' in existing &&
     !['google', 'email', 'phone', 'facebook', 'discord'].includes(String(existing.authMethod))
   ) {
-    repair.authMethod = fbUser ? detectAuthMethod(fbUser) : 'email';
+    repair.authMethod = matchingFbUser ? detectAuthMethod(matchingFbUser) : 'email';
   }
   if (
     'cameraType' in existing &&
@@ -1934,12 +2046,22 @@ function buildUserRepairPayload(
   return Object.keys(repair).length > 0 ? repair : null;
 }
 
-async function repairUserProfileIfNeeded(uid: string): Promise<boolean> {
+export function isPermissionDeniedError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  if (code === 'permission-denied') return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return msg.toLowerCase().includes('permission');
+}
+
+export async function repairUserProfileIfNeeded(uid: string): Promise<boolean> {
+  if (!uid) return false;
   const userRef = doc(db, 'users', uid);
-  const snap = await getDoc(userRef).catch(() => null);
+  const snap = await getDocFromServer(userRef)
+    .catch(() => getDoc(userRef))
+    .catch(() => null);
   if (!snap || !snap.exists()) return false;
   const existing = snap.data() as Partial<UserProfile>;
-  const repair = buildUserRepairPayload(existing, auth.currentUser);
+  const repair = buildUserRepairPayload(existing, uid, auth.currentUser);
   if (!repair) return false;
   await updateDoc(userRef, {
     ...repair,
@@ -1954,6 +2076,23 @@ async function repairUserProfileIfNeeded(uid: string): Promise<boolean> {
     }).catch(() => {});
   }
   return true;
+}
+
+export async function runWithUserRepair<T>(
+  uid: string,
+  fn: () => Promise<T>
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (firstErr) {
+    if (isPermissionDeniedError(firstErr)) {
+      const repaired = await repairUserProfileIfNeeded(uid).catch(() => false);
+      if (repaired) {
+        return await fn();
+      }
+    }
+    throw firstErr;
+  }
 }
 
 async function runRewardClaimTransaction(params: {
@@ -2021,10 +2160,12 @@ async function runRewardClaimTransaction(params: {
       }
       userUpdatePayload.coinClaimedAtMs = 0;
       userUpdatePayload.coinExpiresAtMs = 0;
-    }
-    if (amount > 0) {
+    } else if (amount > 0) {
       userUpdatePayload.coinClaimedAtMs = nowMs;
       userUpdatePayload.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
+    } else {
+      userUpdatePayload.coinClaimedAtMs = Number(uData.coinClaimedAtMs) || 0;
+      userUpdatePayload.coinExpiresAtMs = Number(uData.coinExpiresAtMs) || 0;
     }
 
     tx.update(userRef, userUpdatePayload);
@@ -2401,74 +2542,76 @@ export async function joinTournamentSlot(
   const path = `tournaments/${tournament.id}/slots/${slotNumber}`;
   try {
     await expireUserCoinsIfDue(user.uid);
-    await runTransaction(db, async (tx) => {
-      const userRef = doc(db, 'users', user.uid);
-      const trnRef = doc(db, 'tournaments', tournament.id);
-      const slotRef = doc(db, 'tournaments', tournament.id, 'slots', String(slotNumber));
-      const regRef = doc(db, 'tournaments', tournament.id, 'registrations', user.uid);
+    await runWithUserRepair(user.uid, () =>
+      runTransaction(db, async (tx) => {
+        const userRef = doc(db, 'users', user.uid);
+        const trnRef = doc(db, 'tournaments', tournament.id);
+        const slotRef = doc(db, 'tournaments', tournament.id, 'slots', String(slotNumber));
+        const regRef = doc(db, 'tournaments', tournament.id, 'registrations', user.uid);
 
-      const [userSnap, trnSnap, slotSnap, regSnap] = await Promise.all([
-        tx.get(userRef),
-        tx.get(trnRef),
-        tx.get(slotRef),
-        tx.get(regRef),
-      ]);
+        const [userSnap, trnSnap, slotSnap, regSnap] = await Promise.all([
+          tx.get(userRef),
+          tx.get(trnRef),
+          tx.get(slotRef),
+          tx.get(regRef),
+        ]);
 
-      if (!userSnap.exists()) throw new Error('Player profile not found.');
-      if (!trnSnap.exists()) throw new Error('Tournament not found.');
-      const uData = userSnap.data() as UserProfile;
-      const tData = trnSnap.data() as Tournament;
+        if (!userSnap.exists()) throw new Error('Player profile not found.');
+        if (!trnSnap.exists()) throw new Error('Tournament not found.');
+        const uData = userSnap.data() as UserProfile;
+        const tData = trnSnap.data() as Tournament;
 
-      if (uData.banned) throw new Error('Your account is banned.');
-      if (uData.accountStatus === 'restricted') throw new Error('Your account is temporarily restricted from joining tournaments.');
-      if (!/^\d{6,14}$/.test(uData.ffuid)) throw new Error('Add a valid Free Fire UID in Profile first.');
-      if (tData.status !== 'open') throw new Error('Tournament registration is closed.');
-      if (regSnap.exists()) throw new Error('You are already registered in this match.');
-      if (slotSnap.exists()) throw new Error('Slot just taken. Pick another slot.');
-      if (tData.filledSlots >= tData.slots) throw new Error('Match is full.');
-      if (isUserCoinBalanceExpired(uData)) {
-        throw new Error('Not enough coins. Your AG Coins expired after 24 hours.');
-      }
-      if (uData.coins < tData.fee) throw new Error('Not enough coins. Add coins in Wallet.');
+        if (uData.banned) throw new Error('Your account is banned.');
+        if (uData.accountStatus === 'restricted') throw new Error('Your account is temporarily restricted from joining tournaments.');
+        if (!/^\d{6,14}$/.test(uData.ffuid)) throw new Error('Add a valid Free Fire UID in Profile first.');
+        if (tData.status !== 'open') throw new Error('Tournament registration is closed.');
+        if (regSnap.exists()) throw new Error('You are already registered in this match.');
+        if (slotSnap.exists()) throw new Error('Slot just taken. Pick another slot.');
+        if (tData.filledSlots >= tData.slots) throw new Error('Match is full.');
+        if (isUserCoinBalanceExpired(uData)) {
+          throw new Error('Not enough coins. Your AG Coins expired after 24 hours.');
+        }
+        if (uData.coins < tData.fee) throw new Error('Not enough coins. Add coins in Wallet.');
 
-      const curCoins = Number(uData.coins) || 0;
-      const curWinning = Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
-      const nextCoins = curCoins - tData.fee;
-      const nextWinning = Math.min(curWinning, nextCoins);
+        const curCoins = Number(uData.coins) || 0;
+        const curWinning = Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
+        const nextCoins = curCoins - tData.fee;
+        const nextWinning = Math.min(curWinning, nextCoins);
 
-      const userUpdates: Record<string, unknown> = {
-        coins: nextCoins,
-        winningCoins: nextWinning,
-        matchesPlayed: (uData.matchesPlayed || 0) + 1,
-        totalCoinsSpent: (Number(uData.totalCoinsSpent) || 0) + tData.fee,
-        updatedAt: serverTimestamp(),
-      };
-      if (nextCoins === 0) {
-        userUpdates.coinClaimedAtMs = 0;
-        userUpdates.coinExpiresAtMs = 0;
-      }
+        const userUpdates: Record<string, unknown> = {
+          coins: nextCoins,
+          winningCoins: nextWinning,
+          matchesPlayed: (uData.matchesPlayed || 0) + 1,
+          totalCoinsSpent: (Number(uData.totalCoinsSpent) || 0) + tData.fee,
+          updatedAt: serverTimestamp(),
+        };
+        if (nextCoins === 0) {
+          userUpdates.coinClaimedAtMs = 0;
+          userUpdates.coinExpiresAtMs = 0;
+        }
 
-      tx.update(userRef, userUpdates);
-      tx.update(trnRef, {
-        filledSlots: tData.filledSlots + 1,
-        updatedAt: serverTimestamp(),
-      });
-      tx.set(slotRef, {
-        slot: slotNumber,
-        tournamentId: tournament.id,
-        userId: user.uid,
-        ign: uData.ign,
-        ffuid: uData.ffuid,
-        feePaid: tData.fee,
-        createdAt: serverTimestamp(),
-      });
-      tx.set(regRef, {
-        userId: user.uid,
-        tournamentId: tournament.id,
-        slot: slotNumber,
-        createdAt: serverTimestamp(),
-      });
-    });
+        tx.update(userRef, userUpdates);
+        tx.update(trnRef, {
+          filledSlots: tData.filledSlots + 1,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(slotRef, {
+          slot: slotNumber,
+          tournamentId: tournament.id,
+          userId: user.uid,
+          ign: uData.ign,
+          ffuid: uData.ffuid,
+          feePaid: tData.fee,
+          createdAt: serverTimestamp(),
+        });
+        tx.set(regRef, {
+          userId: user.uid,
+          tournamentId: tournament.id,
+          slot: slotNumber,
+          createdAt: serverTimestamp(),
+        });
+      })
+    );
 
     // Non-blocking leaderboard sync
     void (async () => {
@@ -2776,70 +2919,72 @@ export async function payTournamentWinner(
 ): Promise<void> {
   const path = `tournaments/${tournament.id}`;
   try {
-    await runTransaction(db, async (tx) => {
-      const trnRef = doc(db, 'tournaments', tournament.id);
-      const userRef = doc(db, 'users', winner.uid);
-      const lbRef = doc(db, 'leaderboard', winner.uid);
-      const [trnSnap, userSnap] = await Promise.all([tx.get(trnRef), tx.get(userRef)]);
-      if (!trnSnap.exists() || !userSnap.exists()) {
-        throw new Error('Tournament or winner not found.');
-      }
-      const uData = userSnap.data() as UserProfile;
-      const killBonus = kills * (tournament.perKill || 0);
-      const totalPayout = tournament.prize + killBonus;
-      const nextRewards = (uData.rewardsEarned || 0) + totalPayout;
-      const nextKills = (uData.totalKills || 0) + Math.max(0, kills);
-      const expired = isUserCoinBalanceExpired(uData);
-      const baseCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
-      const curWinning = expired ? 0 : Math.max(0, Number(uData.winningCoins) || 0);
+    await runWithUserRepair(winner.uid, () =>
+      runTransaction(db, async (tx) => {
+        const trnRef = doc(db, 'tournaments', tournament.id);
+        const userRef = doc(db, 'users', winner.uid);
+        const lbRef = doc(db, 'leaderboard', winner.uid);
+        const [trnSnap, userSnap] = await Promise.all([tx.get(trnRef), tx.get(userRef)]);
+        if (!trnSnap.exists() || !userSnap.exists()) {
+          throw new Error('Tournament or winner not found.');
+        }
+        const uData = userSnap.data() as UserProfile;
+        const killBonus = kills * (tournament.perKill || 0);
+        const totalPayout = tournament.prize + killBonus;
+        const nextRewards = (uData.rewardsEarned || 0) + totalPayout;
+        const nextKills = (uData.totalKills || 0) + Math.max(0, kills);
+        const expired = isUserCoinBalanceExpired(uData);
+        const baseCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
+        const curWinning = expired ? 0 : Math.max(0, Number(uData.winningCoins) || 0);
 
-      const userUpdate: Record<string, unknown> = {
-        coins: baseCoins + totalPayout,
-        winningCoins: curWinning + totalPayout,
-        totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + totalPayout,
-        tournamentsWon: (Number(uData.tournamentsWon) || 0) + 1,
-        totalKills: nextKills,
-        rewardsEarned: nextRewards,
-        updatedAt: serverTimestamp(),
-      };
-      if (expired) {
-        userUpdate.coinClaimedAtMs = 0;
-        userUpdate.coinExpiresAtMs = 0;
-      }
+        const userUpdate: Record<string, unknown> = {
+          coins: baseCoins + totalPayout,
+          winningCoins: curWinning + totalPayout,
+          totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + totalPayout,
+          tournamentsWon: (Number(uData.tournamentsWon) || 0) + 1,
+          totalKills: nextKills,
+          rewardsEarned: nextRewards,
+          updatedAt: serverTimestamp(),
+        };
+        if (expired) {
+          userUpdate.coinClaimedAtMs = 0;
+          userUpdate.coinExpiresAtMs = 0;
+        }
 
-      tx.update(userRef, userUpdate);
-      tx.set(lbRef, {
-        uid: winner.uid,
-        ign: winner.ign,
-        matchesPlayed: uData.matchesPlayed || 0,
-        totalKills: nextKills,
-        rewardsEarned: nextRewards,
-        updatedAt: serverTimestamp(),
-      });
-      tx.update(trnRef, {
-        status: 'done',
-        winnerUid: winner.uid,
-        winnerIgn: winner.ign,
-        updatedAt: serverTimestamp(),
-      });
-      if (totalPayout > 0) {
-        tx.set(doc(collection(db, 'coinTransactions')), {
-          userId: winner.uid,
-          username: (uData.username || uData.ign || winner.ign || 'Player').slice(0, 60),
-          userEmail: (uData.email || winner.email || `${winner.uid}@player.agbattle`).slice(0, 120),
-          type: 'tournament_win',
-          prevBalance: baseCoins,
-          delta: totalPayout,
-          newBalance: baseCoins + totalPayout,
-          prevWinningCoins: curWinning,
-          newWinningCoins: curWinning + totalPayout,
-          reason: `Tournament Win: ${tournament.title}${kills > 0 ? ` (${kills} kills)` : ''}`.slice(0, 300),
-          adminId: (auth.currentUser?.uid || winner.uid).slice(0, 128),
-          adminEmail: (auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
-          createdAt: serverTimestamp(),
+        tx.update(userRef, userUpdate);
+        tx.set(lbRef, {
+          uid: winner.uid,
+          ign: winner.ign,
+          matchesPlayed: uData.matchesPlayed || 0,
+          totalKills: nextKills,
+          rewardsEarned: nextRewards,
+          updatedAt: serverTimestamp(),
         });
-      }
-    });
+        tx.update(trnRef, {
+          status: 'done',
+          winnerUid: winner.uid,
+          winnerIgn: winner.ign,
+          updatedAt: serverTimestamp(),
+        });
+        if (totalPayout > 0) {
+          tx.set(doc(collection(db, 'coinTransactions')), {
+            userId: winner.uid,
+            username: (uData.username || uData.ign || winner.ign || 'Player').slice(0, 60),
+            userEmail: (uData.email || winner.email || `${winner.uid}@player.agbattle`).slice(0, 120),
+            type: 'tournament_win',
+            prevBalance: baseCoins,
+            delta: totalPayout,
+            newBalance: baseCoins + totalPayout,
+            prevWinningCoins: curWinning,
+            newWinningCoins: curWinning + totalPayout,
+            reason: `Tournament Win: ${tournament.title}${kills > 0 ? ` (${kills} kills)` : ''}`.slice(0, 300),
+            adminId: (auth.currentUser?.uid || winner.uid).slice(0, 128),
+            adminEmail: (auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
+            createdAt: serverTimestamp(),
+          });
+        }
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2853,57 +2998,59 @@ export async function processPaymentRequest(
 ): Promise<void> {
   const path = `payments/${payment.id}`;
   try {
-    await runTransaction(db, async (tx) => {
-      const payRef = doc(db, 'payments', payment.id);
-      const userRef = doc(db, 'users', payment.userId);
-      const [paySnap, userSnap] = await Promise.all([tx.get(payRef), tx.get(userRef)]);
+    await runWithUserRepair(payment.userId, () =>
+      runTransaction(db, async (tx) => {
+        const payRef = doc(db, 'payments', payment.id);
+        const userRef = doc(db, 'users', payment.userId);
+        const [paySnap, userSnap] = await Promise.all([tx.get(payRef), tx.get(userRef)]);
 
-      if (!paySnap.exists()) throw new Error('Payment not found.');
-      const curPay = paySnap.data() as PaymentRequest;
-      if (curPay.status !== 'pending') throw new Error('Payment already processed.');
+        if (!paySnap.exists()) throw new Error('Payment not found.');
+        const curPay = paySnap.data() as PaymentRequest;
+        if (curPay.status !== 'pending') throw new Error('Payment already processed.');
 
-      tx.update(payRef, {
-        status: approved ? 'approved' : 'rejected',
-        processedBy: adminEmail,
-        updatedAt: serverTimestamp(),
-      });
-
-      if (approved && userSnap.exists()) {
-        const uData = userSnap.data() as UserProfile;
-        const expired = isUserCoinBalanceExpired(uData);
-        const curCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
-        const credit = Math.round(payment.amount * coinRate);
-        const userUpdate: Record<string, unknown> = {
-          coins: curCoins + credit,
-          totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + credit,
+        tx.update(payRef, {
+          status: approved ? 'approved' : 'rejected',
+          processedBy: adminEmail,
           updatedAt: serverTimestamp(),
-        };
-        if (expired) {
-          userUpdate.winningCoins = 0;
-          userUpdate.coinClaimedAtMs = 0;
-          userUpdate.coinExpiresAtMs = 0;
+        });
+
+        if (approved && userSnap.exists()) {
+          const uData = userSnap.data() as UserProfile;
+          const expired = isUserCoinBalanceExpired(uData);
+          const curCoins = expired ? 0 : Math.max(0, Number(uData.coins) || 0);
+          const credit = Math.round(payment.amount * coinRate);
+          const userUpdate: Record<string, unknown> = {
+            coins: curCoins + credit,
+            totalCoinsEarned: (Number(uData.totalCoinsEarned) || 0) + credit,
+            updatedAt: serverTimestamp(),
+          };
+          if (expired) {
+            userUpdate.winningCoins = 0;
+            userUpdate.coinClaimedAtMs = 0;
+            userUpdate.coinExpiresAtMs = 0;
+          }
+          tx.update(userRef, userUpdate);
+          if (credit > 0) {
+            const prevWin = expired ? 0 : Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
+            tx.set(doc(collection(db, 'coinTransactions')), {
+              userId: uData.uid,
+              username: (uData.username || uData.ign || payment.userIgn || 'Player').slice(0, 60),
+              userEmail: (uData.email || payment.userEmail || `${uData.uid}@player.agbattle`).slice(0, 120),
+              type: 'payment_topup',
+              prevBalance: curCoins,
+              delta: credit,
+              newBalance: curCoins + credit,
+              prevWinningCoins: prevWin,
+              newWinningCoins: prevWin,
+              reason: `UPI Deposit Approved · Rs. ${payment.amount} (UTR ${payment.utr})`.slice(0, 300),
+              adminId: (auth.currentUser?.uid || uData.uid).slice(0, 128),
+              adminEmail: (adminEmail || auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
+              createdAt: serverTimestamp(),
+            });
+          }
         }
-        tx.update(userRef, userUpdate);
-        if (credit > 0) {
-          const prevWin = expired ? 0 : Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
-          tx.set(doc(collection(db, 'coinTransactions')), {
-            userId: uData.uid,
-            username: (uData.username || uData.ign || payment.userIgn || 'Player').slice(0, 60),
-            userEmail: (uData.email || payment.userEmail || `${uData.uid}@player.agbattle`).slice(0, 120),
-            type: 'payment_topup',
-            prevBalance: curCoins,
-            delta: credit,
-            newBalance: curCoins + credit,
-            prevWinningCoins: prevWin,
-            newWinningCoins: prevWin,
-            reason: `UPI Deposit Approved · Rs. ${payment.amount} (UTR ${payment.utr})`.slice(0, 300),
-            adminId: (auth.currentUser?.uid || uData.uid).slice(0, 128),
-            adminEmail: (adminEmail || auth.currentUser?.email || OWNER_EMAIL).slice(0, 120),
-            createdAt: serverTimestamp(),
-          });
-        }
-      }
-    });
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2922,11 +3069,13 @@ export async function adjustPlayerCoins(
       ? Math.min(nextCoins, Math.max(0, curWinning + delta))
       : Math.min(nextCoins, curWinning);
 
-    await updateDoc(doc(db, 'users', user.uid), {
-      coins: nextCoins,
-      winningCoins: nextWinning,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithUserRepair(user.uid, () =>
+      updateDoc(doc(db, 'users', user.uid), {
+        coins: nextCoins,
+        winningCoins: nextWinning,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2935,10 +3084,12 @@ export async function adjustPlayerCoins(
 export async function toggleBanPlayer(user: UserProfile): Promise<void> {
   const path = `users/${user.uid}`;
   try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      banned: !user.banned,
-      updatedAt: serverTimestamp(),
-    });
+    await runWithUserRepair(user.uid, () =>
+      updateDoc(doc(db, 'users', user.uid), {
+        banned: !user.banned,
+        updatedAt: serverTimestamp(),
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -3150,17 +3301,25 @@ export async function saveAppSettings(
     clampNum('adDurationSeconds', 3, 30, 5);
     clampNum('adminIdleTimeoutMinutes', 5, 240, 30);
 
+    const cleanUpi = (paymentSettings.upi || '').trim();
+    if (!/^[\w.\-]+@[\w.\-]+$/.test(cleanUpi) || cleanUpi.length < 3 || cleanUpi.length > 80) {
+      throw new Error('Enter a valid Merchant UPI ID (e.g. name@upi) before saving settings.');
+    }
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'settings', 'public'), {
       ...cleanPublic,
       updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'settings', 'payment'), {
-      upi: paymentSettings.upi.trim(),
+      upi: cleanUpi,
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Enter a valid Merchant UPI ID')) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, 'settings');
   }
 }
@@ -3314,37 +3473,39 @@ export async function processWithdrawalRequest(
   }
 
   try {
-    await runTransaction(db, async (tx) => {
-      const wRef = doc(db, 'withdrawals', withdrawal.id);
-      const userRef = doc(db, 'users', withdrawal.userId);
-      const [wSnap, uSnap] = await Promise.all([tx.get(wRef), tx.get(userRef)]);
+    await runWithUserRepair(withdrawal.userId, () =>
+      runTransaction(db, async (tx) => {
+        const wRef = doc(db, 'withdrawals', withdrawal.id);
+        const userRef = doc(db, 'users', withdrawal.userId);
+        const [wSnap, uSnap] = await Promise.all([tx.get(wRef), tx.get(userRef)]);
 
-      if (!wSnap.exists()) throw new Error('Withdrawal request not found.');
-      const curW = wSnap.data() as WithdrawalRequest;
-      if (curW.status !== 'pending') throw new Error('Withdrawal already processed.');
+        if (!wSnap.exists()) throw new Error('Withdrawal request not found.');
+        const curW = wSnap.data() as WithdrawalRequest;
+        if (curW.status !== 'pending') throw new Error('Withdrawal already processed.');
 
-      const updatePayload: Record<string, unknown> = {
-        status: approved ? 'approved' : 'rejected',
-        processedBy: adminEmail,
-        updatedAt: serverTimestamp(),
-      };
-      if (approved && curW.method === 'google_play' && cleanRedeemCode) {
-        updatePayload.redeemCode = cleanRedeemCode;
-      }
-
-      tx.update(wRef, updatePayload);
-
-      if (!approved && uSnap.exists()) {
-        const uData = uSnap.data() as UserProfile;
-        const curCoins = Math.max(0, Number(uData.coins) || 0);
-        const curWinning = Math.max(0, Number(uData.winningCoins) || 0);
-        tx.update(userRef, {
-          coins: curCoins + curW.coinsRequested,
-          winningCoins: curWinning + curW.coinsRequested,
+        const updatePayload: Record<string, unknown> = {
+          status: approved ? 'approved' : 'rejected',
+          processedBy: adminEmail,
           updatedAt: serverTimestamp(),
-        });
-      }
-    });
+        };
+        if (approved && curW.method === 'google_play' && cleanRedeemCode) {
+          updatePayload.redeemCode = cleanRedeemCode;
+        }
+
+        tx.update(wRef, updatePayload);
+
+        if (!approved && uSnap.exists()) {
+          const uData = uSnap.data() as UserProfile;
+          const curCoins = Math.max(0, Number(uData.coins) || 0);
+          const curWinning = Math.max(0, Number(uData.winningCoins) || 0);
+          tx.update(userRef, {
+            coins: curCoins + curW.coinsRequested,
+            winningCoins: curWinning + curW.coinsRequested,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      })
+    );
   } catch (error) {
     if (error instanceof Error && error.message.includes('Redeem Code')) {
       throw error;
@@ -3561,8 +3722,14 @@ export async function recordUserActivity(input: {
 export async function recordLoginSuccess(
   fbUser: User,
   profile: UserProfile,
+  loginEventId: string,
   appVersion = '2.4.0'
 ): Promise<string> {
+  const cleanEventId = (loginEventId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
+  if (!cleanEventId) {
+    return profile.currentSessionId || `sess_${fbUser.uid.slice(0, 10)}_${Date.now()}`;
+  }
+
   const nowMs = Date.now();
   const sessionId = `sess_${fbUser.uid.slice(0, 10)}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
   const tel = await fetchClientSessionContext(fbUser, appVersion);
@@ -3585,103 +3752,208 @@ export async function recordLoginSuccess(
     .join(', ');
   const deviceSummary = `${tel.deviceModel} · ${tel.osName} · ${tel.browserName}`.slice(0, 120);
 
+  let recordedSessionId = sessionId;
+  let didIncrement = false;
+
   try {
-    const userPayload: Record<string, unknown> = {
-      loginCount: Math.max(0, Number(profile.loginCount) || 0) + 1,
-      lastLoginAtMs: nowMs,
+    const userRef = doc(db, 'users', fbUser.uid);
+    const logRef = doc(db, 'loginLogs', cleanEventId);
+
+    await runTransaction(db, async (tx) => {
+      const existingLog = await tx.get(logRef);
+      if (existingLog.exists()) {
+        const prevSession = (existingLog.data() as { sessionId?: string })?.sessionId;
+        if (prevSession) recordedSessionId = prevSession;
+        return;
+      }
+
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) return;
+      const userData = userSnap.data() as Partial<UserProfile>;
+      if (userData.lastLoginEventId === cleanEventId) {
+        if (userData.currentSessionId) recordedSessionId = userData.currentSessionId;
+        return;
+      }
+
+      const userPayload: Record<string, unknown> = {
+        loginCount: increment(1),
+        lastLoginEventId: cleanEventId,
+        lastLoginAtMs: nowMs,
+        lastSeenMs: nowMs,
+        lastActiveAtMs: nowMs,
+        currentSessionId: sessionId,
+        currentSessionStartMs: nowMs,
+        sessionStatus: 'online',
+        authMethod,
+        ...(phoneNumber ? { registeredPhone: phoneNumber } : {}),
+        deviceType: tel.deviceType,
+        deviceModel: tel.deviceModel,
+        osName: tel.osName,
+        browserName: tel.browserName,
+        appVersion: tel.appVersion,
+        approxRegion: tel.approxRegion,
+        ipAddress: tel.ipAddress,
+        geoCountry: tel.geoCountry,
+        geoState: tel.geoState,
+        geoCity: tel.geoCity,
+        isp: tel.isp,
+        deviceSignature: tel.deviceSignature,
+        updatedAt: serverTimestamp(),
+      };
+      if (multiDevice) {
+        userPayload.suspiciousFlag = true;
+        userPayload.suspiciousReason = `New device signature detected (${tel.deviceSignature} vs ${prevSig})`.slice(0, 240);
+      }
+      tx.update(userRef, userPayload);
+
+      tx.set(logRef, {
+        userId: fbUser.uid,
+        username: safeUsername,
+        email: safeEmail,
+        ...(phoneNumber ? { phoneNumber } : {}),
+        loginEventId: cleanEventId,
+        eventType: 'login',
+        sessionId,
+        status: 'success',
+        method: authMethod,
+        deviceType: tel.deviceType,
+        deviceModel: tel.deviceModel,
+        osName: tel.osName,
+        browserName: tel.browserName,
+        appVersion: tel.appVersion,
+        approxRegion: tel.approxRegion,
+        ipAddress: tel.ipAddress,
+        geoCountry: tel.geoCountry,
+        geoState: tel.geoState,
+        geoCity: tel.geoCity,
+        isp: tel.isp,
+        deviceSignature: tel.deviceSignature,
+        suspicious: multiDevice,
+        note: multiDevice ? `Multiple device login (${tel.deviceSignature})` : 'Explicit sign-in',
+        createdAt: serverTimestamp(),
+      });
+
+      didIncrement = true;
+    });
+
+    if (didIncrement) {
+      await setDoc(doc(db, 'userSessions', recordedSessionId), {
+        userId: fbUser.uid,
+        username: safeUsername,
+        email: safeEmail,
+        ...(phoneNumber ? { phoneNumber } : {}),
+        method: authMethod,
+        status: 'online',
+        startedAtMs: nowMs,
+        lastHeartbeatMs: nowMs,
+        ipAddress: tel.ipAddress,
+        geoCountry: tel.geoCountry,
+        geoState: tel.geoState,
+        geoCity: tel.geoCity,
+        isp: tel.isp,
+        deviceType: tel.deviceType,
+        deviceModel: tel.deviceModel,
+        osName: tel.osName,
+        browserName: tel.browserName,
+        appVersion: tel.appVersion,
+        deviceSignature: tel.deviceSignature,
+        note: multiDevice ? `New device signature (${tel.deviceSignature})` : 'Active session',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      void recordUserActivity({
+        userId: fbUser.uid,
+        username: safeUsername,
+        email: safeEmail,
+        eventType: 'login_completed',
+        title: `Signed in via ${authMethod.toUpperCase()}`,
+        details: `${deviceSummary} · IP ${tel.ipAddress}${geoSummary ? ` (${geoSummary})` : ''}`,
+        sessionId: recordedSessionId,
+        ipAddress: tel.ipAddress,
+        geoLocation: geoSummary || tel.approxRegion,
+        deviceInfo: deviceSummary,
+      });
+    }
+  } catch {
+    // Non-blocking telemetry
+  }
+  return recordedSessionId;
+}
+
+/**
+ * Restores an already authenticated session across app reloads or restarts
+ * WITHOUT incrementing loginCount or emitting duplicate loginLogs.
+ */
+export async function restoreExistingSession(
+  fbUser: User,
+  profile: UserProfile,
+  appVersion = '2.4.0'
+): Promise<string> {
+  const nowMs = Date.now();
+  const sessionId =
+    (profile.currentSessionId || '').trim() ||
+    `sess_${fbUser.uid.slice(0, 10)}_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+  const tel = await fetchClientSessionContext(fbUser, appVersion);
+  const authMethod = detectAuthMethod(fbUser);
+  const safeUsername = (profile.username || profile.ign || profile.name || 'Player')
+    .trim()
+    .slice(0, 60) || 'Player';
+  const safeEmail = (profile.email || fbUser.email || `${fbUser.uid}@player.agbattle`)
+    .trim()
+    .slice(0, 120);
+  const phoneNumber = (profile.mobile || profile.registeredPhone || fbUser.phoneNumber || '')
+    .trim()
+    .slice(0, 20);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await updateDoc(doc(db, 'users', fbUser.uid), {
       lastSeenMs: nowMs,
       lastActiveAtMs: nowMs,
       currentSessionId: sessionId,
-      currentSessionStartMs: nowMs,
       sessionStatus: 'online',
-      authMethod,
-      ...(phoneNumber ? { registeredPhone: phoneNumber } : {}),
       deviceType: tel.deviceType,
       deviceModel: tel.deviceModel,
       osName: tel.osName,
       browserName: tel.browserName,
       appVersion: tel.appVersion,
-      approxRegion: tel.approxRegion,
-      ipAddress: tel.ipAddress,
-      geoCountry: tel.geoCountry,
-      geoState: tel.geoState,
-      geoCity: tel.geoCity,
-      isp: tel.isp,
-      deviceSignature: tel.deviceSignature,
       updatedAt: serverTimestamp(),
-    };
-    if (multiDevice) {
-      userPayload.suspiciousFlag = true;
-      userPayload.suspiciousReason = `New device signature detected (${tel.deviceSignature} vs ${prevSig})`.slice(0, 240);
+    }).catch(() => {});
+
+    const sessRef = doc(db, 'userSessions', sessionId);
+    const existingSess = await getDoc(sessRef).catch(() => null);
+    if (existingSess && existingSess.exists()) {
+      await updateDoc(sessRef, {
+        status: 'online',
+        lastHeartbeatMs: nowMs,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    } else {
+      await setDoc(sessRef, {
+        userId: fbUser.uid,
+        username: safeUsername,
+        email: safeEmail,
+        ...(phoneNumber ? { phoneNumber } : {}),
+        method: authMethod,
+        status: 'online',
+        startedAtMs: profile.currentSessionStartMs || nowMs,
+        lastHeartbeatMs: nowMs,
+        ipAddress: tel.ipAddress,
+        geoCountry: tel.geoCountry,
+        geoState: tel.geoState,
+        geoCity: tel.geoCity,
+        isp: tel.isp,
+        deviceType: tel.deviceType,
+        deviceModel: tel.deviceModel,
+        osName: tel.osName,
+        browserName: tel.browserName,
+        appVersion: tel.appVersion,
+        deviceSignature: tel.deviceSignature,
+        note: 'Restored persisted session',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
     }
-    await updateDoc(doc(db, 'users', fbUser.uid), userPayload).catch(() => {});
-
-    await setDoc(doc(db, 'userSessions', sessionId), {
-      userId: fbUser.uid,
-      username: safeUsername,
-      email: safeEmail,
-      ...(phoneNumber ? { phoneNumber } : {}),
-      method: authMethod,
-      status: 'online',
-      startedAtMs: nowMs,
-      lastHeartbeatMs: nowMs,
-      ipAddress: tel.ipAddress,
-      geoCountry: tel.geoCountry,
-      geoState: tel.geoState,
-      geoCity: tel.geoCity,
-      isp: tel.isp,
-      deviceType: tel.deviceType,
-      deviceModel: tel.deviceModel,
-      osName: tel.osName,
-      browserName: tel.browserName,
-      appVersion: tel.appVersion,
-      deviceSignature: tel.deviceSignature,
-      note: multiDevice ? `New device signature (${tel.deviceSignature})` : 'Active session',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }).catch(() => {});
-
-    const logRef = doc(collection(db, 'loginLogs'));
-    await setDoc(logRef, {
-      userId: fbUser.uid,
-      username: safeUsername,
-      email: safeEmail,
-      ...(phoneNumber ? { phoneNumber } : {}),
-      eventType: 'login',
-      sessionId,
-      status: 'success',
-      method: authMethod,
-      deviceType: tel.deviceType,
-      deviceModel: tel.deviceModel,
-      osName: tel.osName,
-      browserName: tel.browserName,
-      appVersion: tel.appVersion,
-      approxRegion: tel.approxRegion,
-      ipAddress: tel.ipAddress,
-      geoCountry: tel.geoCountry,
-      geoState: tel.geoState,
-      geoCity: tel.geoCity,
-      isp: tel.isp,
-      deviceSignature: tel.deviceSignature,
-      suspicious: multiDevice,
-      note: multiDevice ? `Multiple device login (${tel.deviceSignature})` : 'Normal sign-in',
-      createdAt: serverTimestamp(),
-    }).catch(() => {});
-
-    void recordUserActivity({
-      userId: fbUser.uid,
-      username: safeUsername,
-      email: safeEmail,
-      eventType: 'login_completed',
-      title: `Signed in via ${authMethod.toUpperCase()}`,
-      details: `${deviceSummary} · IP ${tel.ipAddress}${geoSummary ? ` (${geoSummary})` : ''}`,
-      sessionId,
-      ipAddress: tel.ipAddress,
-      geoLocation: geoSummary || tel.approxRegion,
-      deviceInfo: deviceSummary,
-    });
-  } catch {
-    // Non-blocking telemetry
   }
   return sessionId;
 }

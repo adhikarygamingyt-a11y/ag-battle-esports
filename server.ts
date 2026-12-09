@@ -67,6 +67,7 @@ interface PushDeliveryStat {
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
 const DATA_DIR = path.resolve(ROOT_DIR, '.data');
+const RECORDINGS_DIR = path.resolve(DATA_DIR, 'recordings');
 const VAPID_FILE = path.resolve(DATA_DIR, 'vapid-keys.json');
 const SUBS_FILE = path.resolve(DATA_DIR, 'push-subscriptions.json');
 const SCHEDULED_FILE = path.resolve(DATA_DIR, 'scheduled-pushes.json');
@@ -97,6 +98,26 @@ function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   }
+}
+
+function ensureRecordingsDir(): void {
+  ensureDataDir();
+  if (!fs.existsSync(RECORDINGS_DIR)) {
+    fs.mkdirSync(RECORDINGS_DIR, { recursive: true, mode: 0o700 });
+  }
+}
+
+function resolveRecordingPaths(recordingId: string): { binPath: string; metaPath: string } | null {
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(recordingId)) {
+    return null;
+  }
+  const binPath = path.resolve(RECORDINGS_DIR, `${recordingId}.bin`);
+  const metaPath = path.resolve(RECORDINGS_DIR, `${recordingId}.meta.json`);
+  const prefix = RECORDINGS_DIR + path.sep;
+  if (!binPath.startsWith(prefix) || !metaPath.startsWith(prefix)) {
+    return null;
+  }
+  return { binPath, metaPath };
 }
 
 function normalizeVapidSubject(rawSubject: string): string {
@@ -1294,6 +1315,160 @@ async function startServer(): Promise<void> {
         });
       }
     });
+  });
+
+  app.post(
+    '/api/recordings/upload',
+    express.raw({ type: 'application/octet-stream', limit: '100mb' }),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyFirebaseUser(req);
+      if (!authResult) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+
+      const rawId = String(req.headers['x-recording-id'] || '').trim();
+      const paths = resolveRecordingPaths(rawId);
+      if (!paths) {
+        res.status(400).json({ error: 'Invalid recording ID' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Recording video payload is empty' });
+        return;
+      }
+
+      const rawMime = String(req.headers['x-recording-mime'] || 'video/webm').toLowerCase();
+      const baseMime = rawMime.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';
+
+      ensureRecordingsDir();
+
+      if (fs.existsSync(paths.metaPath)) {
+        try {
+          const existingMeta = JSON.parse(fs.readFileSync(paths.metaPath, 'utf8')) as {
+            uid?: string;
+          };
+          if (existingMeta.uid && existingMeta.uid !== authResult.decoded.uid) {
+            res.status(403).json({ error: 'Forbidden recording overwrite attempt' });
+            return;
+          }
+        } catch {
+          // Allow replacing corrupt metadata only if authored cleanly below
+        }
+      }
+
+      const suffix = crypto.randomBytes(6).toString('hex');
+      const tmpBin = `${paths.binPath}.${suffix}.tmp`;
+      const tmpMeta = `${paths.metaPath}.${suffix}.tmp`;
+      try {
+        fs.writeFileSync(tmpBin, req.body, { mode: 0o600 });
+        fs.renameSync(tmpBin, paths.binPath);
+
+        const metaPayload = {
+          recordingId: rawId,
+          uid: authResult.decoded.uid,
+          mimeType: baseMime,
+          sizeBytes: req.body.length,
+          updatedAtMs: Date.now(),
+        };
+        fs.writeFileSync(tmpMeta, JSON.stringify(metaPayload), { mode: 0o600 });
+        fs.renameSync(tmpMeta, paths.metaPath);
+
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: true,
+          storagePath: `vault://${authResult.decoded.uid}/${rawId}`,
+          sizeBytes: req.body.length,
+          mimeType: baseMime,
+        });
+      } catch (err) {
+        for (const tmp of [tmpBin, tmpMeta]) {
+          try {
+            if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+        console.error('Failed to store recording in server vault:', err);
+        res.status(500).json({ error: 'Failed to store recording in server vault' });
+      }
+    }
+  );
+
+  app.get('/api/recordings/:id/media', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const rawId = String(req.params.id || '').trim();
+    const paths = resolveRecordingPaths(rawId);
+    if (!paths) {
+      res.status(400).json({ error: 'Invalid recording ID' });
+      return;
+    }
+
+    if (!fs.existsSync(paths.binPath) || !fs.existsSync(paths.metaPath)) {
+      res.status(404).json({ error: 'Recording media not found' });
+      return;
+    }
+
+    let meta: { uid?: string; mimeType?: string } = {};
+    try {
+      meta = JSON.parse(fs.readFileSync(paths.metaPath, 'utf8')) as {
+        uid?: string;
+        mimeType?: string;
+      };
+    } catch {
+      res.status(404).json({ error: 'Recording metadata unavailable' });
+      return;
+    }
+
+    const isOwner = Boolean(meta.uid && meta.uid === authResult.decoded.uid);
+    const isAdmin = isOwner ? false : await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isOwner && !isAdmin) {
+      res.status(403).json({ error: 'Administrator or recording owner access required' });
+      return;
+    }
+
+    const contentType = meta.mimeType === 'video/mp4' ? 'video/mp4' : 'video/webm';
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(paths.binPath);
+  });
+
+  app.delete('/api/recordings/:id', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+
+    const rawId = String(req.params.id || '').trim();
+    const paths = resolveRecordingPaths(rawId);
+    if (!paths) {
+      res.status(400).json({ error: 'Invalid recording ID' });
+      return;
+    }
+
+    for (const filePath of [paths.binPath, paths.metaPath]) {
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch {
+        // Ignore individual cleanup failure
+      }
+    }
+    res.json({ ok: true });
   });
 
   app.use('/api', (_req: Request, res: Response) => {

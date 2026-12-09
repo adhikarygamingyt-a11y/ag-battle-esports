@@ -1,12 +1,22 @@
 import { getAnalytics, isSupported } from 'firebase/analytics';
 import { initializeApp } from 'firebase/app';
 import {
+  browserLocalPersistence,
   FacebookAuthProvider,
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
+  setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
+import {
+  doc,
+  Firestore,
+  getDocFromServer,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 export const OWNER_EMAIL = 'adhikarygamingyt@gmail.com';
@@ -19,15 +29,47 @@ export function isOwnerEmail(email?: string | null): boolean {
 export const DEFAULT_LOGO_URL =
   '/assets/aistudio/file_000000005a6081f5a78b367b744c2d17_96617be5.png';
 
-export const app = initializeApp(firebaseConfig);
+function resolveFirebaseClientConfig() {
+  const envAuthDomain = (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim();
+  if (envAuthDomain) {
+    return { ...firebaseConfig, authDomain: envAuthDomain };
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'ag-battel.com' || host === 'www.ag-battel.com') {
+      return { ...firebaseConfig, authDomain: host };
+    }
+  }
+  return firebaseConfig;
+}
+
+export const app = initializeApp(resolveFirebaseClientConfig());
 const customDbId =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
     ? firebaseConfig.firestoreDatabaseId
     : undefined;
-export const db = customDbId
-  ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, customDbId)
-  : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+
+function createFirestoreInstance(): Firestore {
+  const settingsWithCache = {
+    experimentalAutoDetectLongPolling: true,
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+  };
+  try {
+    return customDbId
+      ? initializeFirestore(app, settingsWithCache, customDbId)
+      : initializeFirestore(app, settingsWithCache);
+  } catch {
+    return customDbId
+      ? initializeFirestore(app, { experimentalAutoDetectLongPolling: true }, customDbId)
+      : initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {});
+export const storage = getStorage(app);
+
 void isSupported()
   .then((supported) => {
     if (supported && firebaseConfig.measurementId) {
@@ -37,6 +79,7 @@ void isSupported()
   .catch(() => {});
 
 export const googleProvider = new GoogleAuthProvider();
+// Strictly force explicit account chooser; never silently auto-select a phone Gmail account
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const facebookProvider = new FacebookAuthProvider();
@@ -98,13 +141,17 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore operating in offline cache mode.');
     }
   }
 }
 
 void testConnection();
+

@@ -78,6 +78,8 @@ import {
   ReferralClaim,
   RewardLog,
   SupportTicket,
+  Tournament,
+  TournamentCredentials,
   UserProfile,
   WithdrawalRequest,
 } from '../types/ag';
@@ -123,6 +125,8 @@ interface AccountViewsProps {
   onOpenAdmin?: () => void;
   sessionId?: string;
   cameraControl: PlayerCameraController;
+  joinedTournaments?: Tournament[];
+  myCredentials?: Record<string, TournamentCredentials | null>;
   onLogout: () => void;
   showToast: (msg: string) => void;
 }
@@ -152,6 +156,8 @@ export function AccountViews({
   onOpenAdmin,
   sessionId,
   cameraControl,
+  joinedTournaments = [],
+  myCredentials = {},
   onLogout,
   showToast,
 }: AccountViewsProps) {
@@ -1710,9 +1716,8 @@ export function AccountViews({
                     Fair-Play Camera &amp; Screen Sharing
                   </span>
                   <span className="block text-[11px] font-medium text-slate-500">
-                    Voluntary{' '}
                     {cameraControl.cameraType === 'screen'
-                      ? 'Screen Share (Fair-Play)'
+                      ? `Screen Share · Rec ${cameraControl.recordingStatus}`
                       : cameraControl.cameraType === 'back'
                       ? 'Back camera'
                       : 'Front camera'}{' '}
@@ -1735,6 +1740,57 @@ export function AccountViews({
                 {cameraControl.sharingStatus}
               </span>
             </button>
+            <div className="rounded-2xl bg-white p-3.5 shadow-sm flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-slate-800">
+                  Quick Screen Share Verification
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">
+                  {cameraControl.streaming && cameraControl.cameraType === 'screen'
+                    ? `REC active · ${cameraControl.recordingStatus}`
+                    : cameraControl.displayCaptureBlocked
+                    ? 'Blocked in embed frame — open in browser tab'
+                    : cameraControl.screenSupported
+                    ? `Status: ${cameraControl.recordingStatus}`
+                    : 'Not supported on this device'}
+                </p>
+              </div>
+              {cameraControl.streaming && cameraControl.cameraType === 'screen' ? (
+                <button
+                  type="button"
+                  disabled={cameraControl.busy}
+                  onClick={() => void cameraControl.stopScreenSharing()}
+                  className="h-9 px-3.5 rounded-xl bg-red-600 hover:bg-red-500 text-[11px] font-extrabold text-white shrink-0"
+                >
+                  Stop Screen Sharing
+                </button>
+              ) : cameraControl.displayCaptureBlocked && typeof window !== 'undefined' ? (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-9 px-3.5 rounded-xl bg-[#0ea5e9] hover:bg-[#0284c7] text-[11px] font-extrabold text-white shrink-0 inline-flex items-center"
+                >
+                  Open New Tab
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={cameraControl.busy}
+                  onClick={() => {
+                    if (!cameraControl.screenSupported) {
+                      setCameraModalOpen(true);
+                      showToast('Screen sharing is not supported in this browser or WebView.');
+                      return;
+                    }
+                    void cameraControl.startScreenSharing();
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-[#0ea5e9] hover:bg-[#0284c7] text-[11px] font-extrabold text-white shrink-0"
+                >
+                  Start Screen Sharing
+                </button>
+              )}
+            </div>
             <PWAInstallButton appName={pubSet.appName} />
           </div>
         </div>
@@ -1897,6 +1953,8 @@ export function AccountViews({
       <CameraConsentModal
         open={cameraModalOpen}
         camera={cameraControl}
+        joinedTournaments={joinedTournaments}
+        myCredentials={myCredentials}
         onClose={() => setCameraModalOpen(false)}
       />
     </div>

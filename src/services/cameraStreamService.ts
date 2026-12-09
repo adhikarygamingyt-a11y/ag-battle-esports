@@ -149,6 +149,53 @@ export async function requestCameraPermissionOnly(): Promise<{
   }
 }
 
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function isDisplayCapturePolicyAllowed(): boolean {
+  if (typeof document === 'undefined') return true;
+  const docWithPolicy = document as Document & {
+    permissionsPolicy?: { allowsFeature?: (feature: string) => boolean };
+    featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+  };
+  try {
+    const policy = docWithPolicy.permissionsPolicy || docWithPolicy.featurePolicy;
+    if (policy && typeof policy.allowsFeature === 'function') {
+      return Boolean(policy.allowsFeature('display-capture'));
+    }
+  } catch {
+    // Fallback to true when Permissions-Policy inspection is unsupported
+  }
+  return true;
+}
+
+export function isDisplayCapturePolicyBlockedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err || '').toLowerCase();
+  if (
+    msg.includes('permissions policy') ||
+    msg.includes('feature policy') ||
+    msg.includes('display-capture') ||
+    msg.includes('disallowed by')
+  ) {
+    return true;
+  }
+  if (
+    err instanceof Error &&
+    (err.name === 'NotAllowedError' || err.name === 'SecurityError') &&
+    isEmbeddedIframe() &&
+    !isDisplayCapturePolicyAllowed()
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isScreenShareSupported(): boolean {
   return (
     typeof navigator !== 'undefined' &&
@@ -159,6 +206,11 @@ export function isScreenShareSupported(): boolean {
 export async function openScreenShareStream(): Promise<MediaStream> {
   if (!isScreenShareSupported()) {
     throw new Error('Screen sharing is not supported in this browser or WebView.');
+  }
+  if (isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()) {
+    throw new Error(
+      'Screen sharing is blocked inside an embedded preview frame (Permissions-Policy: display-capture). Open this app in a standalone browser tab to share your screen.'
+    );
   }
   return navigator.mediaDevices.getDisplayMedia({
     video: {
@@ -587,6 +639,9 @@ export class CameraAdminViewerClient {
             : [];
           this.callbacks.onInitialSessions(initial);
           this.startHeartbeat();
+          this.watchedUids.forEach((uid) => {
+            this.sendJson({ type: 'viewer:watch', targetUid: uid });
+          });
           if (!settled) {
             settled = true;
             resolve();

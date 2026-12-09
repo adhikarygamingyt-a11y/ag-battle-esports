@@ -42,10 +42,10 @@ service cloud.firestore {
     }
 
     function isCallerOwner() {
-      return isVerifiedUser()
-        && 'email' in request.auth.token
-        && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'adhikarygamingyt@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.uid == 'c43b705a-c773-4497-b0db-c965bccfb95b' ||
+        ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.lower() == 'adhikarygamingyt@gmail.com')
+      );
     }
 
     function isProtectedOwnerEmail(data) {
@@ -65,31 +65,31 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']);
     }
 
     function isSuperAdmin() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin']);
     }
 
     function canManageUsers() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'support_manager'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'support_manager']);
     }
 
     function canManageFinance() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'finance_manager'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'finance_manager']);
     }
 
     function canManageTournaments() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'tournament_manager'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'tournament_manager']);
     }
 
     function canManageSupport() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'support_manager'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin', 'support_manager']);
     }
 
     function canManageSettings() {
-      return isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin'];
+      return isCallerOwner() || (isVerifiedUser() && getAdminRole() in ['owner', 'super_admin', 'admin']);
     }
 
     function isAllowedMode(mode) {
@@ -297,7 +297,8 @@ service cloud.firestore {
       && (!('coinClaimedAtMs' in data) || (data.coinClaimedAtMs is number && data.coinClaimedAtMs >= 0 && data.coinClaimedAtMs <= 9999999999999))
       && (!('coinExpiresAtMs' in data) || (data.coinExpiresAtMs is number && data.coinExpiresAtMs >= 0 && data.coinExpiresAtMs <= 9999999999999))
       && (!('lastRewardLogId' in data) || (data.lastRewardLogId is string && data.lastRewardLogId.size() <= 128))
-      && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128));
+      && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128))
+      && (!('lastLoginEventId' in data) || (data.lastLoginEventId is string && data.lastLoginEventId.size() <= 128));
     }
 
     function isValidUserCreate(data, userId) {
@@ -319,7 +320,7 @@ service cloud.firestore {
         'cameraConsentGranted', 'cameraSharingEnabled', 'cameraSessionActive', 'cameraSharingStatus', 'cameraType', 'cameraConsentPurpose', 'cameraLastActiveAtMs', 'cameraLastConnectedAtMs',
         'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate', 'spinsUsedToday', 'lastSpinDate', 'spinDoubleActive',
         'adsWatchedToday', 'lastAdDate', 'adsBonusClaimDate', 'joinTaskClaimDate', 'playTaskClaimDate',
-        'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'lastWithdrawalId'
+        'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'lastWithdrawalId', 'lastLoginEventId'
       ])
       && data.uid is string && data.uid == userId && data.uid == request.auth.uid
       && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
@@ -327,8 +328,8 @@ service cloud.firestore {
       && data.ffuid is string && data.ffuid.size() <= 20
       && data.email is string
       && (
-        ('email' in request.auth.token && request.auth.token.email is string && data.email.lower() == request.auth.token.email.lower()) ||
-        (!('email' in request.auth.token) && data.email == userId + '@player.agbattle')
+        ('email' in request.auth.token && request.auth.token.email is string && request.auth.token.email.size() >= 3 && data.email.lower() == request.auth.token.email.lower()) ||
+        ((!('email' in request.auth.token) || !(request.auth.token.email is string) || request.auth.token.email.size() < 3) && data.email == userId + '@player.agbattle')
       )
       && data.email.size() >= 3 && data.email.size() <= 120
       && data.coins is number && data.coins == 0
@@ -504,11 +505,12 @@ service cloud.firestore {
 
     function isValidAdminGrant(data) {
       return data.keys().hasAll(['email', 'createdAt'])
-      && data.keys().hasOnly(['email', 'role', 'displayName', 'active', 'addedBy', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['email', 'role', 'displayName', 'active', 'customPermissions', 'addedBy', 'createdAt', 'updatedAt'])
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
       && (!('role' in data) || (data.role in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']))
       && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
       && (!('active' in data) || (data.active is bool))
+      && (!('customPermissions' in data) || (data.customPermissions is list && data.customPermissions.size() <= 30 && (data.customPermissions.size() == 0 || data.customPermissions[0] is string)))
       && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 120))
       && data.createdAt is timestamp
       && (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -550,7 +552,7 @@ service cloud.firestore {
     function isValidLoginLog(data) {
       return data.keys().hasAll(['userId', 'username', 'email', 'status', 'method', 'deviceType', 'osName', 'appVersion', 'createdAt'])
       && data.keys().hasOnly([
-        'userId', 'username', 'email', 'phoneNumber', 'eventType', 'sessionId',
+        'userId', 'username', 'email', 'phoneNumber', 'eventType', 'loginEventId', 'sessionId',
         'status', 'method', 'deviceType', 'deviceModel', 'osName', 'browserName',
         'appVersion', 'approxRegion', 'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp',
         'deviceSignature', 'logoutAtMs', 'sessionDurationSec', 'suspicious', 'note', 'createdAt'
@@ -560,6 +562,7 @@ service cloud.firestore {
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
       && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20))
       && (!('eventType' in data) || (data.eventType in ['login', 'failed_login', 'logout', 'session_expired', 'session_revoked']))
+      && (!('loginEventId' in data) || (data.loginEventId is string && data.loginEventId.size() <= 128))
       && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
       && data.status in ['success', 'failed']
       && data.method in ['google', 'email', 'phone', 'facebook', 'discord']
@@ -637,7 +640,8 @@ service cloud.firestore {
         'wallet_deposit', 'withdrawal_requested', 'coins_received', 'coins_spent',
         'coin_expired', 'profile_updated', 'settings_changed', 'password_reset_requested',
         'password_changed', 'account_deactivated', 'account_deleted', 'account_restored',
-        'camera_started', 'camera_stopped', 'camera_permission_denied', 'camera_stream_disconnected'
+        'camera_started', 'camera_stopped', 'camera_permission_denied', 'camera_stream_disconnected',
+        'screen_share_started', 'screen_share_stopped', 'screen_recording_saved', 'screen_recording_failed'
       ]
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
       && data.details is string && data.details.size() >= 1 && data.details.size() <= 400
@@ -728,7 +732,7 @@ service cloud.firestore {
       return data.keys().hasAll(['action', 'category', 'targetType', 'targetId', 'targetLabel', 'details', 'adminId', 'adminEmail', 'adminRole', 'createdAt'])
       && data.keys().hasOnly(['action', 'category', 'targetType', 'targetId', 'targetLabel', 'details', 'adminId', 'adminEmail', 'adminRole', 'createdAt'])
       && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
-      && data.category in ['user', 'coin', 'ban', 'tournament', 'payment', 'reward', 'rbac', 'support', 'notification', 'settings', 'security']
+      && data.category in ['user', 'coin', 'ban', 'tournament', 'payment', 'reward', 'rbac', 'support', 'notification', 'settings', 'security', 'recordings']
       && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40
       && data.targetId is string && data.targetId.size() <= 128
       && data.targetLabel is string && data.targetLabel.size() <= 120
@@ -737,6 +741,56 @@ service cloud.firestore {
       && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 120
       && data.adminRole in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']
       && data.createdAt == request.time;
+    }
+
+    function isValidPushSubscriptionDoc(data, subId) {
+      return data.keys().hasAll([
+        'endpointHash', 'uid', 'endpoint', 'p256dh', 'auth',
+        'active', 'verified', 'participant', 'importanceNotice', 'updatedAtMs', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'endpointHash', 'uid', 'endpoint', 'p256dh', 'auth',
+        'active', 'verified', 'participant', 'importanceNotice', 'userAgent', 'updatedAtMs', 'updatedAt'
+      ])
+      && data.endpointHash is string && data.endpointHash == subId && data.endpointHash.matches('^[a-f0-9]{16,128}$')
+      && data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.endpoint is string && data.endpoint.size() >= 16 && data.endpoint.size() <= 2048 && data.endpoint.matches('^https://.*')
+      && data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 512 && data.p256dh.matches('^[A-Za-z0-9_-]+=*$')
+      && data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 256 && data.auth.matches('^[A-Za-z0-9_-]+=*$')
+      && data.active is bool
+      && data.verified is bool
+      && data.participant is bool
+      && data.importanceNotice is bool
+      && (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 200))
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999
+      && data.updatedAt == request.time;
+    }
+
+    function isValidScreenRecording(data) {
+      return data.keys().hasAll(['userId', 'username', 'userEmail', 'startedAtMs', 'status', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'userId', 'username', 'userEmail', 'matchId', 'matchTitle', 'roomId',
+        'startedAtMs', 'endedAtMs', 'durationSec', 'status',
+        'storageProvider', 'storagePath', 'mimeType', 'sizeBytes', 'errorNote',
+        'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+      && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 120
+      && (!('matchId' in data) || (data.matchId is string && data.matchId.size() <= 80))
+      && (!('matchTitle' in data) || (data.matchTitle is string && data.matchTitle.size() <= 100))
+      && (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 60))
+      && data.startedAtMs is number && data.startedAtMs >= 0 && data.startedAtMs <= 9999999999999
+      && (!('endedAtMs' in data) || (data.endedAtMs is number && data.endedAtMs >= 0 && data.endedAtMs <= 9999999999999))
+      && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+      && data.status in ['Recording', 'Uploading', 'Saved', 'Failed', 'Stopped']
+      && (!('storageProvider' in data) || (data.storageProvider in ['firebase_storage', 'server_vault']))
+      && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
+      && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80))
+      && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1073741824))
+      && (!('errorNote' in data) || (data.errorNote is string && data.errorNote.size() <= 240))
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
     }
 
     match /test/{docId} {
@@ -774,10 +828,11 @@ service cloud.firestore {
         )
         && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt)
         && (
+          isCallerOwner() ||
           (canManageUsers() && (!isProtectedOwnerEmail(existing()) || isCallerOwner()) && incoming().diff(existing()).affectedKeys().hasOnly([
             'banned', 'accountStatus', 'verified', 'banReason', 'banUntilMs', 'bannedBy',
             'deactivatedAtMs', 'deletedAtMs', 'sessionStatus', 'sessionRevokedAtMs',
-            'forcePasswordReset', 'passwordResetRequestedAtMs',
+            'forcePasswordReset', 'passwordResetRequestedAtMs', 'loginCount',
             'suspiciousFlag', 'suspiciousReason', 'username', 'name', 'ign', 'ffuid', 'updatedAt'
           ])) ||
           ((canManageFinance() || canManageTournaments()) && (!isProtectedOwnerEmail(existing()) || isCallerOwner()) && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -787,7 +842,7 @@ service cloud.firestore {
           (isOwner(userId) && (
             // Allow telemetry/session/camera/security updates without touching financial balances
             (incoming().diff(existing()).affectedKeys().hasOnly([
-                'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
+                'loginCount', 'lastLoginEventId', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
                 'currentSessionId', 'currentSessionStartMs', 'sessionStatus', 'authMethod', 'registeredPhone',
                 'deviceType', 'deviceModel', 'osName', 'browserName', 'appVersion', 'approxRegion',
                 'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp', 'deviceSignature',
@@ -795,8 +850,8 @@ service cloud.firestore {
                 'forcePasswordReset', 'passwordResetRequestedAtMs',
                 'suspiciousFlag', 'suspiciousReason', 'updatedAt'
               ])
-              && incoming().coins == existing().coins
-              && incoming().banned == existing().banned
+              && 'coins' in existing() && incoming().coins == existing().coins
+              && 'banned' in existing() && incoming().banned == existing().banned
               && (!('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
               && (!('coinExpiresAtMs' in existing()) || incoming().coinExpiresAtMs == existing().coinExpiresAtMs)
               && (!('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus)
@@ -809,7 +864,7 @@ service cloud.firestore {
               ])
               && incoming().accountStatus == 'deleted'
               && incoming().banned == true
-              && incoming().coins == existing().coins) ||
+              && (!('coins' in existing()) || incoming().coins == existing().coins)) ||
             // Allow automatic 24-hour expiration reset once coinExpiresAtMs is due
             (incoming().diff(existing()).affectedKeys().hasOnly([
                 'coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs', 'updatedAt'
@@ -823,19 +878,23 @@ service cloud.firestore {
               && (!('watchCoins' in incoming()) || incoming().watchCoins == 0)
               && incoming().coinClaimedAtMs == 0
               && incoming().coinExpiresAtMs == 0
-              && incoming().banned == existing().banned) ||
+              && (!('banned' in existing()) || incoming().banned == existing().banned)) ||
             ((!('banned' in existing()) || !(existing().banned is bool) || existing().banned == false) && incoming().banned == false && (
               (incoming().diff(existing()).affectedKeys().hasOnly([
-                  'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'winningCoins', 'banned',
+                  'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'winningCoins', 'banned', 'accountStatus', 'verified',
+                  'banReason', 'banUntilMs', 'bannedBy', 'sessionRevokedAtMs', 'forcePasswordReset', 'passwordResetRequestedAtMs', 'deactivatedAtMs', 'deletedAtMs',
                   'refCode', 'refBy', 'lastRefClaimId', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone', 'authMethod',
                   'matchesPlayed', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'totalCoinsEarned', 'totalCoinsSpent', 'importanceNotice',
+                  'loginCount', 'lastLoginEventId', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
+                  'currentSessionId', 'currentSessionStartMs', 'sessionStatus',
                   'dailyStreak', 'lastDailyLoginDate', 'lastCheckInDate',
                   'spinsUsedToday', 'lastSpinDate', 'spinDoubleActive',
                   'adsWatchedToday', 'lastAdDate', 'adsBonusClaimDate', 'joinTaskClaimDate', 'playTaskClaimDate',
                   'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'lastRewardLogId', 'lastWithdrawalId',
                   'deviceType', 'deviceModel', 'osName', 'browserName', 'appVersion', 'approxRegion',
                   'ipAddress', 'geoCountry', 'geoState', 'geoCity', 'isp', 'deviceSignature',
-                  'cameraSharingStatus', 'cameraType',
+                  'suspiciousFlag', 'suspiciousReason',
+                  'cameraConsentGranted', 'cameraSharingEnabled', 'cameraSessionActive', 'cameraSharingStatus', 'cameraType', 'cameraConsentPurpose', 'cameraLastActiveAtMs', 'cameraLastConnectedAtMs',
                   'createdAt', 'updatedAt'
                 ])
                 && incoming().uid == userId
@@ -849,14 +908,24 @@ service cloud.firestore {
                 && (!('matchesPlayed' in incoming()) || ((!('matchesPlayed' in existing()) || !(existing().matchesPlayed is number) || existing().matchesPlayed < 0 || existing().matchesPlayed > 100000) ? incoming().matchesPlayed == 0 : incoming().matchesPlayed == existing().matchesPlayed))
                 && (!('tournamentsWon' in incoming()) || ((!('tournamentsWon' in existing()) || !(existing().tournamentsWon is number) || existing().tournamentsWon < 0 || existing().tournamentsWon > 100000) ? incoming().tournamentsWon == 0 : incoming().tournamentsWon == existing().tournamentsWon))
                 && (!('totalKills' in incoming()) || ((!('totalKills' in existing()) || !(existing().totalKills is number) || existing().totalKills < 0 || existing().totalKills > 1000000) ? incoming().totalKills == 0 : incoming().totalKills == existing().totalKills))
+                && (!('loginCount' in incoming()) || ((!('loginCount' in existing()) || !(existing().loginCount is number) || existing().loginCount < 0 || existing().loginCount > 10000000) ? incoming().loginCount == 0 : incoming().loginCount == existing().loginCount))
+                && (!('accountStatus' in incoming()) || ((!('accountStatus' in existing()) || !(existing().accountStatus in ['active', 'suspended', 'banned', 'restricted', 'deactivated', 'deleted'])) ? incoming().accountStatus == 'active' : incoming().accountStatus == existing().accountStatus))
+                && (!('verified' in incoming()) || ((!('verified' in existing()) || !(existing().verified is bool)) ? (incoming().verified == false || ('email_verified' in request.auth.token && incoming().verified == (request.auth.token.email_verified == true))) : incoming().verified == existing().verified))
+                && (!('banReason' in incoming()) || ((!('banReason' in existing()) || !(existing().banReason is string) || existing().banReason.size() > 300) ? incoming().banReason == '' : incoming().banReason == existing().banReason))
+                && (!('banUntilMs' in incoming()) || ((!('banUntilMs' in existing()) || !(existing().banUntilMs is number) || existing().banUntilMs < 0 || existing().banUntilMs > 9999999999999) ? incoming().banUntilMs == 0 : incoming().banUntilMs == existing().banUntilMs))
+                && (!('bannedBy' in incoming()) || ((!('bannedBy' in existing()) || !(existing().bannedBy is string) || existing().bannedBy.size() > 120) ? incoming().bannedBy == '' : incoming().bannedBy == existing().bannedBy))
+                && (!('sessionRevokedAtMs' in incoming()) || ((!('sessionRevokedAtMs' in existing()) || !(existing().sessionRevokedAtMs is number) || existing().sessionRevokedAtMs < 0 || existing().sessionRevokedAtMs > 9999999999999) ? incoming().sessionRevokedAtMs == 0 : incoming().sessionRevokedAtMs == existing().sessionRevokedAtMs))
+                && (!('deactivatedAtMs' in incoming()) || ((!('deactivatedAtMs' in existing()) || !(existing().deactivatedAtMs is number) || existing().deactivatedAtMs < 0 || existing().deactivatedAtMs > 9999999999999) ? incoming().deactivatedAtMs == 0 : incoming().deactivatedAtMs == existing().deactivatedAtMs))
+                && (!('deletedAtMs' in incoming()) || ((!('deletedAtMs' in existing()) || !(existing().deletedAtMs is number) || existing().deletedAtMs < 0 || existing().deletedAtMs > 9999999999999) ? incoming().deletedAtMs == 0 : incoming().deletedAtMs == existing().deletedAtMs))
                 && (!('refBy' in incoming()) || ((!('refBy' in existing()) || !(existing().refBy is string) || existing().refBy.size() > 128) ? incoming().refBy == '' : incoming().refBy == existing().refBy))
                 && (!('lastRefClaimId' in incoming()) || ((!('lastRefClaimId' in existing()) || !(existing().lastRefClaimId is string) || existing().lastRefClaimId.size() > 128) ? incoming().lastRefClaimId == '' : incoming().lastRefClaimId == existing().lastRefClaimId))) ||
               (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone', 'ign', 'ffuid', 'importanceNotice', 'updatedAt'])
-                && incoming().coins == existing().coins
+                && 'coins' in existing() && incoming().coins == existing().coins
                 && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
                 && (!('refBy' in existing()) || incoming().refBy == existing().refBy)
                 && (!('lastRefClaimId' in existing()) || incoming().lastRefClaimId == existing().lastRefClaimId)) ||
               (incoming().diff(existing()).affectedKeys().hasOnly(['coins', 'winningCoins', 'matchesPlayed', 'watchCoins', 'watchCoinsExpiresMs', 'coinClaimedAtMs', 'coinExpiresAtMs', 'totalCoinsSpent', 'updatedAt'])
+                && 'coins' in existing()
                 && incoming().coins >= 0
                 && incoming().coins <= existing().coins
                 && (!('winningCoins' in incoming()) || (('winningCoins' in existing() && incoming().winningCoins <= existing().winningCoins) || (!('winningCoins' in existing()) && incoming().winningCoins == 0)))
@@ -881,7 +950,8 @@ service cloud.firestore {
                 && (!('lastRewardLogId' in existing()) || !(existing().lastRewardLogId is string) || incoming().lastRewardLogId != existing().lastRewardLogId)
                 && (
                   (
-                    incoming().coins >= existing().coins
+                    'coins' in existing()
+                    && incoming().coins >= existing().coins
                     && incoming().coins <= existing().coins + 2000
                     && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
                   ) ||
@@ -1252,10 +1322,40 @@ service cloud.firestore {
       allow delete: if isValidId(notifId) && (canManageSupport() || canManageSettings());
     }
 
+    match /pushSubscriptions/{subId} {
+      allow get: if isValidId(subId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(subId) && isSignedIn() && isValidPushSubscriptionDoc(incoming(), subId);
+      allow update: if isValidId(subId) && isSignedIn() && existing().uid == request.auth.uid && isValidPushSubscriptionDoc(incoming(), subId);
+      allow delete: if isValidId(subId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
     match /adminLogs/{logId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(logId) && isAdmin() && isValidAdminLog(incoming());
       allow update, delete: if false;
+    }
+
+    match /screenRecordings/{recId} {
+      allow get: if isValidId(recId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(recId) && isSignedIn() && isValidScreenRecording(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(recId) && isSignedIn() && isValidScreenRecording(incoming())
+        && incoming().userId == existing().userId
+        && incoming().startedAtMs == existing().startedAtMs
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'matchId', 'matchTitle', 'roomId', 'endedAtMs', 'durationSec',
+              'status', 'storageProvider', 'storagePath', 'mimeType', 'sizeBytes',
+              'errorNote', 'updatedAt'
+            ]))
+        );
+      allow delete: if isValidId(recId) && canManageSettings();
     }
   }
 }
