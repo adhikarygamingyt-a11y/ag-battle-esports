@@ -75,6 +75,7 @@ const VAPID_FILE = path.resolve(DATA_DIR, 'vapid-keys.json');
 const SUBS_FILE = path.resolve(DATA_DIR, 'push-subscriptions.json');
 const SCHEDULED_FILE = path.resolve(DATA_DIR, 'scheduled-pushes.json');
 const STATS_FILE = path.resolve(DATA_DIR, 'push-delivery-stats.json');
+const FCM_TOKENS_FILE = path.resolve(DATA_DIR, 'fcm-tokens.json');
 const SUPER_ADMIN_EMAIL = 'adhikarygamingyt@gmail.com';
 const SUPER_ADMIN_UID = 'YQyQTr6i04dKU2UritZ22N9GgM13';
 const ALLOWED_ADMIN_ROLES = new Set([
@@ -124,11 +125,16 @@ function resolveRecordingPaths(recordingId: string): { binPath: string; metaPath
   return { binPath, metaPath };
 }
 
+type ApkConnectorType = 'twa' | 'webview' | 'capacitor' | 'external';
+
 interface StoredApkConfig {
   externalUrl: string;
   fileName: string;
   version: string;
   notes: string;
+  packageName: string;
+  sha256Fingerprints: string[];
+  connectorType: ApkConnectorType;
   updatedAtMs: number;
 }
 
@@ -141,6 +147,47 @@ function sanitizeApkFileName(raw: unknown): string {
   return 'ag-battle.apk';
 }
 
+function sanitizeAndroidPackageName(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(s) && s.length <= 120) {
+    return s;
+  }
+  return 'com.agbattle.app';
+}
+
+function normalizeSha256Fingerprint(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const hex = raw.replace(/[^a-fA-F0-9]/g, '').toUpperCase();
+  if (hex.length !== 64) return null;
+  const pairs: string[] = [];
+  for (let i = 0; i < 64; i += 2) {
+    pairs.push(hex.slice(i, i + 2));
+  }
+  return pairs.join(':');
+}
+
+function normalizeSha256FingerprintList(raw: unknown): string[] {
+  const tokens = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[\s,;]+/)
+    : [];
+  const out = new Set<string>();
+  for (const item of tokens) {
+    const normalized = normalizeSha256Fingerprint(item);
+    if (normalized) out.add(normalized);
+    if (out.size >= 10) break;
+  }
+  return Array.from(out);
+}
+
+function sanitizeConnectorType(raw: unknown): ApkConnectorType {
+  if (raw === 'twa' || raw === 'webview' || raw === 'capacitor' || raw === 'external') {
+    return raw;
+  }
+  return 'twa';
+}
+
 function readStoredApkConfig(): StoredApkConfig {
   try {
     if (fs.existsSync(APK_CONFIG_FILE)) {
@@ -150,6 +197,9 @@ function readStoredApkConfig(): StoredApkConfig {
         fileName: sanitizeApkFileName(parsed.fileName),
         version: typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim().slice(0, 32) : '2.4.0',
         notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 240) : '',
+        packageName: sanitizeAndroidPackageName(parsed.packageName),
+        sha256Fingerprints: normalizeSha256FingerprintList(parsed.sha256Fingerprints),
+        connectorType: sanitizeConnectorType(parsed.connectorType),
         updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : 0,
       };
     }
@@ -161,6 +211,9 @@ function readStoredApkConfig(): StoredApkConfig {
     fileName: 'ag-battle.apk',
     version: '2.4.0',
     notes: '',
+    packageName: 'com.agbattle.app',
+    sha256Fingerprints: [],
+    connectorType: 'twa',
     updatedAtMs: 0,
   };
 }
@@ -725,6 +778,27 @@ async function startServer(): Promise<void> {
   const app = express();
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    const isCapacitorOrigin =
+      origin === 'https://localhost' ||
+      origin === 'http://localhost' ||
+      origin === 'capacitor://localhost' ||
+      origin === 'ionic://localhost';
+    if (isCapacitorOrigin && req.path.startsWith('/api/')) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-Recording-Id, X-Recording-Mime'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
   app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
@@ -830,6 +904,87 @@ async function startServer(): Promise<void> {
       writeJsonArray(SUBS_FILE, subscriptions);
     }
     res.json({ ok: true });
+  });
+
+  app.post('/api/push/fcm-register', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const platform = typeof req.body?.platform === 'string' ? req.body.platform.trim().slice(0, 32) : 'android';
+    if (!token || token.length < 20 || token.length > 512) {
+      res.status(400).json({ error: 'Valid FCM device token is required' });
+      return;
+    }
+    try {
+      const existing = readJsonArray<{ uid: string; token: string; platform: string; updatedAtMs: number }>(
+        FCM_TOKENS_FILE
+      );
+      const filtered = existing.filter((item) => item.token !== token);
+      filtered.push({
+        uid: authResult.decoded.uid,
+        token,
+        platform,
+        updatedAtMs: Date.now(),
+      });
+      writeJsonArray(FCM_TOKENS_FILE, filtered.slice(-1000));
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Failed to store FCM device token' });
+    }
+  });
+
+  app.post('/api/push/test-self', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const rawDelay = Number(req.body?.delaySec);
+    const delaySec = Number.isFinite(rawDelay) ? Math.max(1, Math.min(30, Math.floor(rawDelay))) : 5;
+    const title =
+      typeof req.body?.title === 'string' && req.body.title.trim()
+        ? req.body.title.trim().slice(0, 120)
+        : 'AG BATTLE Alert';
+    const message =
+      typeof req.body?.message === 'string' && req.body.message.trim()
+        ? req.body.message.trim().slice(0, 500)
+        : 'Notifications are active on this device.';
+
+    const uid = authResult.decoded.uid;
+    const remoteSubs = await fetchFirestorePushSubscriptions(authResult.token);
+    if (remoteSubs.length > 0) {
+      subscriptions = mergeSubscriptions(subscriptions, remoteSubs);
+      writeJsonArray(SUBS_FILE, subscriptions);
+    }
+
+    const userSubs = subscriptions.filter((s) => s.uid === uid);
+    if (userSubs.length === 0) {
+      res.status(400).json({ error: 'No active push subscription on this device yet. Enable Match Alerts first.' });
+      return;
+    }
+
+    const job: PushJob = {
+      id: `self_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      notificationId: `self_${Date.now()}`,
+      title,
+      message,
+      category: 'tournament',
+      targetType: 'user',
+      targetUserId: uid,
+      icon: '/pwa-192x192.png',
+      url: '/?dest=contests',
+      createdAtMs: Date.now(),
+    };
+
+    const authToken = authResult.token;
+    setTimeout(() => {
+      void dispatchPushJob(job, authToken).catch(() => {});
+    }, delaySec * 1000);
+
+    res.json({ ok: true, scheduled: true, totalTargets: userSubs.length });
   });
 
   app.post('/api/push/send', async (req: Request, res: Response) => {
@@ -2181,10 +2336,74 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  // ==================== OFFICIAL ANDROID APK RELEASE HOSTING ====================
+  // ==================== OFFICIAL ANDROID APK RELEASE & CONNECTOR HOSTING ====================
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.path === '/manifest.webmanifest' ||
+      req.path === '/.well-known/assetlinks.json' ||
+      req.path === '/pwa-192x192.png' ||
+      req.path === '/pwa-512x512.png' ||
+      req.path === '/pwa-maskable-512x512.png'
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const fingerprints =
+      cfg.sha256Fingerprints.length > 0
+        ? cfg.sha256Fingerprints
+        : ['REPLACE_WITH_PLAY_CONSOLE_APP_SIGNING_SHA256'];
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json');
+    res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: cfg.packageName || 'com.agbattle.app',
+          sha256_cert_fingerprints: fingerprints,
+        },
+      },
+    ]);
+  });
+
+  app.get(['/capacitor.config.json', '/api/app/capacitor-config.json'], (req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('x-forwarded-host') || req.get('host') || '';
+    const liveOrigin = host ? `${proto}://${host}` : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      appId: cfg.packageName || 'com.agbattle.app',
+      appName: 'AG BATTLE',
+      webDir: 'dist',
+      backgroundColor: '#04060b',
+      server: {
+        url: liveOrigin,
+        androidScheme: 'https',
+        cleartext: false,
+      },
+      plugins: {
+        PushNotifications: {
+          presentationOptions: ['badge', 'sound', 'alert'],
+        },
+      },
+    });
+  });
+
   app.get('/api/app/apk-info', (_req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
     const hostedPath = resolveHostedApkBinaryPath();
+    const assetLinksReady = cfg.sha256Fingerprints.length > 0;
     res.setHeader('Cache-Control', 'no-store');
 
     if (hostedPath) {
@@ -2205,6 +2424,10 @@ async function startServer(): Promise<void> {
         version: cfg.version || '2.4.0',
         sizeBytes,
         notes: cfg.notes || '',
+        packageName: cfg.packageName,
+        sha256Fingerprints: cfg.sha256Fingerprints,
+        connectorType: cfg.connectorType,
+        assetLinksReady,
         updatedAtMs: mtimeMs,
       });
       return;
@@ -2220,6 +2443,10 @@ async function startServer(): Promise<void> {
         version: cfg.version || '2.4.0',
         sizeBytes: 0,
         notes: cfg.notes || '',
+        packageName: cfg.packageName,
+        sha256Fingerprints: cfg.sha256Fingerprints,
+        connectorType: cfg.connectorType,
+        assetLinksReady,
         updatedAtMs: cfg.updatedAtMs,
       });
       return;
@@ -2233,6 +2460,10 @@ async function startServer(): Promise<void> {
       version: cfg.version || '2.4.0',
       sizeBytes: 0,
       notes: cfg.notes || '',
+      packageName: cfg.packageName,
+      sha256Fingerprints: cfg.sha256Fingerprints,
+      connectorType: cfg.connectorType,
+      assetLinksReady,
       updatedAtMs: cfg.updatedAtMs,
     });
   });
@@ -2275,22 +2506,61 @@ async function startServer(): Promise<void> {
       fileName?: unknown;
       version?: unknown;
       notes?: unknown;
+      packageName?: unknown;
+      sha256Fingerprints?: unknown;
+      connectorType?: unknown;
     };
-    const rawUrl = typeof body.externalUrl === 'string' ? body.externalUrl.trim().slice(0, 500) : '';
+    const prevCfg = readStoredApkConfig();
+    const rawUrl =
+      body.externalUrl !== undefined
+        ? typeof body.externalUrl === 'string'
+          ? body.externalUrl.trim().slice(0, 500)
+          : ''
+        : prevCfg.externalUrl;
     if (rawUrl && !isValidExternalApkUrl(rawUrl)) {
       res.status(400).json({ error: 'External APK download URL must be a valid public HTTPS URL.' });
       return;
     }
 
+    const nextPkg =
+      body.packageName !== undefined
+        ? sanitizeAndroidPackageName(body.packageName)
+        : prevCfg.packageName;
+    if (
+      typeof body.packageName === 'string' &&
+      body.packageName.trim() &&
+      !/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(body.packageName.trim())
+    ) {
+      res.status(400).json({ error: 'Package Name must look like com.agbattle.app' });
+      return;
+    }
+
+    const nextFingerprints =
+      body.sha256Fingerprints !== undefined
+        ? normalizeSha256FingerprintList(body.sha256Fingerprints)
+        : prevCfg.sha256Fingerprints;
+
     ensureDataDir();
     const nextCfg: StoredApkConfig = {
       externalUrl: rawUrl,
-      fileName: sanitizeApkFileName(body.fileName),
+      fileName:
+        body.fileName !== undefined ? sanitizeApkFileName(body.fileName) : prevCfg.fileName,
       version:
         typeof body.version === 'string' && body.version.trim()
           ? body.version.trim().slice(0, 32)
-          : '2.4.0',
-      notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 240) : '',
+          : prevCfg.version,
+      notes:
+        body.notes !== undefined
+          ? typeof body.notes === 'string'
+            ? body.notes.trim().slice(0, 240)
+            : ''
+          : prevCfg.notes,
+      packageName: nextPkg,
+      sha256Fingerprints: nextFingerprints,
+      connectorType:
+        body.connectorType !== undefined
+          ? sanitizeConnectorType(body.connectorType)
+          : prevCfg.connectorType,
       updatedAtMs: Date.now(),
     };
     fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
@@ -2347,6 +2617,9 @@ async function startServer(): Promise<void> {
           fileName: safeName,
           version: rawVersion ? rawVersion.slice(0, 32) : prevCfg.version,
           notes: prevCfg.notes,
+          packageName: prevCfg.packageName,
+          sha256Fingerprints: prevCfg.sha256Fingerprints,
+          connectorType: prevCfg.connectorType,
           updatedAtMs: Date.now(),
         };
         fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });

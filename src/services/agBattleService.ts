@@ -1229,6 +1229,8 @@ export function formatAuthError(
       return `${providerLabel} login is unavailable right now. Please tap "Continue with Google" below for instant access.`;
     case 'auth/operation-not-supported-in-this-environment':
       return 'This in-app browser blocked sign-in. Tap "Open App in New Browser Tab" or open this link in Chrome/Safari.';
+    case 'auth/disallowed-useragent':
+      return 'Google Sign-In is blocked inside an embedded Android WebView. Use Email & Password login, open in Chrome, or enable TWA / Chrome Custom Tabs in your APK Connector.';
     case 'auth/invalid-oauth-provider':
     case 'auth/invalid-provider-id':
       if (options?.isAdminContext) {
@@ -1263,8 +1265,13 @@ export function formatAuthError(
       return 'This account has been disabled by an administrator.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a moment and try again.';
-    default:
-      return err instanceof Error ? err.message : 'Authentication failed.';
+    default: {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.toLowerCase().includes('disallowed_useragent')) {
+        return 'Google Sign-In is blocked inside an embedded Android WebView. Use Email & Password login, open in Chrome, or enable TWA / Chrome Custom Tabs in your APK Connector.';
+      }
+      return msg || 'Authentication failed.';
+    }
   }
 }
 
@@ -1771,8 +1778,9 @@ export async function applyReferralCode(
     const userSnap = await getDoc(doc(db, 'users', user.uid));
     const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
-    const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 300000);
+    const rawBaseCoins = Number(latestUser.coins);
+    const baseCoins = expired ? 0 : (Number.isFinite(rawBaseCoins) && rawBaseCoins >= 0 ? rawBaseCoins : 0);
 
     await runWithUserRepair(user.uid, async () => {
       const batch = writeBatch(db);
@@ -1816,8 +1824,9 @@ export async function claimReferralBonus(
     const userSnap = await getDoc(doc(db, 'users', user.uid));
     const latestUser = userSnap.exists() ? (userSnap.data() as UserProfile) : user;
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 15000);
-    const baseCoins = expired ? 0 : Math.max(0, Number(latestUser.coins) || 0);
+    const expired = isUserCoinBalanceExpired(latestUser, nowMs - 300000);
+    const rawBaseCoins = Number(latestUser.coins);
+    const baseCoins = expired ? 0 : (Number.isFinite(rawBaseCoins) && rawBaseCoins >= 0 ? rawBaseCoins : 0);
 
     await runWithUserRepair(user.uid, async () => {
       const batch = writeBatch(db);
@@ -2124,34 +2133,88 @@ async function runRewardClaimTransaction(params: {
   amount: number;
   label: string;
   dayKey: string;
+  dailyLimit?: number;
   buildUserUpdates: (current: UserProfile) => Record<string, unknown>;
-}): Promise<{ nextTotalRewards: number; playerIgn: string; playerMatches: number; playerKills: number }> {
-  const { uid, logId, type, amount, label, dayKey, buildUserUpdates } = params;
+}): Promise<{ nextTotalRewards: number; playerIgn: string; playerMatches: number; playerKills: number; logId: string }> {
+  const { uid, logId, type, amount, label, dayKey, dailyLimit, buildUserUpdates } = params;
   const activeUid = auth.currentUser?.uid || uid;
   let nextTotalRewards = amount;
   let playerIgn = 'Player';
   let playerMatches = 0;
   let playerKills = 0;
+  let finalLogId = logId;
 
   await runTransaction(db, async (tx) => {
     const userRef = doc(db, 'users', activeUid);
-    const logRef = doc(db, 'users', activeUid, 'rewardLogs', logId);
-    const [userSnap, logSnap] = await Promise.all([tx.get(userRef), tx.get(logRef)]);
+    const userSnap = await tx.get(userRef);
 
     if (!userSnap.exists()) throw new Error('Player profile not found.');
-    if (logSnap.exists()) throw new Error('Already claimed today.');
 
     const uData = userSnap.data() as UserProfile;
     if (uData.banned) throw new Error('Your account is banned.');
 
+    let chosenLogId = logId;
+    if (type === 'spin_win') {
+      const safeSpinLimit = Math.max(1, Math.min(50, Math.floor(Number(dailyLimit) || 3)));
+      const uSpinsToday =
+        uData.lastSpinDate === dayKey ? Math.max(0, Math.floor(Number(uData.spinsUsedToday) || 0)) : 0;
+      if (uSpinsToday >= safeSpinLimit) {
+        throw new Error('No free spins left today. Come back tomorrow!');
+      }
+      const primarySuffix = uSpinsToday + 1;
+      const candidateA = `spin_${dayKey}_${primarySuffix}`;
+      const randomB = Math.min(999, Math.max(100, ((Date.now() + primarySuffix * 37) % 890) + 100));
+      const randomC = randomB >= 990 ? randomB - 11 : randomB + 7;
+      const candidates = Array.from(
+        new Set([candidateA, logId, `spin_${dayKey}_${randomB}`, `spin_${dayKey}_${randomC}`])
+      ).filter((id) => id && id !== uData.lastRewardLogId);
+
+      const candidateSnaps = await Promise.all(
+        candidates.map((id) => tx.get(doc(db, 'users', activeUid, 'rewardLogs', id)))
+      );
+      const freeIdx = candidateSnaps.findIndex((s) => !s.exists());
+      if (freeIdx < 0) {
+        throw new Error('Daily spin log limit reached. Please retry in a moment.');
+      }
+      chosenLogId = candidates[freeIdx];
+    } else if (type === 'watch_ad') {
+      const safeAdLimit = Math.max(1, Math.min(50, Math.floor(Number(dailyLimit) || 6)));
+      const uAdsToday =
+        uData.lastAdDate === dayKey ? Math.max(0, Math.floor(Number(uData.adsWatchedToday) || 0)) : 0;
+      if (uAdsToday >= safeAdLimit) {
+        throw new Error(`Daily limit of ${safeAdLimit} ads reached. Come back tomorrow!`);
+      }
+      const nextAdSlot = uAdsToday + 1;
+      chosenLogId = `watch_ad_${dayKey}_${nextAdSlot}`;
+      if (uData.lastRewardLogId === chosenLogId) {
+        chosenLogId = `watch_ad_${dayKey}_${Math.min(999, nextAdSlot + 100)}`;
+      }
+      const logRef = doc(db, 'users', activeUid, 'rewardLogs', chosenLogId);
+      const logSnap = await tx.get(logRef);
+      if (logSnap.exists()) throw new Error('Already claimed today.');
+    } else {
+      const logRef = doc(db, 'users', activeUid, 'rewardLogs', chosenLogId);
+      const logSnap = await tx.get(logRef);
+      if (logSnap.exists()) throw new Error('Already claimed today.');
+    }
+
+    finalLogId = chosenLogId;
+    const logRef = doc(db, 'users', activeUid, 'rewardLogs', chosenLogId);
+
     const nowMs = Date.now();
-    const expired = isUserCoinBalanceExpired(uData, nowMs - 15000);
+    // Only reset expired coins inside reward tx if >5 min past expiry (expireUserCoinsIfDue handles exact expiry)
+    const expired = isUserCoinBalanceExpired(uData, nowMs - 300000);
     const effectiveUser: UserProfile = expired
       ? { ...uData, coins: 0, winningCoins: 0, watchCoins: 0 }
       : uData;
 
     const extraUpdates = buildUserUpdates(effectiveUser);
-    const currentCoins = expired ? 0 : Math.max(0, Math.floor(Number(uData.coins) || 0));
+    const rawCoins = Number(uData.coins);
+    const currentCoins = expired
+      ? 0
+      : Number.isFinite(rawCoins) && rawCoins >= 0
+      ? rawCoins
+      : 0;
     const currentRewards = Math.max(0, Math.floor(Number(uData.rewardsEarned) || 0));
     nextTotalRewards = currentRewards + amount;
     playerIgn = (uData.ign || uData.name || 'Player').trim().slice(0, 60) || 'Player';
@@ -2167,11 +2230,16 @@ async function runRewardClaimTransaction(params: {
       createdAt: serverTimestamp(),
     });
 
+    const clampMs = (v: unknown) => {
+      const n = Math.floor(Number(v) || 0);
+      return Number.isFinite(n) && n >= 0 ? Math.min(9999999999999, n) : 0;
+    };
+
     const userUpdatePayload: Record<string, unknown> = {
       coins: currentCoins + amount,
       rewardsEarned: nextTotalRewards,
       totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + amount,
-      lastRewardLogId: logId,
+      lastRewardLogId: chosenLogId,
       ...extraUpdates,
       updatedAt: serverTimestamp(),
     };
@@ -2186,14 +2254,14 @@ async function runRewardClaimTransaction(params: {
       userUpdatePayload.coinClaimedAtMs = nowMs;
       userUpdatePayload.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
     } else {
-      userUpdatePayload.coinClaimedAtMs = Number(uData.coinClaimedAtMs) || 0;
-      userUpdatePayload.coinExpiresAtMs = Number(uData.coinExpiresAtMs) || 0;
+      userUpdatePayload.coinClaimedAtMs = clampMs(uData.coinClaimedAtMs);
+      userUpdatePayload.coinExpiresAtMs = clampMs(uData.coinExpiresAtMs);
     }
 
     tx.update(userRef, userUpdatePayload);
   });
 
-  return { nextTotalRewards, playerIgn, playerMatches, playerKills };
+  return { nextTotalRewards, playerIgn, playerMatches, playerKills, logId: finalLogId };
 }
 
 async function executeDailyRewardClaim(params: {
@@ -2203,12 +2271,13 @@ async function executeDailyRewardClaim(params: {
   amount: number;
   label: string;
   dayKey: string;
+  dailyLimit?: number;
   buildUserUpdates: (current: UserProfile) => Record<string, unknown>;
 }): Promise<number> {
   const activeUid = auth.currentUser?.uid || params.uid;
   const resolvedParams = { ...params, uid: activeUid };
-  const { logId, amount } = resolvedParams;
-  const path = `users/${activeUid}/rewardLogs/${logId}`;
+  const { amount } = resolvedParams;
+  let path = `users/${activeUid}/rewardLogs/${resolvedParams.logId}`;
   try {
     await auth.currentUser?.getIdToken().catch(() => {});
     await expireUserCoinsIfDue(activeUid);
@@ -2218,6 +2287,7 @@ async function executeDailyRewardClaim(params: {
       playerIgn: string;
       playerMatches: number;
       playerKills: number;
+      logId: string;
     };
 
     try {
@@ -2225,17 +2295,15 @@ async function executeDailyRewardClaim(params: {
     } catch (firstErr) {
       const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
       if (msg.toLowerCase().includes('permission')) {
-        const repaired = await repairUserProfileIfNeeded(activeUid).catch(() => false);
-        if (repaired) {
-          result = await runRewardClaimTransaction(resolvedParams);
-        } else {
-          throw firstErr;
-        }
+        await auth.currentUser?.getIdToken(true).catch(() => {});
+        await repairUserProfileIfNeeded(activeUid).catch(() => false);
+        result = await runRewardClaimTransaction(resolvedParams);
       } else {
         throw firstErr;
       }
     }
 
+    path = `users/${activeUid}/rewardLogs/${result.logId}`;
     const { nextTotalRewards, playerIgn, playerMatches, playerKills } = result;
 
     // Non-blocking leaderboard sync so reward claims never abort on secondary leaderboard doc
@@ -2284,6 +2352,9 @@ async function executeDailyRewardClaim(params: {
     if (
       error instanceof Error &&
       (error.message.includes('Already claimed') ||
+        error.message.includes('No free spins') ||
+        error.message.includes('Daily limit') ||
+        error.message.includes('Daily spin log') ||
         error.message.includes('Player profile not found') ||
         error.message.includes('account is banned'))
     ) {
@@ -2352,12 +2423,18 @@ export async function claimWatchAdReward(
     amount,
     label: `Watched Ad #${slot}`,
     dayKey,
-    buildUserUpdates: (uData) => ({
-      adsWatchedToday: slot,
-      lastAdDate: dayKey,
-      watchCoins: (Number(uData.watchCoins) || 0) + amount,
-      watchCoinsExpiresMs: 0,
-    }),
+    dailyLimit: safeLimit,
+    buildUserUpdates: (uData) => {
+      const liveAds =
+        uData.lastAdDate === dayKey ? Math.max(0, Math.floor(Number(uData.adsWatchedToday) || 0)) : 0;
+      const nextSlot = Math.min(safeLimit, Math.max(1, liveAds + 1));
+      return {
+        adsWatchedToday: nextSlot,
+        lastAdDate: dayKey,
+        watchCoins: Math.max(0, Number(uData.watchCoins) || 0) + amount,
+        watchCoinsExpiresMs: 0,
+      };
+    },
   });
 }
 
@@ -2538,11 +2615,19 @@ export async function performSpinAndWin(
       ? `Spin & Win · +${awardedCoins} Coins`
       : 'Spin & Win · Better luck next time',
     dayKey,
-    buildUserUpdates: () => ({
-      spinsUsedToday: nextSpinNumber,
-      lastSpinDate: dayKey,
-      spinDoubleActive: nextDouble,
-    }),
+    dailyLimit: safeLimit,
+    buildUserUpdates: (uData) => {
+      const liveSpins =
+        uData.lastSpinDate === dayKey
+          ? Math.max(0, Math.floor(Number(uData.spinsUsedToday) || 0))
+          : 0;
+      const liveNextSpin = Math.min(safeLimit, Math.max(1, liveSpins + 1));
+      return {
+        spinsUsedToday: liveNextSpin,
+        lastSpinDate: dayKey,
+        spinDoubleActive: nextDouble,
+      };
+    },
   });
 
   return {

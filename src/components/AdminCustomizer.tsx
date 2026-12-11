@@ -1,4 +1,6 @@
 import {
+  AlertTriangle,
+  CheckCircle2,
   Coins,
   Copy,
   Download,
@@ -12,6 +14,7 @@ import {
   Save,
   Settings,
   ShieldCheck,
+  Smartphone,
   Trash2,
   UploadCloud,
   Wallet,
@@ -40,6 +43,7 @@ import {
   seedSampleTournaments,
 } from '../services/agBattleService';
 import { FEATURED_CATEGORIES, PaymentSettings, PublicSettings } from '../types/ag';
+import { resolveApiUrl } from '../utils/capacitorBridge';
 import { readCompressedImage } from '../utils/imageUtils';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import { SocialMediaBannerManager } from './AdminBannerManager';
@@ -85,11 +89,15 @@ export function AdminCustomizer({
   const [apkFileName, setApkFileName] = useState('ag-battle.apk');
   const [apkHostedSource, setApkHostedSource] = useState<'server_file' | 'external_url' | 'pwa_only'>('pwa_only');
   const [apkHostedSize, setApkHostedSize] = useState(0);
+  const [apkPackageName, setApkPackageName] = useState('com.agbattle.app');
+  const [apkSha256Input, setApkSha256Input] = useState('');
+  const [apkConnectorType, setApkConnectorType] = useState<'twa' | 'webview' | 'capacitor' | 'external'>('capacitor');
+  const [apkAssetLinksReady, setApkAssetLinksReady] = useState(false);
   const [apkBusy, setApkBusy] = useState(false);
 
   const loadApkInfo = async () => {
     try {
-      const res = await fetch('/api/app/apk-info', { cache: 'no-store' });
+      const res = await fetch(resolveApiUrl('/api/app/apk-info'), { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as {
         source?: 'server_file' | 'external_url' | 'pwa_only';
@@ -97,10 +105,20 @@ export function AdminCustomizer({
         downloadUrl?: string;
         fileName?: string;
         sizeBytes?: number;
+        packageName?: string;
+        sha256Fingerprints?: string[];
+        connectorType?: 'twa' | 'webview' | 'capacitor' | 'external';
+        assetLinksReady?: boolean;
       };
       setApkHostedSource(data.source || 'pwa_only');
       setApkHostedSize(data.sizeBytes || 0);
       setApkFileName(data.fileName || 'ag-battle.apk');
+      if (data.packageName) setApkPackageName(data.packageName);
+      if (Array.isArray(data.sha256Fingerprints)) {
+        setApkSha256Input(data.sha256Fingerprints.join('\n'));
+      }
+      if (data.connectorType) setApkConnectorType(data.connectorType);
+      setApkAssetLinksReady(Boolean(data.assetLinksReady));
       if (data.externalUrl) {
         setApkExternalUrl(data.externalUrl);
       } else if (data.source === 'external_url' && data.downloadUrl) {
@@ -117,13 +135,54 @@ export function AdminCustomizer({
     void loadApkInfo();
   }, []);
 
+  const copyConnectorValue = (label: string, value: string) => {
+    if (!value) return;
+    void navigator.clipboard?.writeText(value).then(() => {
+      showToast(`Copied ${label}`);
+    });
+  };
+
+  const handleSaveApkConnector = async () => {
+    const user = auth.currentUser;
+    if (!user) return showToast('Admin login session required');
+    const cleanPkg = apkPackageName.trim() || 'com.agbattle.app';
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(cleanPkg)) {
+      return showToast('Package Name must look like com.agbattle.app');
+    }
+    setApkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(resolveApiUrl('/api/admin/apk-config'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          packageName: cleanPkg,
+          sha256Fingerprints: apkSha256Input,
+          connectorType: apkConnectorType,
+          version: setDraft.appVersion || '2.4.0',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'Failed to save APK Connector settings');
+      await loadApkInfo();
+      showToast('APK Connector configuration saved cleanly');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to save APK Connector config');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
   const handleSaveApkUrl = async () => {
     const user = auth.currentUser;
     if (!user) return showToast('Admin login session required');
     setApkBusy(true);
     try {
       const token = await user.getIdToken();
-      const res = await fetch('/api/admin/apk-config', {
+      const res = await fetch(resolveApiUrl('/api/admin/apk-config'), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -157,7 +216,7 @@ export function AdminCustomizer({
     setApkBusy(true);
     try {
       const token = await user.getIdToken();
-      const res = await fetch('/api/admin/apk-upload', {
+      const res = await fetch(resolveApiUrl('/api/admin/apk-upload'), {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -184,7 +243,7 @@ export function AdminCustomizer({
     setApkBusy(true);
     try {
       const token = await user.getIdToken();
-      const res = await fetch('/api/admin/apk-binary', {
+      const res = await fetch(resolveApiUrl('/api/admin/apk-binary'), {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -1468,6 +1527,213 @@ export function AdminCustomizer({
                 }}
               >
                 Reset All Settings to Factory Defaults
+              </button>
+            </div>
+          </div>
+
+          {/* Android APK Connector Setup */}
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-[#38bdf8]" />
+                  <span>Android APK Connector Setup</span>
+                </h3>
+                <p className="text-[11.5px] text-[#94a3b8] mt-0.5">
+                  Connect AG BATTLE to PWABuilder, Bubblewrap, Capacitor, or any Android APK builder using these verified endpoints.
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                  apkAssetLinksReady
+                    ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
+                    : 'border-amber-500/40 bg-amber-950/50 text-amber-200'
+                }`}
+              >
+                {apkAssetLinksReady ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {apkAssetLinksReady
+                    ? 'Asset Links Verified'
+                    : 'Add SHA-256 for Full-Screen TWA'}
+                </span>
+              </span>
+            </div>
+
+            {typeof window !== 'undefined' ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  {[
+                    {
+                      label: 'Live Web App URL (Server URL)',
+                      value: window.location.origin,
+                    },
+                    {
+                      label: 'Capacitor Config JSON Endpoint',
+                      value: `${window.location.origin}/capacitor.config.json`,
+                    },
+                    {
+                      label: 'PWA Web Manifest URL',
+                      value: `${window.location.origin}/manifest.webmanifest`,
+                    },
+                    {
+                      label: 'Digital Asset Links URL',
+                      value: `${window.location.origin}/.well-known/assetlinks.json`,
+                    },
+                    {
+                      label: 'App Launcher Icon (512×512 PNG)',
+                      value: `${window.location.origin}/pwa-512x512.png`,
+                    },
+                    {
+                      label: 'Public AG Battle APK Download Page',
+                      value: `${window.location.origin}/ag-battle-apk-download`,
+                    },
+                  ].map((endpoint) => (
+                    <div
+                      key={endpoint.label}
+                      className="rounded-xl border border-[#1a2f5c] bg-[#081024] px-3 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] font-bold uppercase tracking-wide text-[#7dd3fc]">
+                          {endpoint.label}
+                        </div>
+                        <div className="text-xs font-mono text-white truncate mt-0.5">
+                          {endpoint.value}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyConnectorValue(endpoint.label, endpoint.value)}
+                        className="ag-btn sm ghost shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Capacitor Quick-Connect Bar */}
+                <div className="rounded-xl border border-sky-500/30 bg-[#07122a] p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-white">
+                      Capacitor Quick-Connect ({apkPackageName || 'com.agbattle.app'})
+                    </div>
+                    <div className="text-[11px] font-mono text-sky-200/90 mt-0.5 truncate">
+                      npm run build &amp;&amp; npx cap add android &amp;&amp; npx cap sync android
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const capJson = JSON.stringify(
+                          {
+                            appId: apkPackageName.trim() || 'com.agbattle.app',
+                            appName: setDraft.appName || 'AG BATTLE',
+                            webDir: 'dist',
+                            server: {
+                              url: window.location.origin,
+                              androidScheme: 'https',
+                              cleartext: false,
+                            },
+                            plugins: {
+                              PushNotifications: {
+                                presentationOptions: ['badge', 'sound', 'alert'],
+                              },
+                            },
+                          },
+                          null,
+                          2
+                        );
+                        copyConnectorValue('capacitor.config.json', capJson);
+                      }}
+                      className="ag-btn sm ghost"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy capacitor.config.json</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyConnectorValue(
+                          'Capacitor CLI commands',
+                          `CAPACITOR_SERVER_URL=${window.location.origin} npm run cap:sync && npm run cap:open`
+                        )
+                      }
+                      className="ag-btn sm ghost"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy CLI Sync</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Android Package Name (Application ID)
+                </span>
+                <input
+                  className="ag-input font-mono text-xs"
+                  value={apkPackageName}
+                  onChange={(e) => setApkPackageName(e.target.value)}
+                  placeholder="com.agbattle.app"
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  APK Connector Mode
+                </span>
+                <select
+                  className="ag-input text-xs"
+                  value={apkConnectorType}
+                  onChange={(e) =>
+                    setApkConnectorType(
+                      e.target.value as 'twa' | 'webview' | 'capacitor' | 'external'
+                    )
+                  }
+                >
+                  <option value="twa">TWA / Chrome Custom Tabs (Recommended for Google Login)</option>
+                  <option value="capacitor">Capacitor / Native Wrapper</option>
+                  <option value="webview">Embedded Android WebView</option>
+                  <option value="external">Custom External APK Builder</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Play Console / Signing Keystore SHA-256 Fingerprints (one per line or comma-separated)
+              </span>
+              <textarea
+                rows={2}
+                className="ag-input font-mono text-xs"
+                value={apkSha256Input}
+                onChange={(e) => setApkSha256Input(e.target.value)}
+                placeholder="AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-[#94a3b8] max-w-2xl">
+                Tip: Enable <strong className="text-white">Trusted Web Activity (TWA)</strong> or{' '}
+                <strong className="text-white">Chrome Custom Tabs</strong> in your APK Connector so{' '}
+                Google Sign-In works seamlessly inside the APK without browser restrictions. Once your APK is built, upload it below to publish it on <span className="font-mono text-sky-300">/ag-battle-apk-download</span>.
+              </p>
+              <button
+                type="button"
+                disabled={apkBusy}
+                onClick={() => void handleSaveApkConnector()}
+                className="ag-btn sm shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{apkBusy ? 'Saving...' : 'Save Connector Settings'}</span>
               </button>
             </div>
           </div>

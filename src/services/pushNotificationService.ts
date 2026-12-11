@@ -3,8 +3,9 @@ import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import { auth, db } from '../firebase';
 import { AppNotification, NotificationCategory, UserProfile } from '../types/ag';
+import { resolveApiUrl } from '../utils/capacitorBridge';
 
-export type OsNotificationResult = 'shown' | 'denied' | 'unsupported';
+export type OsNotificationResult = 'shown' | 'denied' | 'unsupported' | 'suppressed_foreground';
 
 export interface PushEligibility {
   active: boolean;
@@ -87,7 +88,7 @@ let cachedVapidPublicKey: string | null = null;
 async function fetchServerVapidPublicKey(): Promise<string | null> {
   if (cachedVapidPublicKey) return cachedVapidPublicKey;
   try {
-    const res = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
+    const res = await fetch(resolveApiUrl('/api/push/vapid-public-key'), { cache: 'no-store' });
     if (!res.ok) return null;
     const json = (await res.json()) as { configured?: boolean; publicKey?: string };
     if (json.configured && typeof json.publicKey === 'string' && json.publicKey.length > 20) {
@@ -197,7 +198,7 @@ export async function ensureDevicePushSubscribed(params: {
     const subJson = sub.toJSON();
     const [fsOk, apiRes] = await Promise.all([
       persistPushSubscriptionInFirestore(subJson, params.eligibility),
-      fetch('/api/push/subscribe', {
+      fetch(resolveApiUrl('/api/push/subscribe'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -224,7 +225,7 @@ export async function syncRawPushSubscription(params: {
   try {
     const [fsOk, apiRes] = await Promise.all([
       persistPushSubscriptionInFirestore(params.subscription, params.eligibility),
-      fetch('/api/push/subscribe', {
+      fetch(resolveApiUrl('/api/push/subscribe'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -251,7 +252,7 @@ export async function unsubscribeDevicePush(idToken: string): Promise<void> {
     const endpointHash = await computeEndpointHash(sub.endpoint);
     await Promise.all([
       deleteDoc(doc(db, 'pushSubscriptions', endpointHash)).catch(() => {}),
-      fetch('/api/push/unsubscribe', {
+      fetch(resolveApiUrl('/api/push/unsubscribe'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -273,7 +274,7 @@ export async function scheduleBackgroundTestPush(params: {
 }): Promise<{ ok: boolean; scheduled?: boolean; totalTargets?: number; sent?: number; error?: string }> {
   if (!params.idToken) return { ok: false, error: 'Sign in required' };
   try {
-    const res = await fetch('/api/push/test-self', {
+    const res = await fetch(resolveApiUrl('/api/push/test-self'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -326,7 +327,7 @@ export interface ServerPushStatsResponse {
 export async function fetchServerPushStats(idToken: string): Promise<ServerPushStatsResponse | null> {
   if (!idToken) return null;
   try {
-    const res = await fetch('/api/push/stats', {
+    const res = await fetch(resolveApiUrl('/api/push/stats'), {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -358,7 +359,7 @@ export async function sendServerPushNotification(
 ): Promise<{ sent?: number; totalTargets?: number; scheduled?: boolean } | null> {
   if (!idToken) return null;
   try {
-    const res = await fetch('/api/push/send', {
+    const res = await fetch(resolveApiUrl('/api/push/send'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -380,9 +381,18 @@ export async function deliverLocalOsNotification(params: {
   tag?: string;
   data?: Record<string, unknown>;
   onTap?: () => void;
+  allowForeground?: boolean;
 }): Promise<OsNotificationResult> {
   if (!isPushSupported()) return 'unsupported';
   if (Notification.permission !== 'granted') return 'denied';
+
+  const isActivelyUsingApp =
+    typeof document !== 'undefined' &&
+    document.visibilityState === 'visible' &&
+    (typeof document.hasFocus !== 'function' || document.hasFocus());
+  if (isActivelyUsingApp && !params.allowForeground) {
+    return 'suppressed_foreground';
+  }
 
   const iconUrl =
     params.icon && params.icon.startsWith('http')

@@ -42,10 +42,7 @@ import { FloatingCameraPreviewBar } from '../components/CameraConsentModal';
 import { EarnSubView, EarnViews } from '../components/EarnViews';
 import { usePlayerCameraSharing } from '../hooks/usePlayerCameraSharing';
 import {
-  HeadsUpAlertItem,
   HeadsUpKind,
-  HeadsUpNotificationBanner,
-  playNotificationCue,
 } from '../components/HeadsUpNotificationBanner';
 import { HomeBannerCarousel } from '../components/HomeBannerCarousel';
 import { LoginSplashAnimation } from '../components/LoginSplashAnimation';
@@ -139,6 +136,8 @@ import {
   UserProfile,
   WithdrawalRequest,
 } from '../types/ag';
+import { ApkNavigateDetail, initApkConnectorBridge } from '../utils/apkConnector';
+import { initCapacitorNativeBridge, resolveApiUrl } from '../utils/capacitorBridge';
 import { modeToBannerId } from '../utils/imageUtils';
 
 type BottomTab = 'earn' | 'home' | 'account';
@@ -188,7 +187,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   );
   const [pushBannerDismissed, setPushBannerDismissed] = useState(false);
   const handledInitialDestRef = useRef(false);
-  const [headsUpQueue, setHeadsUpQueue] = useState<HeadsUpAlertItem[]>([]);
   const [activitySheetOpen, setActivitySheetOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [liveActivityAlerts, setLiveActivityAlerts] = useState<StoredActivityAlert[]>([]);
@@ -1075,7 +1073,34 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     []
   );
 
-  const pushHeadsUpAlert = useCallback(
+  useEffect(() => {
+    initApkConnectorBridge('com.agbattle.app');
+    let cancelled = false;
+    void fetch(resolveApiUrl('/api/app/apk-info'), { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { packageName?: string } | null) => {
+        if (!cancelled && data?.packageName) {
+          initApkConnectorBridge(data.packageName);
+        }
+      })
+      .catch(() => {
+        // Offline or unreachable — keep default package ID
+      });
+
+    const handleApkNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<ApkNavigateDetail>).detail;
+      if (detail) {
+        navigateToPushDestination(detail);
+      }
+    };
+    window.addEventListener('agbattle:navigate', handleApkNavigate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('agbattle:navigate', handleApkNavigate);
+    };
+  }, [navigateToPushDestination]);
+
+  const recordActivityAlert = useCallback(
     (
       input: {
         id: string;
@@ -1088,10 +1113,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         category?: string;
         timestampMs?: number;
       },
-      options?: { showBanner?: boolean; recordFeed?: boolean }
+      options?: { recordFeed?: boolean }
     ) => {
       const uid = profile?.uid;
-      const showBanner = options?.showBanner !== false && profile?.importanceNotice !== false;
       const recordFeed = options?.recordFeed !== false;
       const ts = input.timestampMs || Date.now();
 
@@ -1113,29 +1137,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           return deduped;
         });
       }
-
-      if (showBanner) {
-        setHeadsUpQueue((prev) => {
-          if (prev.some((q) => q.id === input.id)) return prev;
-          playNotificationCue();
-          return [
-            ...prev,
-            {
-              id: input.id,
-              title: input.title,
-              body: input.body,
-              senderLabel: input.senderLabel,
-              timeLabel: 'now',
-              kind: input.kind,
-              url: input.url,
-              category: input.category,
-              destination: input.destination,
-            },
-          ];
-        });
-      }
     },
-    [profile?.uid, profile?.importanceNotice]
+    [profile?.uid]
   );
 
   // Hydrate / reset per-user notification state & run 15s clock tick for scheduled notifications
@@ -1147,7 +1150,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     announcementsIdsRef.current = null;
     coinTxIdsRef.current = null;
     credsSnapshotRef.current = {};
-    setHeadsUpQueue([]);
 
     if (!uid) {
       setReadNotifIds(new Set());
@@ -1212,7 +1214,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           : payload.category === 'announcement'
           ? 'announcement'
           : 'push';
-      pushHeadsUpAlert({
+      recordActivityAlert({
         id: payload.tag || `fcm_${Date.now()}`,
         title: payload.title,
         body: payload.body,
@@ -1241,7 +1243,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     profile?.uid,
     pubSet.appName,
     pubSet.logoUrl,
-    pushHeadsUpAlert,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1291,7 +1293,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           ? 'Personal Alert'
           : 'Official';
 
-      pushHeadsUpAlert({
+      recordActivityAlert({
         id: n.id,
         title: n.title,
         body: n.message,
@@ -1323,7 +1325,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     notifClockMs,
     pubSet.appName,
     pubSet.logoUrl,
-    pushHeadsUpAlert,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1372,7 +1374,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           const title = `Room ID & Password Ready · ${matchTitle}`;
           const body = `Room ID: ${data.room}${data.rpass ? ` · Pass: ${data.rpass}` : ''}`;
 
-          pushHeadsUpAlert({
+          recordActivityAlert({
             id: alertId,
             title,
             body,
@@ -1406,7 +1408,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     activeJoinedTournamentIdsKey,
     pubSet.appName,
     pubSet.logoUrl,
-    pushHeadsUpAlert,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1439,7 +1441,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             ? `UTR ${p.utr || 'verified'} approved and credited to your wallet.`
             : `Your deposit request (${p.utr || 'UTR'}) was rejected. Check Wallet or Support.`;
 
-          pushHeadsUpAlert({
+          recordActivityAlert({
             id: alertId,
             title,
             body,
@@ -1463,7 +1465,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         if (!hasDeliveredNotification(profile.uid, alertId)) {
           markNotificationDelivered(profile.uid, alertId);
           const title = `Match Fee Refunded · +${p.amount} Coins`;
-          pushHeadsUpAlert({
+          recordActivityAlert({
             id: alertId,
             title,
             body: p.refundReason,
@@ -1478,7 +1480,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     });
 
     paymentsStatusRef.current = nextMap;
-  }, [myPayments, profile?.uid, pubSet.appName, pubSet.logoUrl, pushHeadsUpAlert, navigateToPushDestination]);
+  }, [myPayments, profile?.uid, pubSet.appName, pubSet.logoUrl, recordActivityAlert, navigateToPushDestination]);
 
   // Live activity diffing: Withdrawal approvals & rejections
   useEffect(() => {
@@ -1511,7 +1513,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               : `Your payout for ${w.coinsRequested} coins has been processed.`
             : `Your ₹${w.amountRs} withdrawal was declined and coins were returned.`;
 
-          pushHeadsUpAlert({
+          recordActivityAlert({
             id: alertId,
             title,
             body,
@@ -1539,7 +1541,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     profile?.uid,
     pubSet.appName,
     pubSet.logoUrl,
-    pushHeadsUpAlert,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1574,7 +1576,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         markNotificationDelivered(profile.uid, alertId);
         const title = `Support Reply · ${t.subject}`;
         const body = nextReply || `Your ticket was marked ${t.status}.`;
-        pushHeadsUpAlert({
+        recordActivityAlert({
           id: alertId,
           title,
           body,
@@ -1600,7 +1602,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     profile?.uid,
     pubSet.appName,
     pubSet.logoUrl,
-    pushHeadsUpAlert,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1622,7 +1624,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       const alertId = `ann_${a.id}`;
       if (!hasDeliveredNotification(profile.uid, alertId)) {
         markNotificationDelivered(profile.uid, alertId);
-        pushHeadsUpAlert({
+        recordActivityAlert({
           id: alertId,
           title: a.title || 'New Announcement',
           body: a.body,
@@ -1632,11 +1634,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           url: '/?dest=announcements',
           category: 'announcement',
         });
+        void deliverLocalOsNotification({
+          title: a.title || 'New Announcement',
+          body: a.body,
+          icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
+          tag: alertId,
+          data: { url: '/?dest=announcements', category: 'announcement' },
+          onTap: () => navigateToPushDestination({ destination: 'announcements' }),
+        });
       }
     });
 
     announcementsIdsRef.current = nextSet;
-  }, [announcements, profile?.uid, pubSet.appName, pushHeadsUpAlert]);
+  }, [announcements, profile?.uid, pubSet.appName, pubSet.logoUrl, recordActivityAlert, navigateToPushDestination]);
 
   // Live activity diffing: Coin credits, tournament wins & bonuses (24h auto-expiry remains strictly silent)
   useEffect(() => {
@@ -1674,7 +1684,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         const body = isAdminCoinAdd
           ? `Congratulations! ${tx.delta} coins have been added to your AG Battle wallet by the Admin.`
           : tx.reason || 'Added directly to your AG BATTLE wallet.';
-        pushHeadsUpAlert({
+        recordActivityAlert({
           id: alertId,
           title,
           body,
@@ -1696,7 +1706,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     });
 
     coinTxIdsRef.current = nextSet;
-  }, [myCoinTxs, profile?.uid, pubSet.appName, pubSet.logoUrl, pushHeadsUpAlert, navigateToPushDestination]);
+  }, [myCoinTxs, profile?.uid, pubSet.appName, pubSet.logoUrl, recordActivityAlert, navigateToPushDestination]);
 
   // Sync device Web Push subscription whenever user grants permission or eligibility changes
   useEffect(() => {
@@ -1760,7 +1770,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               : msg.category === 'announcement'
               ? 'announcement'
               : 'push';
-          pushHeadsUpAlert({
+          recordActivityAlert({
             id: msg.notificationId || `push_${Date.now()}`,
             title: msg.title,
             body: msg.body,
@@ -1806,7 +1816,56 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     profile?.importanceNotice,
     hasAnyRegistration,
     pubSet.appName,
-    pushHeadsUpAlert,
+    recordActivityAlert,
+    navigateToPushDestination,
+  ]);
+
+  // Capacitor Native Android Bridge (Back button, Deep links, FCM Push Notifications)
+  useEffect(() => {
+    if (!fbUser || !profile?.uid) return undefined;
+    const appName = pubSet.appName || 'AG BATTLE';
+    return initCapacitorNativeBridge({
+      getIdToken: () => fbUser.getIdToken().catch(() => null),
+      onNavigate: (dest) => navigateToPushDestination(dest),
+      onSilentPushReceived: (payload) => {
+        if (!payload.body) return;
+        recordActivityAlert({
+          id: payload.id,
+          title: payload.title,
+          body: payload.body,
+          senderLabel: `${appName} · Push Alert`,
+          kind:
+            payload.category === 'tournament'
+              ? 'tournament'
+              : payload.category === 'reward'
+              ? 'reward'
+              : payload.category === 'announcement'
+              ? 'announcement'
+              : 'push',
+          destination: resolvePushDestination({ url: payload.url, category: payload.category }),
+          url: payload.url,
+          category: payload.category,
+        });
+      },
+      onBackAtRoot: () => {
+        if (activitySheetOpen) {
+          setActivitySheetOpen(false);
+          return true;
+        }
+        if (matchView.open) {
+          setMatchView((v) => ({ ...v, open: false }));
+          return true;
+        }
+        return false;
+      },
+    });
+  }, [
+    fbUser,
+    profile?.uid,
+    pubSet.appName,
+    activitySheetOpen,
+    matchView.open,
+    recordActivityAlert,
     navigateToPushDestination,
   ]);
 
@@ -1828,13 +1887,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           });
         }
       }
-      showToast('Match & Room Alerts enabled on this device!');
-      await deliverLocalOsNotification({
-        title: `${pubSet.appName || 'AG BATTLE'} Alerts Active 🔔`,
-        body: 'You will now receive instant match times, Room ID drops & reward alerts!',
-        icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
-        tag: `ag_welcome_${Date.now()}`,
-      });
+      showToast('Background Match & Room Alerts enabled on this device!');
     } else if (nextPerm === 'denied') {
       showToast('Notifications blocked in browser settings. Enable them to receive tray alerts.');
     } else {
@@ -1843,28 +1896,16 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   };
 
   const handleTestPushAlert = async () => {
-    const previewId = `preview_${Date.now()}`;
-    const appName = pubSet.appName || 'AG BATTLE';
-    pushHeadsUpAlert(
-      {
-        id: previewId,
-        title: 'Full Map Match Add Time 🚨',
-        body: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
-        senderLabel: `${appName} · Live Preview`,
-        kind: 'tournament',
-        destination: 'contests',
-        url: '/?dest=contests',
-        category: 'tournament',
-      },
-      { recordFeed: false, showBanner: true }
-    );
-    const res = await deliverLocalOsNotification({
-      title: 'Full Map Match Add Time 🚨',
-      body: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
-      icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
-      tag: previewId,
-    });
-    if (fbUser && pushPermission === 'granted') {
+    if (pushPermission !== 'granted') {
+      const nextPerm = await requestPushPermission();
+      setPushPermission(nextPerm);
+      if (nextPerm !== 'granted') {
+        showToast('Allow device notifications first so alerts arrive on your phone tray.');
+        return;
+      }
+    }
+
+    if (fbUser) {
       const idToken = await fbUser.getIdToken().catch(() => null);
       if (idToken) {
         const bgRes = await scheduleBackgroundTestPush({
@@ -1874,14 +1915,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           message: '2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨',
         });
         if (bgRes.ok) {
-          showToast('Alert queued! Minimize app now to see the OS tray notification in 5s.');
+          showToast('Background alert queued! Minimize or close AG BATTLE now — notification arrives in 5s.');
           return;
         }
+        showToast(bgRes.error || 'Enable Match Alerts on this device first, then minimize app to test.');
+        return;
       }
     }
-    if (res === 'shown') {
-      showToast('Live heads-up & phone tray alert triggered!');
-    }
+    showToast('Sign in and allow notifications to test background tray delivery.');
   };
 
   const categoryCounts = useMemo(() => {
@@ -2309,24 +2350,6 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           </div>
         </div>
       </header>
-
-      {/* Instagram / Facebook Style Floating Mobile Heads-Up Notification Banner */}
-      <HeadsUpNotificationBanner
-        current={headsUpQueue[0] || null}
-        queuedCount={Math.max(0, headsUpQueue.length - 1)}
-        appName={pubSet.appName || 'AG BATTLE'}
-        logoSrc={logoSrc}
-        onTap={(item) => {
-          markItemRead(item.id);
-          setHeadsUpQueue((prev) => prev.filter((q) => q.id !== item.id));
-          navigateToPushDestination({
-            url: item.url,
-            destination: item.destination,
-            category: item.category,
-          });
-        }}
-        onDismiss={() => setHeadsUpQueue((prev) => prev.slice(1))}
-      />
 
       {/* Main Content Area */}
       <main className="max-w-5xl mx-auto px-4 pt-4">

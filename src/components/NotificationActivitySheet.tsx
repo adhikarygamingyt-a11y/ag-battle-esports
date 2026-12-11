@@ -119,7 +119,7 @@ export function NotificationActivitySheet({
               </div>
             </div>
 
-            {/* Mobile Tray / Heads-Up Controls */}
+            {/* Mobile Tray Alert Controls */}
             <div className="px-4 py-3 bg-[#0e1936] border-b border-[#1c2d54] flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <BellRing
@@ -129,10 +129,10 @@ export function NotificationActivitySheet({
                 />
                 <p className="text-xs text-slate-300 leading-snug">
                   {pushPermission === 'granted'
-                    ? 'Mobile tray alerts & live heads-up banners are active.'
+                    ? 'Device tray alerts active — notifications arrive on your phone tray when AG BATTLE is closed or minimized, like Facebook & Instagram.'
                     : pushPermission === 'denied'
-                    ? 'Phone tray alerts are blocked in browser Site Settings; in-app heads-up banners still appear.'
-                    : 'Enable device tray alerts so notifications appear on your phone even when AG BATTLE is minimized.'}
+                    ? 'Phone tray alerts are blocked in browser/device Settings; unread alerts still appear here.'
+                    : 'Enable device tray alerts so notifications appear on your phone tray when AG BATTLE is closed or in the background.'}
                 </p>
               </div>
 
@@ -152,7 +152,7 @@ export function NotificationActivitySheet({
                   className="min-h-[38px] px-3 rounded-xl bg-[#162752] hover:bg-[#1e346b] border border-[#2a4585] text-xs font-bold text-sky-200 flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  Preview Alert
+                  Test Background Push
                 </button>
               </div>
             </div>

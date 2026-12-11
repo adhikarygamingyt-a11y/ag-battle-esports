@@ -1001,10 +1001,10 @@ service cloud.firestore {
                 && (!('lastRewardLogId' in existing()) || !(existing().lastRewardLogId is string) || incoming().lastRewardLogId != existing().lastRewardLogId)
                 && (
                   (
-                    'coins' in existing()
-                    && incoming().coins >= existing().coins
-                    && incoming().coins <= existing().coins + 2000
-                    && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || incoming().winningCoins == existing().winningCoins)
+                    ((!('coins' in existing()) || !(existing().coins is number) || existing().coins < 0)
+                      ? (incoming().coins >= 0 && incoming().coins <= 2000)
+                      : (incoming().coins >= existing().coins && incoming().coins <= existing().coins + 2000))
+                    && (!('winningCoins' in incoming()) || !('winningCoins' in existing()) || !(existing().winningCoins is number) || existing().winningCoins < 0 || incoming().winningCoins == existing().winningCoins)
                   ) ||
                   (
                     'coinExpiresAtMs' in existing()

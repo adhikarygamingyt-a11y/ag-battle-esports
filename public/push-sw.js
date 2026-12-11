@@ -41,34 +41,47 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(
     (async () => {
-      await self.registration.showNotification(title, {
-        body,
-        icon,
-        badge,
-        tag,
-        renotify: true,
-        requireInteraction: false,
-        silent: false,
-        dir: 'auto',
-        vibrate: [250, 100, 250],
-        timestamp: Date.now(),
-        actions: [
-          {
-            action: 'open',
-            title: 'Open App',
-          },
-        ],
-        data: {
-          url,
-          notificationId,
-          category,
-        },
-      });
-
       const windowClients = await self.clients.matchAll({
         type: 'window',
         includeUncontrolled: true,
       });
+
+      const isActivelyViewingPlayerApp = windowClients.some((client) => {
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.pathname.startsWith('/admin')) return false;
+          return client.visibilityState === 'visible' && client.focused;
+        } catch {
+          return false;
+        }
+      });
+
+      if (!isActivelyViewingPlayerApp) {
+        await self.registration.showNotification(title, {
+          body,
+          icon,
+          badge,
+          tag,
+          renotify: true,
+          requireInteraction: false,
+          silent: false,
+          dir: 'auto',
+          vibrate: [250, 100, 250],
+          timestamp: Date.now(),
+          actions: [
+            {
+              action: 'open',
+              title: 'Open App',
+            },
+          ],
+          data: {
+            url,
+            notificationId,
+            category,
+          },
+        });
+      }
+
       for (const client of windowClients) {
         client.postMessage({
           type: 'AG_PUSH_RECEIVED',

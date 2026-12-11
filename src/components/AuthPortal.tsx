@@ -11,6 +11,8 @@ import {
   validatePromoCode,
 } from '../services/agBattleService';
 import { PublicSettings } from '../types/ag';
+import { detectAndroidWebView, detectApkRuntimeMode } from '../utils/apkConnector';
+import { isCapacitorNative, openCapacitorExternalUrl } from '../utils/capacitorBridge';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AuthPortalProps {
@@ -47,10 +49,10 @@ interface AuthPortalProps {
   showToast: (msg: string) => void;
 }
 
-function detectInAppBrowser(): boolean {
+function detectSocialInAppBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Telegram|WhatsApp|; wv\)/i.test(ua);
+  return /FBAN|FBAV|Instagram|Line\/|MicroMessenger|Telegram|WhatsApp/i.test(ua);
 }
 
 export function AuthPortal({
@@ -181,7 +183,7 @@ export function AuthPortal({
           </div>
         ) : null}
 
-        {!fbUser && detectInAppBrowser() && typeof window !== 'undefined' ? (
+        {!fbUser && detectSocialInAppBrowser() && typeof window !== 'undefined' ? (
           <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-3 text-xs text-amber-100 space-y-2">
             <p>
               In-app browsers (WhatsApp, Instagram, Facebook, Telegram) often block Google login popups. Open this link in Chrome or Safari for instant login.
@@ -194,6 +196,38 @@ export function AuthPortal({
             >
               Open in Chrome / Browser
             </a>
+          </div>
+        ) : !fbUser &&
+          (detectAndroidWebView() || isCapacitorNative()) &&
+          detectApkRuntimeMode() !== 'twa' &&
+          typeof window !== 'undefined' &&
+          (authError?.toLowerCase().includes('webview') ||
+            authError?.toLowerCase().includes('disallowed_useragent') ||
+            isCapacitorNative() ||
+            Boolean(window.Android?.openExternalUrl || window.ApkConnector?.openExternalUrl)) ? (
+          <div className="mb-4 rounded-xl border border-sky-500/40 bg-sky-950/50 px-4 py-3 text-xs text-sky-100 space-y-2">
+            <p>
+              Running inside {isCapacitorNative() ? 'Capacitor Android' : 'an embedded Android WebView'}. Use Email &amp; Password below, or continue in Chrome if Google Sign-In prompts a WebView restriction.
+            </p>
+            {isCapacitorNative() ||
+            window.Android?.openExternalUrl ||
+            window.ApkConnector?.openExternalUrl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isCapacitorNative()) {
+                    void openCapacitorExternalUrl(window.location.href);
+                    return;
+                  }
+                  const opener =
+                    window.Android?.openExternalUrl || window.ApkConnector?.openExternalUrl;
+                  opener?.(window.location.href);
+                }}
+                className="inline-flex items-center justify-center rounded-lg bg-sky-400 hover:bg-sky-300 px-3 py-1.5 text-[11px] font-bold text-slate-950 transition-colors"
+              >
+                Continue Sign-In in Chrome
+              </button>
+            ) : null}
           </div>
         ) : null}
 

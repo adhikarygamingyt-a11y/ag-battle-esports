@@ -32,6 +32,7 @@ interface AndroidCameraBridge {
   requestCameraPermission?: () => boolean | Promise<boolean> | void;
   hasCameraPermission?: () => boolean;
   requestScreenCapture?: () => boolean | Promise<boolean> | void;
+  openExternalUrl?: (url: string) => void;
 }
 
 declare global {

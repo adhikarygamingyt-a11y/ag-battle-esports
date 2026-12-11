@@ -1078,6 +1078,7 @@ export function NotificationsAdminView({
       body: message || 'Match update alert',
       icon: logoSrc,
       tag: `ag_test_${Date.now()}`,
+      allowForeground: true,
     });
     if (res === 'shown') {
       showToast('OS Notification triggered — check your notification tray!');
@@ -1099,7 +1100,7 @@ export function NotificationsAdminView({
             <div>
               <h2 className="text-base font-extrabold text-white">Send Push Notification</h2>
               <p className="text-xs text-[#94a3b8]">
-                Delivers real OS / mobile notification tray alerts + in-app heads-up banners
+                Delivers real OS / mobile notification tray alerts when players are offline, minimized, or closed
               </p>
             </div>
           </div>
