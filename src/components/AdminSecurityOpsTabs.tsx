@@ -541,6 +541,7 @@ export function CoinLedgerView({
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!selectedPlayer) return showToast('Select a player first');
     setBusy(true);
     try {

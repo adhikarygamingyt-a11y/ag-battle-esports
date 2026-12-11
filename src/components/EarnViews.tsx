@@ -599,6 +599,21 @@ export function EarnViews({
                 const x2 = r * Math.cos(rad2);
                 const y2 = r * Math.sin(rad2);
                 const textAngle = i * sliceDeg;
+                const sliceEmoji = slice.isDouble || slice.label.toLowerCase() === '2x'
+                  ? '🎁'
+                  : slice.label === 'X' || slice.coins <= 0
+                  ? '❌'
+                  : slice.coins >= 100
+                  ? '🪙'
+                  : slice.coins >= 50
+                  ? '💰'
+                  : slice.coins >= 30
+                  ? '💵'
+                  : slice.coins >= 20
+                  ? '🤑'
+                  : slice.coins >= 10
+                  ? '🪙'
+                  : '💎';
                 return (
                   <g key={`${slice.label}-${i}`}>
                     <path
@@ -608,7 +623,15 @@ export function EarnViews({
                       strokeWidth="1.5"
                     />
                     <g transform={`rotate(${textAngle}) translate(0, -68)`}>
-                      <circle cx="0" cy="0" r="11" fill="rgba(255,255,255,0.16)" />
+                      <text
+                        x="0"
+                        y="5"
+                        textAnchor="middle"
+                        fontSize="19"
+                        aria-hidden="true"
+                      >
+                        {sliceEmoji}
+                      </text>
                       <text
                         x="0"
                         y="24"

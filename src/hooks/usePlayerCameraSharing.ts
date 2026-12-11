@@ -517,7 +517,7 @@ export function usePlayerCameraSharing(
 
         const username = prof.username || prof.ign || prof.name || 'Player';
         await publisher.start({
-          getToken: () => user.getIdToken(),
+          getToken: (forceRefresh) => user.getIdToken(Boolean(forceRefresh)),
           stream,
           username,
           cameraType: activeType,

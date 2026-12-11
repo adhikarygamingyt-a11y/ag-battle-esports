@@ -1198,6 +1198,10 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     let unsubFcm = () => {};
     const appName = pubSet.appName || 'AG BATTLE';
     void initFcmForegroundIfConfigured(app, (payload) => {
+      if (payload.tag) {
+        if (hasDeliveredNotification(profile.uid, payload.tag)) return;
+        markNotificationDelivered(profile.uid, payload.tag);
+      }
       const destUrl = payload.url || '/';
       const destination = resolvePushDestination({ url: destUrl, category: payload.category });
       const kind: HeadsUpKind =
@@ -1652,19 +1656,24 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       if (tx.type === 'coin_expired' || tx.type === 'payment_topup') return;
       if (
         tx.delta <= 0 ||
-        !['add', 'bonus', 'compensation', 'tournament_win', 'refund'].includes(tx.type)
+        !['add', 'bonus', 'compensation', 'set', 'tournament_win', 'refund'].includes(tx.type)
       ) {
         return;
       }
 
-      const alertId = `cointx_${tx.id}`;
+      const isAdminCoinAdd = ['add', 'bonus', 'compensation', 'set'].includes(tx.type);
+      const alertId = isAdminCoinAdd ? `coin_credit_${tx.id}` : `cointx_${tx.id}`;
       if (!hasDeliveredNotification(profile.uid, alertId)) {
         markNotificationDelivered(profile.uid, alertId);
         const isWin = tx.type === 'tournament_win';
         const title = isWin
           ? `Match Prize Won · +${tx.delta} Coins!`
+          : isAdminCoinAdd
+          ? '🪙 AG Battle – Coins Received!'
           : `Coins Credited · +${tx.delta} AG Coins`;
-        const body = tx.reason || 'Added directly to your AG BATTLE wallet.';
+        const body = isAdminCoinAdd
+          ? `Congratulations! ${tx.delta} coins have been added to your AG Battle wallet by the Admin.`
+          : tx.reason || 'Added directly to your AG BATTLE wallet.';
         pushHeadsUpAlert({
           id: alertId,
           title,

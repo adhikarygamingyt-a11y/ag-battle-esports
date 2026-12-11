@@ -669,6 +669,39 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "username", "userEmail", "startedAtMs", "status", "createdAt", "updatedAt"]
+    },
+    "CameraSignalSession": {
+      "title": "CameraSignalSession",
+      "description": "Fair-play WebRTC camera/screen live signaling session metadata for Firestore fallback transport.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "cameraType": { "type": "string", "enum": ["front", "back", "screen"] },
+        "sharingStatus": { "type": "string", "enum": ["Sharing Active", "Sharing Stopped", "Permission Denied", "Device Offline", "Stream Disconnected"] },
+        "active": { "type": "boolean" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["uid", "username", "cameraType", "sharingStatus", "active", "sessionId", "updatedAtMs"]
+    },
+    "CameraSignalPeer": {
+      "title": "CameraSignalPeer",
+      "description": "Per-admin WebRTC SDP and ICE candidate exchange document under a player camera signal session.",
+      "type": "object",
+      "properties": {
+        "viewerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "watchRequested": { "type": "boolean" },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "pubIce": { "type": "array" },
+        "viewIce": { "type": "array" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["viewerId", "adminUid", "targetUid", "watchRequested", "updatedAtMs"]
     }
   },
   "firestore": {
@@ -697,6 +730,8 @@
     "/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Targeted or broadcast notifications for players." },
     "/pushSubscriptions/{subId}": { "schema": { "$ref": "#/entities/PushSubscription" }, "description": "Persisted Web Push endpoint subscriptions for closed-app mobile OS tray delivery." },
     "/adminLogs/{logId}": { "schema": { "$ref": "#/entities/AdminActivityLog" }, "description": "Immutable admin audit log trail." },
-    "/screenRecordings/{recId}": { "schema": { "$ref": "#/entities/ScreenRecording" }, "description": "Fair-play player screen recording metadata and storage pointers." }
+    "/screenRecordings/{recId}": { "schema": { "$ref": "#/entities/ScreenRecording" }, "description": "Fair-play player screen recording metadata and storage pointers." },
+    "/cameraSignals/{userId}": { "schema": { "$ref": "#/entities/CameraSignalSession" }, "description": "Live fair-play WebRTC camera signaling session doc." },
+    "/cameraSignals/{userId}/peers/{viewerId}": { "schema": { "$ref": "#/entities/CameraSignalPeer" }, "description": "WebRTC SDP and ICE candidate exchange between player publisher and authorized admin viewer." }
   }
 }

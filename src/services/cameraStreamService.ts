@@ -1,3 +1,13 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
+import { auth, db } from '../firebase';
 import { CameraFacingType, CameraSharingStatus } from '../types/ag';
 
 export interface CameraSessionSummary {
@@ -38,6 +48,70 @@ export const CAMERA_RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 };
+
+type TokenGetter = (forceRefresh?: boolean) => Promise<string>;
+
+interface FirestoreSignalSessionDoc {
+  uid: string;
+  username: string;
+  cameraType: CameraFacingType;
+  sharingStatus: CameraSharingStatus;
+  active: boolean;
+  sessionId: string;
+  updatedAtMs: number;
+}
+
+interface FirestoreRtcDesc {
+  type: RTCSdpType;
+  sdp: string;
+}
+
+interface FirestoreIceCandidate {
+  candidate?: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+}
+
+interface FirestorePeerDoc {
+  viewerId: string;
+  adminUid: string;
+  targetUid: string;
+  sessionId?: string;
+  watchRequested: boolean;
+  offer?: FirestoreRtcDesc;
+  answer?: FirestoreRtcDesc;
+  pubIce?: FirestoreIceCandidate[];
+  viewIce?: FirestoreIceCandidate[];
+  updatedAtMs: number;
+}
+
+function sanitizeRtcDesc(sdp: RTCSessionDescription | RTCSessionDescriptionInit | null | undefined): FirestoreRtcDesc | null {
+  if (!sdp || typeof sdp.type !== 'string' || typeof sdp.sdp !== 'string' || !sdp.sdp) {
+    return null;
+  }
+  return {
+    type: sdp.type.slice(0, 32) as RTCSdpType,
+    sdp: sdp.sdp.slice(0, 16384),
+  };
+}
+
+function sanitizeIceCandidate(cand: RTCIceCandidateInit): FirestoreIceCandidate {
+  const out: FirestoreIceCandidate = {};
+  if (typeof cand.candidate === 'string') out.candidate = cand.candidate;
+  if (typeof cand.sdpMid === 'string' || cand.sdpMid === null) out.sdpMid = cand.sdpMid;
+  if (typeof cand.sdpMLineIndex === 'number' || cand.sdpMLineIndex === null) {
+    out.sdpMLineIndex = cand.sdpMLineIndex;
+  }
+  if (typeof cand.usernameFragment === 'string' || cand.usernameFragment === null) {
+    out.usernameFragment = cand.usernameFragment;
+  }
+  return out;
+}
+
+function toSafeSignalId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || 'peer';
+}
 
 function getCameraWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -285,9 +359,21 @@ export async function fetchAdminCameraSessions(
 
 export class CameraPublisherClient {
   private ws: WebSocket | null = null;
-  private transport: 'ws' | 'http' | null = null;
+  private transport: 'ws' | 'http' | 'firestore' | null = null;
   private httpSessionId = '';
-  private getTokenFn: (() => Promise<string>) | null = null;
+  private firestoreSessionId = '';
+  private firestoreUid = '';
+  private firestorePeersUnsub: (() => void) | null = null;
+  private firestorePeerState = new Map<
+    string,
+    {
+      sessionId?: string;
+      appliedAnswerSdp?: string;
+      viewIceCount: number;
+      pubIceList: FirestoreIceCandidate[];
+    }
+  >();
+  private getTokenFn: TokenGetter | null = null;
   private pollAbortController: AbortController | null = null;
   private peerMap = new Map<string, RTCPeerConnection>();
   private pendingIceMap = new Map<string, RTCIceCandidateInit[]>();
@@ -303,7 +389,7 @@ export class CameraPublisherClient {
   }
 
   async start(params: {
-    getToken: () => Promise<string>;
+    getToken: TokenGetter;
     stream: MediaStream;
     username: string;
     cameraType: CameraFacingType;
@@ -315,18 +401,29 @@ export class CameraPublisherClient {
     this.getTokenFn = params.getToken;
     this.transport = null;
     this.httpSessionId = '';
+    this.firestoreSessionId = '';
 
-    const token = await params.getToken();
+    const token = await params.getToken(false);
 
     try {
       await this.connectWebSocket(token);
       this.transport = 'ws';
+      return;
     } catch (wsErr) {
       if (this.disposed) throw wsErr;
-      // Seamless automatic fallback to authenticated HTTPS signaling when WS upgrade is blocked by proxy/WebView
+    }
+
+    try {
       await this.connectHttpFallback();
       this.transport = 'http';
+      return;
+    } catch (httpErr) {
+      if (this.disposed) throw httpErr;
     }
+
+    // Resilient Firestore WebRTC signaling fallback when direct WS/HTTP relay is blocked or unavailable
+    await this.connectFirestoreFallback();
+    this.transport = 'firestore';
   }
 
   private connectWebSocket(token: string): Promise<void> {
@@ -425,18 +522,26 @@ export class CameraPublisherClient {
     if (!this.getTokenFn) {
       throw new Error('Authentication token provider missing.');
     }
-    const token = await this.getTokenFn();
-    const res = await fetch('/api/camera/http/publisher/start', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        username: this.username,
-        cameraType: this.cameraType,
-      }),
-    });
+
+    const startWithToken = (t: string) =>
+      fetch('/api/camera/http/publisher/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${t}`,
+        },
+        body: JSON.stringify({
+          username: this.username,
+          cameraType: this.cameraType,
+        }),
+      });
+
+    let token = await this.getTokenFn(false);
+    let res = await startWithToken(token);
+    if (res.status === 401) {
+      token = await this.getTokenFn(true);
+      res = await startWithToken(token);
+    }
 
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
@@ -444,11 +549,11 @@ export class CameraPublisherClient {
         errBody.error ||
           (res.status === 401
             ? 'Authentication expired. Please sign in again to start sharing.'
-            : 'Unable to connect to Fair-Play stream server. Please check your internet connection.')
+            : 'Unable to reach HTTP stream relay.')
       );
     }
 
-    const data = (await res.json()) as { ok?: boolean; sessionId?: string };
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; sessionId?: string };
     if (!data.ok || !data.sessionId) {
       throw new Error('Invalid signaling session response from server.');
     }
@@ -457,13 +562,104 @@ export class CameraPublisherClient {
     void this.runHttpPollLoop();
   }
 
+  private async connectFirestoreFallback(): Promise<void> {
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      throw new Error('Sign in required to start live Fair-Play sharing.');
+    }
+    this.firestoreUid = uid;
+    this.firestoreSessionId = `fs_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    this.firestorePeerState.clear();
+
+    const sessionRef = doc(db, 'cameraSignals', uid);
+    await setDoc(sessionRef, {
+      uid,
+      username: (this.username || 'Player').trim().slice(0, 60) || 'Player',
+      cameraType: this.cameraType,
+      sharingStatus: 'Sharing Active',
+      active: true,
+      sessionId: this.firestoreSessionId,
+      updatedAtMs: Date.now(),
+    });
+
+    if (this.firestorePeersUnsub) {
+      this.firestorePeersUnsub();
+      this.firestorePeersUnsub = null;
+    }
+
+    this.firestorePeersUnsub = onSnapshot(
+      collection(db, 'cameraSignals', uid, 'peers'),
+      (snap) => {
+        if (this.disposed || this.transport !== 'firestore') return;
+        const presentIds = new Set<string>();
+        snap.docs.forEach((d) => {
+          const data = d.data() as FirestorePeerDoc;
+          const viewerId = d.id;
+          presentIds.add(viewerId);
+
+          if (!data.watchRequested) {
+            this.closeViewerPeer(viewerId);
+            this.firestorePeerState.delete(viewerId);
+            return;
+          }
+
+          let state = this.firestorePeerState.get(viewerId);
+          const peerSessionChanged = Boolean(state && data.sessionId && state.sessionId !== data.sessionId);
+          if (!state || peerSessionChanged || !this.peerMap.has(viewerId)) {
+            state = {
+              sessionId: data.sessionId || this.firestoreSessionId,
+              appliedAnswerSdp: undefined,
+              viewIceCount: 0,
+              pubIceList: [],
+            };
+            this.firestorePeerState.set(viewerId, state);
+            void this.createOfferForViewer(viewerId);
+            return;
+          }
+
+          if (data.answer?.sdp && state.appliedAnswerSdp !== data.answer.sdp) {
+            state.appliedAnswerSdp = data.answer.sdp;
+            void this.handleViewerAnswer(viewerId, data.answer);
+          }
+
+          const viewIce = Array.isArray(data.viewIce) ? data.viewIce : [];
+          while (state.viewIceCount < viewIce.length) {
+            const cand = viewIce[state.viewIceCount];
+            state.viewIceCount += 1;
+            if (cand) {
+              void this.handleViewerIce(viewerId, cand);
+            }
+          }
+        });
+
+        Array.from(this.peerMap.keys()).forEach((existingId) => {
+          if (!presentIds.has(existingId)) {
+            this.closeViewerPeer(existingId);
+            this.firestorePeerState.delete(existingId);
+          }
+        });
+      },
+      (err) => {
+        if (!this.disposed && this.transport === 'firestore') {
+          this.disposed = true;
+          this.closeAllPeers();
+          this.onUnexpectedDisconnect?.(
+            err instanceof Error ? err.message : 'Lost connection to live Fair-Play signaling'
+          );
+        }
+      }
+    );
+
+    this.startHeartbeat();
+  }
+
   private async runHttpPollLoop(): Promise<void> {
     let consecutiveFailures = 0;
     while (!this.disposed && this.transport === 'http' && this.httpSessionId && this.getTokenFn) {
       const ac = new AbortController();
       this.pollAbortController = ac;
       try {
-        const token = await this.getTokenFn();
+        const token = await this.getTokenFn(consecutiveFailures > 0);
         const res = await fetch(
           `/api/camera/http/publisher/poll?sessionId=${encodeURIComponent(this.httpSessionId)}`,
           {
@@ -591,6 +787,11 @@ export class CameraPublisherClient {
     this.disposed = true;
     this.clearHeartbeat();
     this.sendJson({ type: 'publisher:stop', reason }, true);
+    if (this.firestorePeersUnsub) {
+      this.firestorePeersUnsub();
+      this.firestorePeersUnsub = null;
+    }
+    this.firestorePeerState.clear();
     if (this.pollAbortController) {
       try {
         this.pollAbortController.abort();
@@ -610,6 +811,8 @@ export class CameraPublisherClient {
     }
     this.transport = null;
     this.httpSessionId = '';
+    this.firestoreSessionId = '';
+    this.firestoreUid = '';
     this.stream = null;
   }
 
@@ -732,10 +935,88 @@ export class CameraPublisherClient {
   }
 
   private sendJson(payload: Record<string, unknown>, keepalive = false): void {
+    if (this.transport === 'firestore') {
+      const uid = this.firestoreUid;
+      if (!uid) return;
+      const msgType = typeof payload.type === 'string' ? payload.type : '';
+      const sessionRef = doc(db, 'cameraSignals', uid);
+
+      if (msgType === 'ping') {
+        void updateDoc(sessionRef, { updatedAtMs: Date.now() }).catch(() => {});
+        return;
+      }
+
+      if (msgType === 'publisher:update_type') {
+        const nextType: CameraFacingType =
+          payload.cameraType === 'screen'
+            ? 'screen'
+            : payload.cameraType === 'back'
+            ? 'back'
+            : 'front';
+        void updateDoc(sessionRef, {
+          cameraType: nextType,
+          updatedAtMs: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+
+      if (msgType === 'publisher:stop') {
+        const reason = payload.reason;
+        const nextStatus: CameraSharingStatus =
+          reason === 'permission_denied'
+            ? 'Permission Denied'
+            : reason === 'offline'
+            ? 'Device Offline'
+            : 'Sharing Stopped';
+        void updateDoc(sessionRef, {
+          sharingStatus: nextStatus,
+          active: false,
+          updatedAtMs: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+
+      const targetViewerId = typeof payload.targetViewerId === 'string' ? payload.targetViewerId : '';
+      if (!targetViewerId) return;
+      const peerRef = doc(db, 'cameraSignals', uid, 'peers', targetViewerId);
+
+      if (msgType === 'signal:offer') {
+        const safeSdp = sanitizeRtcDesc(payload.sdp as RTCSessionDescriptionInit);
+        if (!safeSdp) return;
+        const pState = this.firestorePeerState.get(targetViewerId) || {
+          sessionId: this.firestoreSessionId,
+          viewIceCount: 0,
+          pubIceList: [],
+        };
+        pState.pubIceList = [];
+        this.firestorePeerState.set(targetViewerId, pState);
+        void updateDoc(peerRef, {
+          sessionId: this.firestoreSessionId,
+          offer: safeSdp,
+          pubIce: [],
+          updatedAtMs: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+
+      if (msgType === 'signal:ice' && payload.candidate) {
+        const pState = this.firestorePeerState.get(targetViewerId);
+        if (!pState || pState.pubIceList.length >= 40) return;
+        pState.pubIceList.push(sanitizeIceCandidate(payload.candidate as RTCIceCandidateInit));
+        const listCopy = [...pState.pubIceList];
+        void updateDoc(peerRef, {
+          pubIce: listCopy,
+          updatedAtMs: Date.now(),
+        }).catch(() => {});
+        return;
+      }
+      return;
+    }
+
     if (this.transport === 'http') {
       if (!this.httpSessionId || !this.getTokenFn) return;
       const sid = this.httpSessionId;
-      void this.getTokenFn()
+      void this.getTokenFn(false)
         .then((token) =>
           fetch('/api/camera/http/publisher/signal', {
             method: 'POST',
@@ -769,9 +1050,9 @@ interface CameraAdminViewerCallbacks {
 
 export class CameraAdminViewerClient {
   private ws: WebSocket | null = null;
-  private transport: 'ws' | 'http' | null = null;
+  private transport: 'ws' | 'http' | 'firestore' | null = null;
   private httpViewerId = '';
-  private getTokenFn: (() => Promise<string>) | null = null;
+  private getTokenFn: TokenGetter | null = null;
   private pollAbortController: AbortController | null = null;
   private peerMap = new Map<string, RTCPeerConnection>();
   private pendingIceMap = new Map<string, RTCIceCandidateInit[]>();
@@ -781,33 +1062,234 @@ export class CameraAdminViewerClient {
   private disposed = false;
   private callbacks: CameraAdminViewerCallbacks;
 
+  // Dual-path Firestore signaling bridge state (works as fallback AND cross-transport bridge)
+  private firestoreViewerId = '';
+  private firestoreSessionsUnsub: (() => void) | null = null;
+  private firestoreActiveMap = new Map<string, FirestoreSignalSessionDoc>();
+  private firestorePeerUnsubs = new Map<string, () => void>();
+  private firestorePeerMeta = new Map<
+    string,
+    {
+      appliedOfferKey?: string;
+      pubIceCount: number;
+      viewIceList: FirestoreIceCandidate[];
+    }
+  >();
+
   constructor(callbacks: CameraAdminViewerCallbacks) {
     this.callbacks = callbacks;
   }
 
-  async connect(getToken: () => Promise<string>): Promise<void> {
+  async connect(getToken: TokenGetter): Promise<void> {
     this.disposed = false;
     this.getTokenFn = getToken;
     this.transport = null;
     this.httpViewerId = '';
-    const token = await getToken();
+    const adminUid = auth.currentUser?.uid || 'admin';
+    this.firestoreViewerId = toSafeSignalId(
+      `adm_${adminUid}_${Math.random().toString(36).slice(2, 8)}`
+    );
+
+    const token = await getToken(false);
 
     try {
       await this.connectWebSocket(token);
       this.transport = 'ws';
+      this.startFirestoreBridge(false);
+      return;
     } catch (wsErr) {
       if (this.disposed) throw wsErr;
-      try {
-        await this.connectHttpFallback();
-        this.transport = 'http';
-      } catch (httpErr) {
-        const msg =
-          httpErr instanceof Error
-            ? httpErr.message
-            : 'Unable to connect to live camera preview server.';
-        this.callbacks.onConnectionError?.(msg);
-        throw httpErr;
+    }
+
+    try {
+      await this.connectHttpFallback();
+      this.transport = 'http';
+      this.startFirestoreBridge(false);
+      return;
+    } catch (httpErr) {
+      if (this.disposed) throw httpErr;
+    }
+
+    try {
+      await this.connectFirestoreFallback();
+      this.transport = 'firestore';
+    } catch (fsErr) {
+      const msg =
+        fsErr instanceof Error ? fsErr.message : 'Unable to connect to live camera preview server.';
+      this.callbacks.onConnectionError?.(msg);
+      throw fsErr;
+    }
+  }
+
+  private async connectFirestoreFallback(): Promise<void> {
+    if (!auth.currentUser?.uid) {
+      throw new Error('Administrator sign-in required for live camera preview.');
+    }
+    this.authed = true;
+    this.transport = 'firestore';
+    this.callbacks.onInitialSessions([]);
+    this.startFirestoreBridge(true);
+  }
+
+  private startFirestoreBridge(isPrimary: boolean): void {
+    if (this.firestoreSessionsUnsub || this.disposed) return;
+
+    this.firestoreSessionsUnsub = onSnapshot(
+      collection(db, 'cameraSignals'),
+      (snap) => {
+        if (this.disposed) return;
+        const nextList: CameraSessionSummary[] = [];
+        const now = Date.now();
+        const presentUids = new Set<string>();
+
+        snap.docs.forEach((d) => {
+          const data = d.data() as FirestoreSignalSessionDoc;
+          const uid = data.uid || d.id;
+          const fresh = Boolean(data.active && now - (data.updatedAtMs || 0) < 60_000);
+          presentUids.add(uid);
+
+          if (fresh) {
+            this.firestoreActiveMap.set(uid, data);
+          } else {
+            this.firestoreActiveMap.delete(uid);
+          }
+
+          const summary: CameraSessionSummary = {
+            uid,
+            username: data.username || 'Player',
+            cameraType: data.cameraType || 'front',
+            sharingStatus: fresh ? data.sharingStatus || 'Sharing Active' : data.sharingStatus || 'Device Offline',
+            connectionStatus: fresh ? 'Connected' : 'Disconnected',
+            active: fresh,
+            startedAtMs: data.updatedAtMs || now,
+            lastConnectedAtMs: data.updatedAtMs || now,
+          };
+          nextList.push(summary);
+
+          if (!isPrimary && fresh) {
+            // Surface Firestore fallback publishers seamlessly even when Admin connected via WS/HTTP
+            this.callbacks.onSessionUpdate(summary);
+          } else if (isPrimary) {
+            this.callbacks.onSessionUpdate(summary);
+            if (!fresh) {
+              this.closePeer(uid);
+              this.cleanupFirestorePeer(uid);
+            }
+          }
+        });
+
+        this.firestoreActiveMap.forEach((_val, uid) => {
+          if (!presentUids.has(uid)) {
+            this.firestoreActiveMap.delete(uid);
+            if (isPrimary) {
+              this.closePeer(uid);
+              this.cleanupFirestorePeer(uid);
+            }
+          }
+        });
+
+        if (isPrimary && nextList.length > 0) {
+          this.watchedUids.forEach((uid) => {
+            if (this.firestoreActiveMap.get(uid)?.active) {
+              this.watchViaFirestore(uid);
+            }
+          });
+        }
+      },
+      (err) => {
+        if (isPrimary && !this.disposed) {
+          this.callbacks.onConnectionError?.(
+            err instanceof Error ? err.message : 'Live Fair-Play camera listener paused.'
+          );
+        }
       }
+    );
+  }
+
+  private watchViaFirestore(uid: string): void {
+    const adminUid = auth.currentUser?.uid;
+    if (!adminUid || !this.firestoreViewerId || this.disposed) return;
+
+    const fsSession = this.firestoreActiveMap.get(uid);
+    const peerRef = doc(db, 'cameraSignals', uid, 'peers', this.firestoreViewerId);
+    const sessionId = fsSession?.sessionId || `s_${Date.now()}`;
+    const currentMeta = this.firestorePeerMeta.get(uid) || {
+      appliedOfferKey: undefined,
+      pubIceCount: 0,
+      viewIceList: [],
+    };
+    currentMeta.viewIceList = [];
+    this.firestorePeerMeta.set(uid, currentMeta);
+
+    void (async () => {
+      try {
+        const existingSnap = await getDoc(peerRef);
+        if (existingSnap.exists()) {
+          await updateDoc(peerRef, {
+            sessionId,
+            watchRequested: true,
+            viewIce: [],
+            updatedAtMs: Date.now(),
+          });
+        } else {
+          await setDoc(peerRef, {
+            viewerId: this.firestoreViewerId,
+            adminUid,
+            targetUid: uid,
+            sessionId,
+            watchRequested: true,
+            updatedAtMs: Date.now(),
+          });
+        }
+      } catch {
+        // Parent session doc might have closed concurrently
+      }
+    })();
+
+    if (this.firestorePeerUnsubs.has(uid)) return;
+
+    const unsub = onSnapshot(
+      peerRef,
+      (snap) => {
+        if (this.disposed || !snap.exists()) return;
+        const data = snap.data() as FirestorePeerDoc;
+        const meta = this.firestorePeerMeta.get(uid);
+        if (!meta) return;
+
+        if (data.offer?.sdp) {
+          const offerKey = `${data.sessionId || ''}:${data.offer.sdp.slice(0, 80)}:${data.offer.sdp.length}`;
+          if (meta.appliedOfferKey !== offerKey) {
+            meta.appliedOfferKey = offerKey;
+            meta.pubIceCount = 0;
+            void this.handlePublisherOffer(uid, data.offer);
+          }
+        }
+
+        const pubIce = Array.isArray(data.pubIce) ? data.pubIce : [];
+        while (meta.pubIceCount < pubIce.length) {
+          const cand = pubIce[meta.pubIceCount];
+          meta.pubIceCount += 1;
+          if (cand) {
+            void this.handlePublisherIce(uid, cand);
+          }
+        }
+      },
+      () => {
+        // Ignore transient peer watch errors
+      }
+    );
+    this.firestorePeerUnsubs.set(uid, unsub);
+  }
+
+  private cleanupFirestorePeer(uid: string): void {
+    const unsub = this.firestorePeerUnsubs.get(uid);
+    if (unsub) {
+      unsub();
+      this.firestorePeerUnsubs.delete(uid);
+    }
+    this.firestorePeerMeta.delete(uid);
+    if (this.firestoreViewerId) {
+      void deleteDoc(doc(db, 'cameraSignals', uid, 'peers', this.firestoreViewerId)).catch(() => {});
     }
   }
 
@@ -910,22 +1392,30 @@ export class CameraAdminViewerClient {
     if (!this.getTokenFn) {
       throw new Error('Authentication provider unavailable.');
     }
-    const token = await this.getTokenFn();
-    const res = await fetch('/api/camera/http/viewer/connect', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: '{}',
-    });
+
+    const connectWithToken = (t: string) =>
+      fetch('/api/camera/http/viewer/connect', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${t}`,
+        },
+        body: '{}',
+      });
+
+    let token = await this.getTokenFn(false);
+    let res = await connectWithToken(token);
+    if (res.status === 401) {
+      token = await this.getTokenFn(true);
+      res = await connectWithToken(token);
+    }
 
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errBody.error || 'Unable to connect to live camera preview server.');
+      throw new Error(errBody.error || 'Unable to connect to HTTP camera viewer endpoint.');
     }
 
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       viewerId?: string;
       sessions?: CameraSessionSummary[];
@@ -950,7 +1440,7 @@ export class CameraAdminViewerClient {
       const ac = new AbortController();
       this.pollAbortController = ac;
       try {
-        const token = await this.getTokenFn();
+        const token = await this.getTokenFn(consecutiveFailures > 0);
         const res = await fetch(
           `/api/camera/http/viewer/poll?viewerId=${encodeURIComponent(this.httpViewerId)}`,
           {
@@ -1026,6 +1516,10 @@ export class CameraAdminViewerClient {
     }
 
     if (msg.type === 'viewer:unavailable' && typeof msg.targetUid === 'string') {
+      if (this.firestoreActiveMap.get(msg.targetUid)?.active) {
+        this.watchViaFirestore(msg.targetUid);
+        return;
+      }
       this.closePeer(msg.targetUid);
       if (msg.session && typeof msg.session === 'object') {
         this.callbacks.onSessionUpdate(msg.session as CameraSessionSummary);
@@ -1061,6 +1555,10 @@ export class CameraAdminViewerClient {
     if (this.watchedUids.has(uid) && this.peerMap.has(uid)) return;
     this.watchedUids.add(uid);
     this.callbacks.onPeerStateChange(uid, 'connecting');
+    if (this.transport === 'firestore' || this.firestoreActiveMap.get(uid)?.active) {
+      this.watchViaFirestore(uid);
+      return;
+    }
     if (this.authed) {
       this.sendJson({ type: 'viewer:watch', targetUid: uid });
     }
@@ -1069,7 +1567,8 @@ export class CameraAdminViewerClient {
   unwatch(uid: string): void {
     this.watchedUids.delete(uid);
     this.closePeer(uid);
-    if (this.authed) {
+    this.cleanupFirestorePeer(uid);
+    if (this.authed && this.transport !== 'firestore') {
       this.sendJson({ type: 'viewer:unwatch', targetUid: uid });
     }
   }
@@ -1078,7 +1577,17 @@ export class CameraAdminViewerClient {
     this.disposed = true;
     this.authed = false;
     this.clearHeartbeat();
-    this.sendJson({ type: 'viewer:disconnect' }, true);
+    if (this.transport !== 'firestore') {
+      this.sendJson({ type: 'viewer:disconnect' }, true);
+    }
+    if (this.firestoreSessionsUnsub) {
+      this.firestoreSessionsUnsub();
+      this.firestoreSessionsUnsub = null;
+    }
+    Array.from(this.firestorePeerUnsubs.keys()).forEach((uid) => {
+      this.cleanupFirestorePeer(uid);
+    });
+    this.firestoreActiveMap.clear();
     if (this.pollAbortController) {
       try {
         this.pollAbortController.abort();
@@ -1121,6 +1630,18 @@ export class CameraAdminViewerClient {
 
     pc.onicecandidate = (event) => {
       if (event.candidate && !this.disposed) {
+        if (this.firestorePeerUnsubs.has(fromUid)) {
+          const meta = this.firestorePeerMeta.get(fromUid);
+          if (meta && meta.viewIceList.length < 40) {
+            meta.viewIceList.push(sanitizeIceCandidate(event.candidate.toJSON()));
+            const copy = [...meta.viewIceList];
+            void updateDoc(doc(db, 'cameraSignals', fromUid, 'peers', this.firestoreViewerId), {
+              viewIce: copy,
+              updatedAtMs: Date.now(),
+            }).catch(() => {});
+          }
+          return;
+        }
         this.sendJson({
           type: 'signal:ice',
           targetUid: fromUid,
@@ -1151,6 +1672,16 @@ export class CameraAdminViewerClient {
       }
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
+      if (this.firestorePeerUnsubs.has(fromUid)) {
+        const safeAns = sanitizeRtcDesc(pc.localDescription);
+        if (safeAns) {
+          void updateDoc(doc(db, 'cameraSignals', fromUid, 'peers', this.firestoreViewerId), {
+            answer: safeAns,
+            updatedAtMs: Date.now(),
+          }).catch(() => {});
+        }
+        return;
+      }
       this.sendJson({
         type: 'signal:answer',
         targetUid: fromUid,
@@ -1222,10 +1753,13 @@ export class CameraAdminViewerClient {
   }
 
   private sendJson(payload: Record<string, unknown>, keepalive = false): void {
+    if (this.transport === 'firestore') {
+      return;
+    }
     if (this.transport === 'http') {
       if (!this.httpViewerId || !this.getTokenFn) return;
       const vid = this.httpViewerId;
-      void this.getTokenFn()
+      void this.getTokenFn(false)
         .then((token) =>
           fetch('/api/camera/http/viewer/signal', {
             method: 'POST',

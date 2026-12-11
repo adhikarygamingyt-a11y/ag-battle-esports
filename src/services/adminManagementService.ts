@@ -440,6 +440,8 @@ export async function adminAdjustUserCoins(params: {
   }
 
   const path = `users/${targetUser.uid}`;
+  const txRef = doc(collection(db, 'coinTransactions'));
+  const txId = txRef.id;
   let txRecord: Omit<CoinTransaction, 'id' | 'createdAt'> | null = null;
 
   try {
@@ -492,7 +494,6 @@ export async function adminAdjustUserCoins(params: {
 
         tx.update(userRef, userUpdates);
 
-        const txRef = doc(collection(db, 'coinTransactions'));
         const username = (data.username || data.ign || data.name || 'Player').trim().slice(0, 60) || 'Player';
         const userEmail = (data.email || `${data.uid}@player.agbattle`).trim().slice(0, 120);
         const txType: CoinTxType = mode;
@@ -559,10 +560,11 @@ export async function adminAdjustUserCoins(params: {
       );
       if (r.delta !== 0) {
         void dispatchAdminPushQuietly({
-          title: r.delta > 0 ? 'Coins Added to Wallet 🪙' : 'Wallet Coins Updated 🪙',
+          notificationId: r.delta > 0 ? `coin_credit_${txId}` : `coin_debit_${txId}`,
+          title: r.delta > 0 ? '🪙 AG Battle – Coins Received!' : 'Wallet Coins Updated 🪙',
           message:
             r.delta > 0
-              ? `+${r.delta} 𝐀𝐆 coins credited (${cleanReason}). New balance: ${r.newBalance} 𝐀𝐆.`
+              ? `Congratulations! ${r.delta} coins have been added to your AG Battle wallet by the Admin.`
               : `${r.delta} 𝐀𝐆 coins deducted (${cleanReason}). New balance: ${r.newBalance} 𝐀𝐆.`,
           category: 'reward',
           targetType: 'user',

@@ -69,13 +69,7 @@ import { BrandHeader } from '../components/BrandHeader';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { RedeemCodePhoto, UpiMethodPhoto } from '../components/PaymentMethodArtwork';
 import { ToastBar } from '../components/ToastBar';
-import {
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../firebase';
+import { auth, db, googleProvider } from '../firebase';
 import {
   AdminActorMeta,
   adminAdjustUserCoins,
@@ -400,6 +394,25 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   useEffect(() => {
     if (!authReady || !authorizedAdmin) return undefined;
 
+    let notifiedFailure = false;
+    const onListenerError = (label: string, error: unknown) => {
+      console.warn(`Admin listener warning (${label}):`, error);
+      if (!notifiedFailure) {
+        notifiedFailure = true;
+        showToast(`Some admin data (${label}) could not sync. Verify permissions or refresh.`);
+      }
+    };
+
+    const canUsers = hasAdminPermission(adminGrant, 'users_view');
+    const canLogins = hasAdminPermission(adminGrant, 'logins_view');
+    const canSessions = hasAdminPermission(adminGrant, 'sessions_view');
+    const canCoins = hasAdminPermission(adminGrant, 'coins');
+    const canSupport = hasAdminPermission(adminGrant, 'support');
+    const canNotifs = hasAdminPermission(adminGrant, 'notifications');
+    const canLogs = hasAdminPermission(adminGrant, 'logs');
+    const canRbac = hasAdminPermission(adminGrant, 'rbac');
+    const canViewRecordings = hasAdminPermission(adminGrant, 'recordings_view');
+
     const unsubPaySet = onSnapshot(
       doc(db, 'settings', 'payment'),
       (snap) => {
@@ -409,7 +422,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           setUpiDraft(d.upi);
         }
       },
-      (error) => handleFirestoreError(error, OperationType.GET, 'settings/payment')
+      (error) => onListenerError('payment settings', error)
     );
 
     const unsubBanners = onSnapshot(
@@ -432,20 +445,21 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         setModeBannersRaw(rawMap);
         setModeMatchBanners(matchMap);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'modeBanners')
+      (error) => onListenerError('mode banners', error)
     );
 
-    const unsubUsers = onSnapshot(
-      collection(db, 'users'),
-      (snap) => {
-        // Strictly strip phone numbers (`mobile`) before storing in Admin state
-        const list = snap.docs
-          .map((d) => sanitizeUserForAdmin(d.data() as UserProfile))
-          .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
-        setPlayers(list);
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'users')
-    );
+    const unsubUsers = canUsers
+      ? onSnapshot(
+          collection(db, 'users'),
+          (snap) => {
+            const list = snap.docs
+              .map((d) => sanitizeUserForAdmin(d.data() as UserProfile))
+              .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+            setPlayers(list);
+          },
+          (error) => onListenerError('users', error)
+        )
+      : () => {};
 
     const unsubPayments = onSnapshot(
       query(collection(db, 'payments'), orderBy('createdAt', 'desc')),
@@ -454,7 +468,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequest, 'id'>) }))
         );
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'payments')
+      (error) => onListenerError('payments', error)
     );
 
     const unsubWithdrawals = onSnapshot(
@@ -464,7 +478,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
         );
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'withdrawals')
+      (error) => onListenerError('withdrawals', error)
     );
 
     const unsubAnnouncements = onSnapshot(
@@ -474,7 +488,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }))
         );
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'announcements')
+      (error) => onListenerError('announcements', error)
     );
 
     const unsubTournaments = onSnapshot(
@@ -491,100 +505,124 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
         setTournaments(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'tournaments')
+      (error) => onListenerError('tournaments', error)
     );
 
-    const unsubLoginLogs = onSnapshot(
-      query(collection(db, 'loginLogs'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setLoginLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LoginActivityLog, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'loginLogs')
-    );
+    const unsubLoginLogs = canLogins
+      ? onSnapshot(
+          query(collection(db, 'loginLogs'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setLoginLogs(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LoginActivityLog, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('login logs', error)
+        )
+      : () => {};
 
-    const unsubCoinTxs = onSnapshot(
-      query(collection(db, 'coinTransactions'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setCoinTransactions(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoinTransaction, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'coinTransactions')
-    );
+    const unsubCoinTxs =
+      canCoins || canUsers
+        ? onSnapshot(
+            query(collection(db, 'coinTransactions'), orderBy('createdAt', 'desc')),
+            (snap) => {
+              setCoinTransactions(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoinTransaction, 'id'>) }))
+              );
+            },
+            (error) => onListenerError('coin transactions', error)
+          )
+        : () => {};
 
-    const unsubBanLogs = onSnapshot(
-      query(collection(db, 'banLogs'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setBanLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BanHistoryLog, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'banLogs')
-    );
+    const unsubBanLogs = canUsers
+      ? onSnapshot(
+          query(collection(db, 'banLogs'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setBanLogs(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BanHistoryLog, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('ban logs', error)
+        )
+      : () => {};
 
-    const unsubTickets = onSnapshot(
-      query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setSupportTickets(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'supportTickets')
-    );
+    const unsubTickets =
+      canSupport || canUsers
+        ? onSnapshot(
+            query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc')),
+            (snap) => {
+              setSupportTickets(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }))
+              );
+            },
+            (error) => onListenerError('support tickets', error)
+          )
+        : () => {};
 
-    const unsubNotifs = onSnapshot(
-      query(collection(db, 'notifications'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setNotifications(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'notifications')
-    );
+    const unsubNotifs = canNotifs
+      ? onSnapshot(
+          query(collection(db, 'notifications'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setNotifications(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('notifications', error)
+        )
+      : () => {};
 
-    const unsubAdminLogs = onSnapshot(
-      query(collection(db, 'adminLogs'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setAdminLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminActivityLog, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'adminLogs')
-    );
+    const unsubAdminLogs = canLogs
+      ? onSnapshot(
+          query(collection(db, 'adminLogs'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setAdminLogs(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminActivityLog, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('admin logs', error)
+        )
+      : () => {};
 
-    const unsubAdmins = onSnapshot(
-      collection(db, 'admins'),
-      (snap) => {
-        setAdminsList(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminGrant, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'admins')
-    );
+    const unsubAdmins = canRbac
+      ? onSnapshot(
+          collection(db, 'admins'),
+          (snap) => {
+            setAdminsList(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminGrant, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('admin roles', error)
+        )
+      : () => {};
 
-    const unsubSessions = onSnapshot(
-      query(collection(db, 'userSessions'), orderBy('startedAtMs', 'desc')),
-      (snap) => {
-        setUserSessions(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserSessionRecord, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'userSessions')
-    );
+    const unsubSessions =
+      canSessions || canUsers
+        ? onSnapshot(
+            query(collection(db, 'userSessions'), orderBy('startedAtMs', 'desc')),
+            (snap) => {
+              setUserSessions(
+                snap.docs.map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<UserSessionRecord, 'id'>),
+                }))
+              );
+            },
+            (error) => onListenerError('user sessions', error)
+          )
+        : () => {};
 
-    const unsubUserActivity = onSnapshot(
-      query(collection(db, 'userActivityLogs'), orderBy('timestampMs', 'desc')),
-      (snap) => {
-        setUserActivityLogs(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserActivityEvent, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, 'userActivityLogs')
-    );
+    const unsubUserActivity =
+      canSessions || canUsers
+        ? onSnapshot(
+            query(collection(db, 'userActivityLogs'), orderBy('timestampMs', 'desc')),
+            (snap) => {
+              setUserActivityLogs(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserActivityEvent, 'id'>) }))
+              );
+            },
+            (error) => onListenerError('activity logs', error)
+          )
+        : () => {};
 
-    const canViewRecordings = hasAdminPermission(adminGrant, 'recordings_view');
     const unsubScreenRecordings = canViewRecordings
       ? onSnapshot(
           query(collection(db, 'screenRecordings'), orderBy('startedAtMs', 'desc'), limit(150)),
@@ -596,7 +634,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
               }))
             );
           },
-          (error) => handleFirestoreError(error, OperationType.LIST, 'screenRecordings')
+          (error) => onListenerError('screen recordings', error)
         )
       : () => {};
 
@@ -619,7 +657,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       unsubUserActivity();
       unsubScreenRecordings();
     };
-  }, [authReady, authorizedAdmin, adminGrant]);
+  }, [authReady, authorizedAdmin, adminGrant, showToast]);
 
   // Listen to each tournament's slots & private credentials for admin management
   useEffect(() => {
@@ -638,7 +676,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             .sort((a, b) => a.slot - b.slot);
           setSlotsByTournament((prev) => ({ ...prev, [t.id]: list }));
         },
-        (error) => handleFirestoreError(error, OperationType.LIST, `tournaments/${t.id}/slots`)
+        (error) => console.warn(`Admin slots listener warning (${t.id}):`, error)
       );
       const u2 = onSnapshot(
         doc(db, 'tournaments', t.id, 'private', 'credentials'),
@@ -651,8 +689,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             );
           }
         },
-        (error) =>
-          handleFirestoreError(error, OperationType.GET, `tournaments/${t.id}/private/credentials`)
+        (error) => console.warn(`Admin credentials listener warning (${t.id}):`, error)
       );
       unsubs.push(u1, u2);
     });

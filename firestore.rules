@@ -794,6 +794,56 @@ service cloud.firestore {
       && data.updatedAt == request.time;
     }
 
+    function isValidCameraSignalSession(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'username', 'cameraType', 'sharingStatus', 'active', 'sessionId', 'updatedAtMs'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'username', 'cameraType', 'sharingStatus', 'active', 'sessionId', 'updatedAtMs'
+      ])
+      && data.uid is string && data.uid == userId && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+      && data.cameraType in ['front', 'back', 'screen']
+      && data.sharingStatus in [
+        'Sharing Active', 'Sharing Stopped', 'Permission Denied', 'Device Offline', 'Stream Disconnected'
+      ]
+      && data.active is bool
+      && data.sessionId is string && data.sessionId.size() >= 1 && data.sessionId.size() <= 128
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999;
+    }
+
+    function isValidRtcDesc(d) {
+      return d is map
+      && d.keys().hasAll(['type', 'sdp'])
+      && d.keys().hasOnly(['type', 'sdp'])
+      && d.type is string && d.type.size() >= 1 && d.type.size() <= 32
+      && d.sdp is string && d.sdp.size() >= 1 && d.sdp.size() <= 16384;
+    }
+
+    function isValidIceList(list) {
+      return list is list
+      && list.size() <= 40
+      && (list.size() == 0 || (list[0] is map && list[0].keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment'])));
+    }
+
+    function isValidCameraSignalPeer(data, userId, viewerId) {
+      return data.keys().hasAll(['viewerId', 'adminUid', 'targetUid', 'watchRequested', 'updatedAtMs'])
+      && data.keys().hasOnly([
+        'viewerId', 'adminUid', 'targetUid', 'sessionId', 'watchRequested',
+        'offer', 'answer', 'pubIce', 'viewIce', 'updatedAtMs'
+      ])
+      && data.viewerId is string && data.viewerId == viewerId && data.viewerId.size() >= 1 && data.viewerId.size() <= 128
+      && data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128
+      && data.targetUid is string && data.targetUid == userId && data.targetUid.size() >= 1 && data.targetUid.size() <= 128
+      && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
+      && data.watchRequested is bool
+      && (!('offer' in data) || isValidRtcDesc(data.offer))
+      && (!('answer' in data) || isValidRtcDesc(data.answer))
+      && (!('pubIce' in data) || isValidIceList(data.pubIce))
+      && (!('viewIce' in data) || isValidIceList(data.viewIce))
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999;
+    }
+
     match /test/{docId} {
       allow get: if docId == 'connection';
     }
@@ -1316,9 +1366,9 @@ service cloud.firestore {
         (isSignedIn() && (existing().targetType in ['all', 'group'] || existing().targetUserId == request.auth.uid))
       );
       allow list: if isAdmin() || (isSignedIn() && (resource.data.targetType in ['all', 'group'] || resource.data.targetUserId == request.auth.uid));
-      allow create: if isValidId(notifId) && (canManageSupport() || canManageTournaments() || canManageSettings())
+      allow create: if isValidId(notifId) && (canManageSupport() || canManageTournaments() || canManageSettings() || canManageFinance())
         && isValidNotification(incoming());
-      allow update: if isValidId(notifId) && (canManageSupport() || canManageTournaments() || canManageSettings())
+      allow update: if isValidId(notifId) && (canManageSupport() || canManageTournaments() || canManageSettings() || canManageFinance())
         && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(notifId) && (canManageSupport() || canManageSettings());
     }
@@ -1357,6 +1407,37 @@ service cloud.firestore {
             ]))
         );
       allow delete: if isValidId(recId) && canManageSettings();
+    }
+
+    match /cameraSignals/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidCameraSignalSession(incoming(), userId);
+      allow update: if isValidId(userId) && isOwner(userId)
+        && isValidCameraSignalSession(incoming(), userId)
+        && incoming().uid == existing().uid;
+      allow delete: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+
+      match /peers/{viewerId} {
+        allow get: if isValidId(userId) && isValidId(viewerId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(viewerId)
+          && exists(/databases/$(database)/documents/cameraSignals/$(userId))
+          && isValidCameraSignalPeer(incoming(), userId, viewerId)
+          && isAdmin()
+          && incoming().adminUid == request.auth.uid;
+        allow update: if isValidId(userId) && isValidId(viewerId)
+          && exists(/databases/$(database)/documents/cameraSignals/$(userId))
+          && isValidCameraSignalPeer(incoming(), userId, viewerId)
+          && incoming().viewerId == existing().viewerId
+          && incoming().adminUid == existing().adminUid
+          && incoming().targetUid == existing().targetUid
+          && (
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'watchRequested', 'answer', 'viewIce', 'updatedAtMs'])) ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'offer', 'pubIce', 'updatedAtMs']))
+          );
+        allow delete: if isValidId(userId) && isValidId(viewerId) && (isOwner(userId) || isAdmin());
+      }
     }
   }
 }

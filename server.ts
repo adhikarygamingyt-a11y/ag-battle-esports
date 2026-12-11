@@ -484,10 +484,137 @@ function matchesPushTarget(sub: StoredPushSubscription, job: PushJob): boolean {
   return false;
 }
 
+function getFirestoreRestDocsBase(): string {
+  const dbId =
+    firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim()
+      ? firebaseConfig.firestoreDatabaseId.trim()
+      : '(default)';
+  return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    firebaseConfig.projectId
+  )}/databases/${encodeURIComponent(dbId)}/documents`;
+}
+
+async function fetchFirestorePushSubscriptions(
+  authToken: string
+): Promise<StoredPushSubscription[]> {
+  if (!authToken) return [];
+  const results: StoredPushSubscription[] = [];
+  let pageToken = '';
+
+  try {
+    for (let page = 0; page < 4; page += 1) {
+      const qs = new URLSearchParams({ pageSize: '250' });
+      if (pageToken) qs.set('pageToken', pageToken);
+      const res = await fetch(`${getFirestoreRestDocsBase()}/pushSubscriptions?${qs.toString()}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) break;
+      const json = (await res.json()) as {
+        documents?: Array<{
+          fields?: Record<
+            string,
+            {
+              stringValue?: string;
+              booleanValue?: boolean;
+              integerValue?: string;
+              doubleValue?: number;
+            }
+          >;
+        }>;
+        nextPageToken?: string;
+      };
+      for (const docItem of json.documents || []) {
+        const f = docItem.fields;
+        if (!f) continue;
+        const uid = f.uid?.stringValue || '';
+        const endpoint = f.endpoint?.stringValue || '';
+        const p256dh = f.p256dh?.stringValue || '';
+        const authSecret = f.auth?.stringValue || '';
+        const validSub = validatePushSubscription({
+          endpoint,
+          keys: { p256dh, auth: authSecret },
+        });
+        if (!uid || !validSub) continue;
+        const endpointHash = f.endpointHash?.stringValue || hashEndpoint(validSub.endpoint);
+        const updatedAtMs = Number(
+          f.updatedAtMs?.integerValue || f.updatedAtMs?.doubleValue || 0
+        );
+        results.push({
+          endpointHash,
+          uid,
+          subscription: validSub,
+          eligibility: {
+            active: f.active?.booleanValue !== false,
+            verified: Boolean(f.verified?.booleanValue),
+            participant: Boolean(f.participant?.booleanValue),
+            importanceNotice: f.importanceNotice?.booleanValue !== false,
+          },
+          userAgent: String(f.userAgent?.stringValue || '').slice(0, 120),
+          updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : Date.now(),
+        });
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
+    }
+  } catch {
+    // Non-blocking fallback to in-memory/file subscriptions
+  }
+
+  return results;
+}
+
+async function deleteFirestorePushSubscription(
+  authToken: string,
+  endpointHash: string
+): Promise<void> {
+  if (!authToken || !/^[a-zA-Z0-9_-]{8,128}$/.test(endpointHash)) return;
+  try {
+    await fetch(
+      `${getFirestoreRestDocsBase()}/pushSubscriptions/${encodeURIComponent(endpointHash)}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }
+    );
+  } catch {
+    // Ignore prune failure
+  }
+}
+
+function mergeSubscriptions(
+  localList: StoredPushSubscription[],
+  remoteList: StoredPushSubscription[]
+): StoredPushSubscription[] {
+  if (remoteList.length === 0) return localList;
+  const byHash = new Map<string, StoredPushSubscription>();
+  for (const item of localList) {
+    byHash.set(item.endpointHash, item);
+  }
+  for (const item of remoteList) {
+    const existing = byHash.get(item.endpointHash);
+    if (!existing || item.updatedAtMs >= existing.updatedAtMs) {
+      byHash.set(item.endpointHash, item);
+    }
+  }
+  return Array.from(byHash.values());
+}
+
 async function dispatchPushJob(
-  job: PushJob
+  job: PushJob,
+  authToken?: string
 ): Promise<{ totalTargets: number; sent: number; failed: number; pruned: number }> {
-  const targets = subscriptions.filter((sub) => matchesPushTarget(sub, job));
+  let pool = subscriptions;
+  if (authToken) {
+    const remoteSubs = await fetchFirestorePushSubscriptions(authToken);
+    if (remoteSubs.length > 0) {
+      pool = mergeSubscriptions(subscriptions, remoteSubs);
+      subscriptions = pool;
+      writeJsonArray(SUBS_FILE, subscriptions);
+    }
+  }
+
+  const targets = pool.filter((sub) => matchesPushTarget(sub, job));
   if (targets.length === 0) {
     const emptyStats = { totalTargets: 0, sent: 0, failed: 0, pruned: 0 };
     recordDeliveryStat({
@@ -551,6 +678,11 @@ async function dispatchPushJob(
   if (expiredHashes.size > 0) {
     subscriptions = subscriptions.filter((s) => !expiredHashes.has(s.endpointHash));
     writeJsonArray(SUBS_FILE, subscriptions);
+    if (authToken) {
+      await Promise.allSettled(
+        Array.from(expiredHashes).map((h) => deleteFirestorePushSubscription(authToken, h))
+      );
+    }
   }
 
   const result = {
@@ -593,7 +725,7 @@ async function startServer(): Promise<void> {
   const app = express();
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -613,6 +745,11 @@ async function startServer(): Promise<void> {
     if (!isAdmin) {
       res.status(403).json({ error: 'Administrator privileges required' });
       return;
+    }
+    const remoteSubs = await fetchFirestorePushSubscriptions(authResult.token);
+    if (remoteSubs.length > 0) {
+      subscriptions = mergeSubscriptions(subscriptions, remoteSubs);
+      writeJsonArray(SUBS_FILE, subscriptions);
     }
     const statsById: Record<string, PushDeliveryStat> = {};
     for (const st of deliveryStats) {
@@ -815,7 +952,7 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const stats = await dispatchPushJob(job);
+    const stats = await dispatchPushJob(job, authResult.token);
     res.json({ ok: true, scheduled: false, ...stats });
   });
 
@@ -2313,6 +2450,25 @@ async function startServer(): Promise<void> {
       });
     }
     app.get(
+      ['/admin', '/admin/', '/admin.html', /^\/admin\/.*$/],
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const adminHtmlPath = path.resolve(ROOT_DIR, 'admin.html');
+          const rawAdminHtml = fs.readFileSync(adminHtmlPath, 'utf8');
+          const html = await vite.transformIndexHtml(req.originalUrl, rawAdminHtml);
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'text/html',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            })
+            .end(html);
+        } catch (err) {
+          next(err);
+        }
+      }
+    );
+    app.get(
       [
         '/privacy-policy',
         '/privacy',
@@ -2337,7 +2493,13 @@ async function startServer(): Promise<void> {
           if (DOWNLOAD_PAGE_PATHS.has(normalizePathnameForRoute(req.originalUrl))) {
             html = injectDownloadPageMeta(html);
           }
-          res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'text/html',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            })
+            .end(html);
         } catch (err) {
           next(err);
         }
@@ -2347,10 +2509,8 @@ async function startServer(): Promise<void> {
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(express.static(distDir, { index: false }));
-    app.get('/admin', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(distDir, 'admin.html'));
-    });
-    app.get('/admin.html', (_req: Request, res: Response) => {
+    app.get(['/admin', '/admin/', '/admin.html', /^\/admin\/.*$/], (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.resolve(distDir, 'admin.html'));
     });
     app.use((req: Request, res: Response, next: NextFunction) => {
@@ -2358,6 +2518,7 @@ async function startServer(): Promise<void> {
         return next();
       }
       const indexFile = path.resolve(distDir, 'index.html');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       if (DOWNLOAD_PAGE_PATHS.has(normalizePathnameForRoute(req.originalUrl))) {
         try {
           const rawHtml = fs.readFileSync(indexFile, 'utf8');

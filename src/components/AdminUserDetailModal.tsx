@@ -288,6 +288,7 @@ export function AdminUserDetailModal({
 
   const handleCoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyCoins) return;
     setBusyCoins(true);
     try {
       await onAdjustCoins({

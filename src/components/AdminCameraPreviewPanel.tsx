@@ -130,27 +130,32 @@ export function AdminCameraPreviewPanel({
     return () => window.clearInterval(id);
   }, []);
 
-  const syncInitialHttpSessions = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const token = await fbUser.getIdToken();
-      const data = await fetchAdminCameraSessions(token);
-      setSessionsMap((prev) => {
-        const next = { ...prev };
-        data.sessions.forEach((s) => {
-          next[s.uid] = s;
+  const syncInitialHttpSessions = useCallback(
+    async (manual = false) => {
+      setRefreshing(true);
+      try {
+        const token = await fbUser.getIdToken();
+        const data = await fetchAdminCameraSessions(token);
+        setSessionsMap((prev) => {
+          const next = { ...prev };
+          data.sessions.forEach((s) => {
+            next[s.uid] = s;
+          });
+          return next;
         });
-        return next;
-      });
-      setViewerError(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to refresh camera sessions';
-      setViewerError(msg);
-      showToast(msg);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [fbUser, showToast]);
+        setViewerError(null);
+      } catch (err) {
+        if (manual) {
+          const msg = err instanceof Error ? err.message : 'Unable to refresh camera sessions';
+          setViewerError(msg);
+          showToast(msg);
+        }
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [fbUser, showToast]
+  );
 
   // Authenticated Admin WebRTC Viewer Connection
   useEffect(() => {
@@ -199,7 +204,7 @@ export function AdminCameraPreviewPanel({
     });
 
     viewerClientRef.current = client;
-    void client.connect(() => fbUser.getIdToken()).catch(() => {});
+    void client.connect((forceRefresh) => fbUser.getIdToken(Boolean(forceRefresh))).catch(() => {});
     void syncInitialHttpSessions();
 
     return () => {
@@ -472,7 +477,7 @@ export function AdminCameraPreviewPanel({
             <button
               type="button"
               disabled={refreshing}
-              onClick={() => void syncInitialHttpSessions()}
+              onClick={() => void syncInitialHttpSessions(true)}
               className="ag-btn sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
