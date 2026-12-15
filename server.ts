@@ -76,6 +76,9 @@ const SUBS_FILE = path.resolve(DATA_DIR, 'push-subscriptions.json');
 const SCHEDULED_FILE = path.resolve(DATA_DIR, 'scheduled-pushes.json');
 const STATS_FILE = path.resolve(DATA_DIR, 'push-delivery-stats.json');
 const FCM_TOKENS_FILE = path.resolve(DATA_DIR, 'fcm-tokens.json');
+const ADMOB_STATE_FILE = path.resolve(DATA_DIR, 'admob-state.json');
+const ADMOB_METRICS_FILE = path.resolve(DATA_DIR, 'admob-metrics.json');
+const ADMOB_SECRET_FILE = path.resolve(DATA_DIR, 'admob-secret.key');
 const SUPER_ADMIN_EMAIL = 'adhikarygamingyt@gmail.com';
 const SUPER_ADMIN_UID = 'YQyQTr6i04dKU2UritZ22N9GgM13';
 const ALLOWED_ADMIN_ROLES = new Set([
@@ -191,6 +194,7 @@ type ApkConnectorType = 'twa' | 'webview' | 'capacitor' | 'external';
 
 interface StoredApkConfig {
   externalUrl: string;
+  githubRepo: string;
   fileName: string;
   version: string;
   notes: string;
@@ -198,6 +202,337 @@ interface StoredApkConfig {
   sha256Fingerprints: string[];
   connectorType: ApkConnectorType;
   updatedAtMs: number;
+}
+
+interface GithubApkReleaseInfo {
+  tagName: string;
+  version: string;
+  name: string;
+  releaseDate: string;
+  whatsNew: string;
+  htmlUrl: string;
+  downloadUrl: string;
+  releaseApkUrl: string;
+  debugApkUrl: string;
+  fileName: string;
+  sizeBytes: number;
+  checksumUrl: string;
+}
+
+interface AdMobRewardSession {
+  nonce: string;
+  uid: string;
+  format: 'rewarded' | 'rewarded_interstitial';
+  expectedCoins: number;
+  createdAtMs: number;
+  expiresAtMs: number;
+  ssvVerified: boolean;
+  ssvTransactionId?: string;
+  ssvVerifiedAtMs?: number;
+  consumed: boolean;
+  consumedAtMs?: number;
+}
+
+interface AdMobUserCooldown {
+  lastRewardedAtMs: number;
+  dayKey: string;
+  claimsToday: number;
+}
+
+interface AdMobStoredState {
+  sessions: Record<string, AdMobRewardSession>;
+  usedTransactionIds: Record<string, number>;
+  userCooldowns: Record<string, AdMobUserCooldown>;
+}
+
+interface AdMobFormatMetrics {
+  loaded: number;
+  impressions: number;
+  clicks: number;
+  failed: number;
+  rewarded: number;
+}
+
+interface AdMobMetricsStore {
+  updatedAtMs: number;
+  totalImpressions: number;
+  totalClicks: number;
+  totalLoaded: number;
+  totalFailed: number;
+  totalRewardedCompletions: number;
+  totalCoinsRewarded: number;
+  byFormat: Record<string, AdMobFormatMetrics>;
+  byPlacement: Record<string, { impressions: number; clicks: number }>;
+}
+
+const githubReleaseCache = new Map<string, { fetchedAtMs: number; releases: GithubApkReleaseInfo[] }>();
+let admobVerifierKeysCache: { fetchedAtMs: number; keys: Map<string, string> } | null = null;
+
+function sanitizeGithubRepo(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  const cleaned = s
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (/^[a-zA-Z0-9_.-]{1,64}\/[a-zA-Z0-9_.-]{1,100}$/.test(cleaned)) {
+    return cleaned;
+  }
+  return '';
+}
+
+function getAdMobHmacSecret(): string {
+  const envSecret = (process.env.ADMOB_SSV_HMAC_SECRET || '').trim();
+  if (envSecret.length >= 16) return envSecret;
+  try {
+    ensureDataDir();
+    if (fs.existsSync(ADMOB_SECRET_FILE)) {
+      const existing = fs.readFileSync(ADMOB_SECRET_FILE, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(ADMOB_SECRET_FILE, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.createHash('sha256').update(ROOT_DIR + SUPER_ADMIN_UID).digest('hex');
+  }
+}
+
+function signAdMobRewardToken(nonce: string, uid: string, format: string, expectedCoins: number): string {
+  return crypto
+    .createHmac('sha256', getAdMobHmacSecret())
+    .update(`${nonce}|${uid}|${format}|${expectedCoins}`)
+    .digest('hex');
+}
+
+function readAdMobState(): AdMobStoredState {
+  try {
+    if (fs.existsSync(ADMOB_STATE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ADMOB_STATE_FILE, 'utf8')) as Partial<AdMobStoredState>;
+      return {
+        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+        usedTransactionIds:
+          parsed.usedTransactionIds && typeof parsed.usedTransactionIds === 'object'
+            ? parsed.usedTransactionIds
+            : {},
+        userCooldowns:
+          parsed.userCooldowns && typeof parsed.userCooldowns === 'object'
+            ? parsed.userCooldowns
+            : {},
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+  return { sessions: {}, usedTransactionIds: {}, userCooldowns: {} };
+}
+
+function writeAdMobState(state: AdMobStoredState): void {
+  ensureDataDir();
+  const now = Date.now();
+  const prunedSessions: Record<string, AdMobRewardSession> = {};
+  for (const [k, s] of Object.entries(state.sessions)) {
+    if (s && s.expiresAtMs > now - 3600000) {
+      prunedSessions[k] = s;
+    }
+  }
+  const prunedTx: Record<string, number> = {};
+  for (const [k, ts] of Object.entries(state.usedTransactionIds)) {
+    if (typeof ts === 'number' && ts > now - 7 * 86400000) {
+      prunedTx[k] = ts;
+    }
+  }
+  const tmpPath = `${ADMOB_STATE_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(
+    tmpPath,
+    JSON.stringify({ sessions: prunedSessions, usedTransactionIds: prunedTx, userCooldowns: state.userCooldowns }, null, 2),
+    { mode: 0o600 }
+  );
+  fs.renameSync(tmpPath, ADMOB_STATE_FILE);
+}
+
+function readAdMobMetrics(): AdMobMetricsStore {
+  try {
+    if (fs.existsSync(ADMOB_METRICS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ADMOB_METRICS_FILE, 'utf8')) as Partial<AdMobMetricsStore>;
+      return {
+        updatedAtMs: typeof parsed.updatedAtMs === 'number' ? parsed.updatedAtMs : Date.now(),
+        totalImpressions: Number(parsed.totalImpressions) || 0,
+        totalClicks: Number(parsed.totalClicks) || 0,
+        totalLoaded: Number(parsed.totalLoaded) || 0,
+        totalFailed: Number(parsed.totalFailed) || 0,
+        totalRewardedCompletions: Number(parsed.totalRewardedCompletions) || 0,
+        totalCoinsRewarded: Number(parsed.totalCoinsRewarded) || 0,
+        byFormat: parsed.byFormat && typeof parsed.byFormat === 'object' ? parsed.byFormat : {},
+        byPlacement: parsed.byPlacement && typeof parsed.byPlacement === 'object' ? parsed.byPlacement : {},
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+  return {
+    updatedAtMs: Date.now(),
+    totalImpressions: 0,
+    totalClicks: 0,
+    totalLoaded: 0,
+    totalFailed: 0,
+    totalRewardedCompletions: 0,
+    totalCoinsRewarded: 0,
+    byFormat: {},
+    byPlacement: {},
+  };
+}
+
+function recordAdMobMetric(params: {
+  eventType: 'impression' | 'click' | 'loaded' | 'failed' | 'rewarded';
+  format: string;
+  placement?: string;
+  coins?: number;
+}): void {
+  const metrics = readAdMobMetrics();
+  const fmtKey = params.format.slice(0, 32) || 'banner';
+  const existingFmt: AdMobFormatMetrics = metrics.byFormat[fmtKey] || {
+    loaded: 0,
+    impressions: 0,
+    clicks: 0,
+    failed: 0,
+    rewarded: 0,
+  };
+  if (params.eventType === 'loaded') {
+    metrics.totalLoaded += 1;
+    existingFmt.loaded += 1;
+  } else if (params.eventType === 'impression') {
+    metrics.totalImpressions += 1;
+    existingFmt.impressions += 1;
+  } else if (params.eventType === 'click') {
+    metrics.totalClicks += 1;
+    existingFmt.clicks += 1;
+  } else if (params.eventType === 'failed') {
+    metrics.totalFailed += 1;
+    existingFmt.failed += 1;
+  } else if (params.eventType === 'rewarded') {
+    metrics.totalRewardedCompletions += 1;
+    existingFmt.rewarded += 1;
+    metrics.totalCoinsRewarded += Math.max(0, Math.min(2000, Math.floor(Number(params.coins) || 0)));
+  }
+  metrics.byFormat[fmtKey] = existingFmt;
+
+  if (params.placement) {
+    const pKey = params.placement.slice(0, 48);
+    const prevP = metrics.byPlacement[pKey] || { impressions: 0, clicks: 0 };
+    if (params.eventType === 'impression') prevP.impressions += 1;
+    if (params.eventType === 'click') prevP.clicks += 1;
+    metrics.byPlacement[pKey] = prevP;
+  }
+  metrics.updatedAtMs = Date.now();
+  ensureDataDir();
+  fs.writeFileSync(ADMOB_METRICS_FILE, JSON.stringify(metrics, null, 2), { mode: 0o600 });
+}
+
+async function getAdMobGoogleVerifierKeys(): Promise<Map<string, string>> {
+  const now = Date.now();
+  if (admobVerifierKeysCache && now - admobVerifierKeysCache.fetchedAtMs < 6 * 3600 * 1000) {
+    return admobVerifierKeysCache.keys;
+  }
+  const resp = await fetch('https://www.gstatic.com/admob/reward/verifier-keys.json');
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch AdMob verifier keys (${resp.status})`);
+  }
+  const data = (await resp.json()) as { keys?: Array<{ keyId: number; pem: string }> };
+  const map = new Map<string, string>();
+  for (const k of data.keys || []) {
+    if (k && k.keyId !== undefined && typeof k.pem === 'string') {
+      map.set(String(k.keyId), k.pem);
+    }
+  }
+  admobVerifierKeysCache = { fetchedAtMs: now, keys: map };
+  return map;
+}
+
+async function fetchGithubApkReleases(repo: string, bypassCache = false): Promise<GithubApkReleaseInfo[]> {
+  const cleanRepo = sanitizeGithubRepo(repo);
+  if (!cleanRepo) return [];
+  const now = Date.now();
+  const cached = githubReleaseCache.get(cleanRepo);
+  if (!bypassCache && cached && now - cached.fetchedAtMs < 90_000) {
+    return cached.releases;
+  }
+
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'AG-BATTLE-App-Server',
+    };
+    const ghToken = (process.env.GITHUB_TOKEN || '').trim();
+    if (ghToken) {
+      headers.Authorization = `Bearer ${ghToken}`;
+    }
+    const resp = await fetch(`https://api.github.com/repos/${cleanRepo}/releases?per_page=15`, {
+      headers,
+    });
+    if (!resp.ok) {
+      return cached ? cached.releases : [];
+    }
+    const rawList = (await resp.json()) as Array<{
+      draft?: boolean;
+      prerelease?: boolean;
+      tag_name?: string;
+      name?: string;
+      body?: string;
+      published_at?: string;
+      created_at?: string;
+      html_url?: string;
+      assets?: Array<{
+        name?: string;
+        size?: number;
+        browser_download_url?: string;
+      }>;
+    }>;
+
+    const releases: GithubApkReleaseInfo[] = [];
+    for (const rel of rawList || []) {
+      if (!rel || rel.draft) continue;
+      const assets = Array.isArray(rel.assets) ? rel.assets : [];
+      const apkAssets = assets.filter(
+        (a) =>
+          a &&
+          typeof a.name === 'string' &&
+          a.name.toLowerCase().endsWith('.apk') &&
+          typeof a.browser_download_url === 'string' &&
+          a.browser_download_url.startsWith('https://')
+      );
+      if (apkAssets.length === 0) continue;
+
+      const releaseAsset =
+        apkAssets.find((a) => /release/i.test(a.name || '') && !/unsigned/i.test(a.name || '')) ||
+        apkAssets.find((a) => /latest/i.test(a.name || '')) ||
+        apkAssets[0];
+      const debugAsset = apkAssets.find((a) => /debug/i.test(a.name || ''));
+      const checksumAsset = assets.find((a) => /sha256/i.test(a.name || ''));
+
+      const tagName = String(rel.tag_name || '').trim();
+      const version = tagName.replace(/^v/i, '') || '2.4.0';
+
+      releases.push({
+        tagName: tagName || `v${version}`,
+        version,
+        name: String(rel.name || tagName || `AG BATTLE v${version}`),
+        releaseDate: String(rel.published_at || rel.created_at || ''),
+        whatsNew: typeof rel.body === 'string' ? rel.body.trim().slice(0, 2000) : '',
+        htmlUrl: String(rel.html_url || ''),
+        downloadUrl: String(releaseAsset.browser_download_url || ''),
+        releaseApkUrl: String(releaseAsset.browser_download_url || ''),
+        debugApkUrl: debugAsset ? String(debugAsset.browser_download_url || '') : '',
+        fileName: String(releaseAsset.name || 'ag-battle.apk'),
+        sizeBytes: Number(releaseAsset.size) || 0,
+        checksumUrl: checksumAsset ? String(checksumAsset.browser_download_url || '') : '',
+      });
+    }
+
+    githubReleaseCache.set(cleanRepo, { fetchedAtMs: now, releases });
+    return releases;
+  } catch {
+    return cached ? cached.releases : [];
+  }
 }
 
 function sanitizeApkFileName(raw: unknown): string {
@@ -247,15 +582,17 @@ function sanitizeConnectorType(raw: unknown): ApkConnectorType {
   if (raw === 'twa' || raw === 'webview' || raw === 'capacitor' || raw === 'external') {
     return raw;
   }
-  return 'twa';
+  return 'capacitor';
 }
 
 function readStoredApkConfig(): StoredApkConfig {
+  const envGithubRepo = sanitizeGithubRepo(process.env.GITHUB_REPO || '');
   try {
     if (fs.existsSync(APK_CONFIG_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(APK_CONFIG_FILE, 'utf8')) as Partial<StoredApkConfig>;
       return {
         externalUrl: typeof parsed.externalUrl === 'string' ? parsed.externalUrl.trim() : '',
+        githubRepo: sanitizeGithubRepo(parsed.githubRepo) || envGithubRepo,
         fileName: sanitizeApkFileName(parsed.fileName),
         version: typeof parsed.version === 'string' && parsed.version.trim() ? parsed.version.trim().slice(0, 32) : '2.4.0',
         notes: typeof parsed.notes === 'string' ? parsed.notes.slice(0, 240) : '',
@@ -270,12 +607,13 @@ function readStoredApkConfig(): StoredApkConfig {
   }
   return {
     externalUrl: '',
+    githubRepo: envGithubRepo,
     fileName: 'ag-battle.apk',
     version: '2.4.0',
     notes: '',
     packageName: 'com.agbattle.app',
     sha256Fingerprints: [],
-    connectorType: 'twa',
+    connectorType: 'capacitor',
     updatedAtMs: 0,
   };
 }
@@ -2954,35 +3292,72 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/app/apk-info', (_req: Request, res: Response) => {
+  app.get('/api/app/apk-info', async (req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
     const hostedPath = resolveHostedApkBinaryPath();
     const assetLinksReady = cfg.sha256Fingerprints.length > 0;
+    const bypassCache = req.query.refresh === '1';
+    const githubReleases = cfg.githubRepo ? await fetchGithubApkReleases(cfg.githubRepo, bypassCache) : [];
+    const latestGithub = githubReleases[0] || null;
+    const previousReleases = githubReleases.slice(1);
     res.setHeader('Cache-Control', 'no-store');
 
+    let hostedSizeBytes = 0;
+    let hostedMtimeMs = cfg.updatedAtMs;
     if (hostedPath) {
-      let sizeBytes = 0;
-      let mtimeMs = cfg.updatedAtMs;
       try {
         const stat = fs.statSync(hostedPath);
-        sizeBytes = stat.size;
-        mtimeMs = stat.mtimeMs || cfg.updatedAtMs;
+        hostedSizeBytes = stat.size;
+        hostedMtimeMs = stat.mtimeMs || cfg.updatedAtMs;
       } catch {
-        // Ignore stat read errors
+        // Ignore stat errors
       }
+    }
+
+    if (latestGithub && latestGithub.downloadUrl) {
       res.json({
         configured: true,
-        source: 'server_file',
-        downloadUrl: '/api/app/download.apk',
-        fileName: cfg.fileName || 'ag-battle.apk',
-        version: cfg.version || '2.4.0',
-        sizeBytes,
-        notes: cfg.notes || '',
+        source: 'github_release',
+        downloadUrl: latestGithub.downloadUrl,
+        hostedFallbackUrl: hostedPath ? '/api/app/download.apk' : '',
+        githubRepo: cfg.githubRepo,
+        fileName: latestGithub.fileName || cfg.fileName || 'ag-battle.apk',
+        version: latestGithub.version || cfg.version || '2.4.0',
+        sizeBytes: latestGithub.sizeBytes || hostedSizeBytes,
+        releaseDate: latestGithub.releaseDate,
+        whatsNew: latestGithub.whatsNew || cfg.notes || '',
+        notes: latestGithub.whatsNew || cfg.notes || '',
+        releaseHtmlUrl: latestGithub.htmlUrl,
+        debugApkUrl: latestGithub.debugApkUrl,
+        checksumUrl: latestGithub.checksumUrl,
+        previousReleases,
         packageName: cfg.packageName,
         sha256Fingerprints: cfg.sha256Fingerprints,
         connectorType: cfg.connectorType,
         assetLinksReady,
-        updatedAtMs: mtimeMs,
+        updatedAtMs: latestGithub.releaseDate ? Date.parse(latestGithub.releaseDate) || cfg.updatedAtMs : cfg.updatedAtMs,
+      });
+      return;
+    }
+
+    if (hostedPath) {
+      res.json({
+        configured: true,
+        source: 'server_file',
+        downloadUrl: '/api/app/download.apk',
+        githubRepo: cfg.githubRepo,
+        fileName: cfg.fileName || 'ag-battle.apk',
+        version: cfg.version || '2.4.0',
+        sizeBytes: hostedSizeBytes,
+        releaseDate: hostedMtimeMs ? new Date(hostedMtimeMs).toISOString() : '',
+        whatsNew: cfg.notes || '',
+        notes: cfg.notes || '',
+        previousReleases: [],
+        packageName: cfg.packageName,
+        sha256Fingerprints: cfg.sha256Fingerprints,
+        connectorType: cfg.connectorType,
+        assetLinksReady,
+        updatedAtMs: hostedMtimeMs,
       });
       return;
     }
@@ -2993,10 +3368,14 @@ async function startServer(): Promise<void> {
         source: 'external_url',
         downloadUrl: cfg.externalUrl,
         externalUrl: cfg.externalUrl,
+        githubRepo: cfg.githubRepo,
         fileName: cfg.fileName || 'ag-battle.apk',
         version: cfg.version || '2.4.0',
         sizeBytes: 0,
+        releaseDate: cfg.updatedAtMs ? new Date(cfg.updatedAtMs).toISOString() : '',
+        whatsNew: cfg.notes || '',
         notes: cfg.notes || '',
+        previousReleases: [],
         packageName: cfg.packageName,
         sha256Fingerprints: cfg.sha256Fingerprints,
         connectorType: cfg.connectorType,
@@ -3010,10 +3389,14 @@ async function startServer(): Promise<void> {
       configured: false,
       source: 'pwa_only',
       downloadUrl: '',
+      githubRepo: cfg.githubRepo,
       fileName: cfg.fileName || 'ag-battle.apk',
       version: cfg.version || '2.4.0',
       sizeBytes: 0,
+      releaseDate: '',
+      whatsNew: cfg.notes || '',
       notes: cfg.notes || '',
+      previousReleases: [],
       packageName: cfg.packageName,
       sha256Fingerprints: cfg.sha256Fingerprints,
       connectorType: cfg.connectorType,
@@ -3022,19 +3405,25 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.get('/api/app/download.apk', (_req: Request, res: Response) => {
+  app.get('/api/app/download.apk', async (_req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const githubReleases = cfg.githubRepo ? await fetchGithubApkReleases(cfg.githubRepo, false) : [];
+    const latestGithub = githubReleases[0];
+    if (latestGithub && latestGithub.downloadUrl) {
+      res.redirect(302, latestGithub.downloadUrl);
+      return;
+    }
+
     const hostedPath = resolveHostedApkBinaryPath();
     if (!hostedPath) {
-      const cfg = readStoredApkConfig();
       if (cfg.externalUrl && isValidExternalApkUrl(cfg.externalUrl)) {
         res.redirect(302, cfg.externalUrl);
         return;
       }
-      res.status(404).json({ error: 'APK package has not been uploaded yet.' });
+      res.status(404).json({ error: 'APK package has not been published yet.' });
       return;
     }
 
-    const cfg = readStoredApkConfig();
     const safeName = sanitizeApkFileName(cfg.fileName);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
@@ -3057,6 +3446,7 @@ async function startServer(): Promise<void> {
 
     const body = (req.body || {}) as {
       externalUrl?: unknown;
+      githubRepo?: unknown;
       fileName?: unknown;
       version?: unknown;
       notes?: unknown;
@@ -3073,6 +3463,13 @@ async function startServer(): Promise<void> {
         : prevCfg.externalUrl;
     if (rawUrl && !isValidExternalApkUrl(rawUrl)) {
       res.status(400).json({ error: 'External APK download URL must be a valid public HTTPS URL.' });
+      return;
+    }
+
+    const nextGithubRepo =
+      body.githubRepo !== undefined ? sanitizeGithubRepo(body.githubRepo) : prevCfg.githubRepo;
+    if (typeof body.githubRepo === 'string' && body.githubRepo.trim() && !nextGithubRepo) {
+      res.status(400).json({ error: 'GitHub Repository must look like owner/repo (e.g. adhikary/ag-battle).' });
       return;
     }
 
@@ -3097,6 +3494,7 @@ async function startServer(): Promise<void> {
     ensureDataDir();
     const nextCfg: StoredApkConfig = {
       externalUrl: rawUrl,
+      githubRepo: nextGithubRepo,
       fileName:
         body.fileName !== undefined ? sanitizeApkFileName(body.fileName) : prevCfg.fileName,
       version:
@@ -3117,6 +3515,7 @@ async function startServer(): Promise<void> {
           : prevCfg.connectorType,
       updatedAtMs: Date.now(),
     };
+    githubReleaseCache.delete(nextGithubRepo);
     fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
     res.json({ ok: true, config: nextCfg });
   });
@@ -3140,7 +3539,6 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Invalid or empty APK file payload.' });
         return;
       }
-      // Verify standard Android APK / ZIP signature ('PK\x03\x04')
       if (
         req.body[0] !== 0x50 ||
         req.body[1] !== 0x4b ||
@@ -3168,6 +3566,7 @@ async function startServer(): Promise<void> {
 
         const nextCfg: StoredApkConfig = {
           externalUrl: prevCfg.externalUrl,
+          githubRepo: prevCfg.githubRepo,
           fileName: safeName,
           version: rawVersion ? rawVersion.slice(0, 32) : prevCfg.version,
           notes: prevCfg.notes,
@@ -3216,6 +3615,363 @@ async function startServer(): Promise<void> {
       // Ignore cleanup failure
     }
     res.json({ ok: true });
+  });
+
+  // Google AdMob Server-Side Verification (SSV), Anti-Replay Reward Validation & Reporting
+  app.post('/api/admob/reward/session', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const body = (req.body || {}) as { format?: unknown; expectedCoins?: unknown };
+    const format =
+      body.format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'rewarded';
+    const expectedCoins = Math.max(0, Math.min(500, Math.floor(Number(body.expectedCoins) || 10)));
+    const uid = authResult.decoded.uid;
+
+    const state = readAdMobState();
+    const now = Date.now();
+    const cooldown = state.userCooldowns[uid];
+    if (cooldown && now - cooldown.lastRewardedAtMs < 8_000) {
+      res.status(429).json({ error: 'Please wait a few seconds before watching another rewarded ad.' });
+      return;
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const signature = signAdMobRewardToken(nonce, uid, format, expectedCoins);
+    const expiresAtMs = now + 15 * 60_000;
+
+    state.sessions[nonce] = {
+      nonce,
+      uid,
+      format,
+      expectedCoins,
+      createdAtMs: now,
+      expiresAtMs,
+      ssvVerified: false,
+      consumed: false,
+    };
+    writeAdMobState(state);
+
+    res.json({
+      nonce,
+      signature,
+      customData: `${nonce}:${signature}`,
+      format,
+      expectedCoins,
+      expiresAtMs,
+    });
+  });
+
+  app.get('/api/admob/ssv', async (req: Request, res: Response) => {
+    try {
+      const fullUrl = req.originalUrl || '';
+      const qIdx = fullUrl.indexOf('?');
+      const rawQuery = qIdx >= 0 ? fullUrl.slice(qIdx + 1) : '';
+      const sigMarker = '&signature=';
+      const sigIdx = rawQuery.indexOf(sigMarker);
+      if (sigIdx <= 0) {
+        res.status(400).send('Missing SSV signature payload.');
+        return;
+      }
+
+      const contentToVerify = decodeURIComponent(rawQuery.slice(0, sigIdx));
+      const signatureB64 = String(req.query.signature || '').trim();
+      const keyId = String(req.query.key_id || '').trim();
+      const transactionId = String(req.query.transaction_id || '').trim();
+      const customData = String(req.query.custom_data || '').trim();
+      const userId = String(req.query.user_id || '').trim();
+
+      if (!signatureB64 || !keyId || !transactionId || !customData) {
+        res.status(400).send('Incomplete AdMob SSV callback parameters.');
+        return;
+      }
+
+      const keys = await getAdMobGoogleVerifierKeys();
+      const pem = keys.get(keyId);
+      if (!pem) {
+        res.status(400).send('Unknown AdMob SSV key_id.');
+        return;
+      }
+
+      const verifier = crypto.createVerify('SHA256');
+      verifier.update(Buffer.from(contentToVerify, 'utf8'));
+      const sigNorm = signatureB64.replace(/-/g, '+').replace(/_/g, '/');
+      const sigValid = verifier.verify(pem, Buffer.from(sigNorm, 'base64'));
+      if (!sigValid) {
+        res.status(400).send('Invalid AdMob SSV signature.');
+        return;
+      }
+
+      const [nonce] = customData.split(':');
+      const state = readAdMobState();
+      if (state.usedTransactionIds[transactionId]) {
+        res.status(200).send('OK');
+        return;
+      }
+
+      const session = nonce ? state.sessions[nonce] : undefined;
+      if (session && (!userId || session.uid === userId)) {
+        session.ssvVerified = true;
+        session.ssvTransactionId = transactionId;
+        session.ssvVerifiedAtMs = Date.now();
+        state.usedTransactionIds[transactionId] = Date.now();
+        writeAdMobState(state);
+      }
+
+      res.status(200).send('OK');
+    } catch (err) {
+      console.error('AdMob SSV callback error:', err);
+      res.status(400).send('SSV verification failed.');
+    }
+  });
+
+  app.post('/api/admob/reward/verify', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      nonce?: unknown;
+      signature?: unknown;
+      format?: unknown;
+      nativeRewarded?: unknown;
+      isNativeAndroid?: unknown;
+    };
+    const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
+    const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
+    const nativeRewarded = Boolean(body.nativeRewarded);
+    const uid = authResult.decoded.uid;
+
+    if (!nonce || !signature) {
+      res.status(400).json({ error: 'Missing reward verification nonce or signature.' });
+      return;
+    }
+
+    const state = readAdMobState();
+    const session = state.sessions[nonce];
+    const now = Date.now();
+    if (!session || session.uid !== uid) {
+      res.status(403).json({ error: 'Invalid reward verification session.' });
+      return;
+    }
+    if (session.consumed) {
+      res.status(409).json({ error: 'Duplicate reward claim blocked (nonce already consumed).' });
+      return;
+    }
+    if (now > session.expiresAtMs) {
+      res.status(410).json({ error: 'Ad verification session expired. Please watch again.' });
+      return;
+    }
+
+    const expectedSig = signAdMobRewardToken(nonce, uid, session.format, session.expectedCoins);
+    const a = Buffer.from(signature, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(403).json({ error: 'Invalid reward session signature.' });
+      return;
+    }
+
+    const cooldown = state.userCooldowns[uid];
+    if (cooldown && now - cooldown.lastRewardedAtMs < 8_000) {
+      res.status(429).json({ error: 'Reward verification cooldown active. Please wait a moment.' });
+      return;
+    }
+
+    if (!session.ssvVerified && !nativeRewarded) {
+      res.status(400).json({ error: 'Ad completion could not be verified. Open AG BATTLE Android app to watch Google AdMob rewarded ads.' });
+      return;
+    }
+
+    session.consumed = true;
+    session.consumedAtMs = now;
+    const dayKey = new Date().toISOString().slice(0, 10);
+    const prevClaimsToday = cooldown && cooldown.dayKey === dayKey ? cooldown.claimsToday : 0;
+    state.userCooldowns[uid] = {
+      lastRewardedAtMs: now,
+      dayKey,
+      claimsToday: prevClaimsToday + 1,
+    };
+    writeAdMobState(state);
+
+    recordAdMobMetric({
+      eventType: 'rewarded',
+      format: session.format,
+      coins: session.expectedCoins,
+    });
+
+    res.json({
+      verified: true,
+      verificationMethod: session.ssvVerified ? 'admob_ssv' : 'native_signed_session',
+      nonce,
+      format: session.format,
+      coinsApproved: session.expectedCoins,
+    });
+  });
+
+  app.post('/api/admob/events', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      eventType?: unknown;
+      format?: unknown;
+      placement?: unknown;
+      coins?: unknown;
+    };
+    const ev = body.eventType;
+    if (ev !== 'impression' && ev !== 'click' && ev !== 'loaded' && ev !== 'failed' && ev !== 'rewarded') {
+      res.status(400).json({ error: 'Invalid AdMob event type.' });
+      return;
+    }
+    const format = typeof body.format === 'string' ? body.format.trim().slice(0, 32) : 'banner';
+    const placement = typeof body.placement === 'string' ? body.placement.trim().slice(0, 48) : '';
+
+    recordAdMobMetric({
+      eventType: ev,
+      format,
+      placement,
+      coins: typeof body.coins === 'number' ? body.coins : 0,
+    });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admob/reporting', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+
+    const metrics = readAdMobMetrics();
+    const pubId = (process.env.ADMOB_PUBLISHER_ID || '').trim();
+    const clientId = (process.env.ADMOB_CLIENT_ID || '').trim();
+    const clientSecret = (process.env.ADMOB_CLIENT_SECRET || '').trim();
+    const refreshToken = (process.env.ADMOB_REFRESH_TOKEN || '').trim();
+
+    let admobReport: {
+      configured: boolean;
+      estimatedEarningsUsd: number;
+      impressions: number;
+      clicks: number;
+      observedEcpmUsd: number;
+      matchRate: number;
+      periodDays: number;
+      error?: string;
+    } = {
+      configured: false,
+      estimatedEarningsUsd: 0,
+      impressions: 0,
+      clicks: 0,
+      observedEcpmUsd: 0,
+      matchRate: 0,
+      periodDays: 30,
+    };
+
+    if (pubId && clientId && clientSecret && refreshToken) {
+      try {
+        const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            refresh_token: refreshToken,
+            grant_type: 'refresh_token',
+          }).toString(),
+        });
+        const tokenData = (await tokenResp.json()) as { access_token?: string; error_description?: string };
+        if (!tokenResp.ok || !tokenData.access_token) {
+          throw new Error(tokenData.error_description || 'AdMob OAuth token exchange failed.');
+        }
+
+        const endD = new Date();
+        const startD = new Date(Date.now() - 30 * 86400_000);
+        const toDateObj = (d: Date) => ({
+          year: d.getUTCFullYear(),
+          month: d.getUTCMonth() + 1,
+          day: d.getUTCDate(),
+        });
+
+        const accountName = pubId.startsWith('accounts/') ? pubId : `accounts/${pubId}`;
+        const reportResp = await fetch(
+          `https://admob.googleapis.com/v1/${accountName}/networkReport:generate`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tokenData.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              reportSpec: {
+                dateRange: { startDate: toDateObj(startD), endDate: toDateObj(endD) },
+                dimensions: ['FORMAT'],
+                metrics: ['ESTIMATED_EARNINGS', 'IMPRESSIONS', 'CLICKS', 'OBSERVED_ECPM', 'MATCH_RATE'],
+              },
+            }),
+          }
+        );
+
+        const rows = (await reportResp.json()) as Array<{
+          row?: {
+            metricValues?: Record<string, { microsValue?: string; integerValue?: string; doubleValue?: number }>;
+          };
+        }>;
+        if (!reportResp.ok || !Array.isArray(rows)) {
+          throw new Error('AdMob Reporting API returned an error.');
+        }
+
+        let earningsMicros = 0;
+        let apiImpr = 0;
+        let apiClicks = 0;
+        let matchSum = 0;
+        let matchCount = 0;
+        for (const entry of rows) {
+          const mv = entry?.row?.metricValues;
+          if (!mv) continue;
+          earningsMicros += Number(mv.ESTIMATED_EARNINGS?.microsValue || 0);
+          apiImpr += Number(mv.IMPRESSIONS?.integerValue || 0);
+          apiClicks += Number(mv.CLICKS?.integerValue || 0);
+          if (typeof mv.MATCH_RATE?.doubleValue === 'number') {
+            matchSum += mv.MATCH_RATE.doubleValue;
+            matchCount += 1;
+          }
+        }
+        const earningsUsd = earningsMicros / 1_000_000;
+        admobReport = {
+          configured: true,
+          estimatedEarningsUsd: Number(earningsUsd.toFixed(4)),
+          impressions: apiImpr,
+          clicks: apiClicks,
+          observedEcpmUsd: apiImpr > 0 ? Number(((earningsUsd / apiImpr) * 1000).toFixed(2)) : 0,
+          matchRate: matchCount > 0 ? Number(((matchSum / matchCount) * 100).toFixed(1)) : 0,
+          periodDays: 30,
+        };
+      } catch (err) {
+        admobReport = {
+          ...admobReport,
+          configured: true,
+          error: err instanceof Error ? err.message : 'Unable to query AdMob Reporting API.',
+        };
+      }
+    }
+
+    res.json({
+      tracked: metrics,
+      admobReport,
+    });
   });
 
   app.use('/api', (_req: Request, res: Response) => {

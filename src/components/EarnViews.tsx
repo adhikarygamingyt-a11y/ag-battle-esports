@@ -16,9 +16,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import { AgCoinIcon } from './AgCoinIcon';
+import { AdMobBannerSlot, AdMobNativeCard } from './AdMobPlacements';
 import {
   claimDailyCheckInReward,
   claimDailyLoginReward,
@@ -31,6 +32,8 @@ import {
   performSpinAndWin,
 } from '../services/agBattleService';
 import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
+import { watchVerifiedAdMobRewardedAd } from '../utils/admobBridge';
+import { isCapacitorNative } from '../utils/capacitorBridge';
 import { formatFirestoreTime } from '../utils/imageUtils';
 
 function toFriendlyError(err: unknown, fallback: string): string {
@@ -55,6 +58,7 @@ interface EarnViewsProps {
   onOpenMatches: () => void;
   onOpenWallet: () => void;
   showToast: (msg: string) => void;
+  suppressAds?: boolean;
 }
 
 export function EarnViews({
@@ -66,19 +70,27 @@ export function EarnViews({
   onOpenMatches,
   onOpenWallet,
   showToast,
+  suppressAds = false,
 }: EarnViewsProps) {
   const today = getTodayKey();
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
   const dailyLoginCoins = Math.max(0, Math.min(500, Number(pubSet.dailyLoginCoins ?? 5)));
   const dailyCheckInCoins = Math.max(0, Math.min(500, Number(pubSet.dailyCheckInCoins ?? 5)));
-  const watchAdCoins = Math.max(0, Math.min(500, Number(pubSet.watchAdCoins ?? 10)));
+  const watchAdCoins = Math.max(
+    0,
+    Math.min(500, Number(pubSet.admobRewardedCoins ?? pubSet.watchAdCoins ?? 10))
+  );
+  const rewardedInterstitialCoins = Math.max(
+    0,
+    Math.min(500, Number(pubSet.admobRewardedInterstitialCoins ?? 15))
+  );
   const watchAdsLimit = Math.max(1, Math.min(50, Number(pubSet.watchAdsDailyLimit ?? 6)));
   const watchAdBonusCoins = Math.max(0, Math.min(1000, Number(pubSet.watchAdBonusCoins ?? 30)));
   const joinTaskCoins = Math.max(0, Math.min(500, Number(pubSet.joinTaskCoins ?? 10)));
   const playTaskCoins = Math.max(0, Math.min(500, Number(pubSet.playTaskCoins ?? 15)));
   const spinsLimit = Math.max(1, Math.min(50, Number(pubSet.spinsDailyLimit ?? 3)));
-  const adDuration = Math.max(3, Math.min(30, Number(pubSet.adDurationSeconds ?? 5)));
+  const isNativeAndroid = isCapacitorNative();
   const spinSlices = parseSpinSlices(pubSet.spinSlicesCsv);
   const maxSpinCoin = Math.max(
     0,
@@ -111,44 +123,41 @@ export function EarnViews({
   const [spinRulesOpen, setSpinRulesOpen] = useState(false);
   const [lastSpinBanner, setLastSpinBanner] = useState<string | null>(null);
 
-  // Watch Ad timer modal state
-  const [adPlaying, setAdPlaying] = useState(false);
-  const [adSecondsLeft, setAdSecondsLeft] = useState(adDuration);
+  // Watch Ad modal/progress state
+  const [adLoadingFormat, setAdLoadingFormat] = useState<'rewarded' | 'rewarded_interstitial' | null>(null);
   const [watchHistoryOpen, setWatchHistoryOpen] = useState(false);
   const [learnMoreOpen, setLearnMoreOpen] = useState(false);
 
-  useEffect(() => {
-    if (!adPlaying) return undefined;
-    if (adSecondsLeft <= 0) {
-      setAdPlaying(false);
-      void (async () => {
-        setBusyAction(true);
-        try {
-          const earned = await claimWatchAdReward(
-            profile.uid,
-            adsToday,
-            watchAdCoins,
-            watchAdsLimit
-          );
-          showToast(`+${earned} coins added to your wallet!`);
-        } catch (err) {
-          showToast(toFriendlyError(err, 'Could not claim ad reward'));
-        } finally {
-          setBusyAction(false);
-        }
-      })();
-      return undefined;
-    }
-    const t = setTimeout(() => setAdSecondsLeft((s) => s - 1), 1000);
-    return () => clearTimeout(t);
-  }, [adPlaying, adSecondsLeft, profile.uid, adsToday, watchAdCoins, watchAdsLimit, showToast]);
-
-  const handleStartWatchAd = () => {
+  const handleStartWatchAd = async (format: 'rewarded' | 'rewarded_interstitial' = 'rewarded') => {
+    if (busyAction || adLoadingFormat) return;
     if (adsToday >= watchAdsLimit) {
-      return showToast(`Daily limit of ${watchAdsLimit} ads reached. Come back tomorrow!`);
+      showToast(`Daily limit of ${watchAdsLimit} ads reached. Come back tomorrow!`);
+      return;
     }
-    setAdSecondsLeft(adDuration);
-    setAdPlaying(true);
+    const rewardAmount = format === 'rewarded_interstitial' ? rewardedInterstitialCoins : watchAdCoins;
+    setAdLoadingFormat(format);
+    setBusyAction(true);
+    try {
+      const verified = await watchVerifiedAdMobRewardedAd(
+        pubSet,
+        profile.uid,
+        format,
+        rewardAmount
+      );
+      const earned = await claimWatchAdReward(
+        profile.uid,
+        adsToday,
+        verified.coinsApproved || rewardAmount,
+        watchAdsLimit,
+        format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad'
+      );
+      showToast(`+${earned} 𝐀𝐆 Coins verified and added to your wallet!`);
+    } catch (err) {
+      showToast(toFriendlyError(err, 'Could not verify AdMob reward'));
+    } finally {
+      setAdLoadingFormat(null);
+      setBusyAction(false);
+    }
   };
 
   const handleDailyLoginClaim = async () => {
@@ -835,24 +844,63 @@ export function EarnViews({
         </div>
 
         {/* Main Watch Ad CTA */}
-        <button
-          type="button"
-          disabled={adsToday >= watchAdsLimit || busyAction}
-          onClick={handleStartWatchAd}
-          className="w-full h-14 rounded-2xl bg-gradient-to-r from-[#5851ea] to-[#9844ff] px-5 flex items-center justify-between text-white font-extrabold shadow-[0_10px_28px_rgba(120,68,255,0.35)] disabled:opacity-50"
-        >
-          <span className="flex items-center gap-3 text-sm tracking-wide">
-            <Play className="w-5 h-5 fill-current" />
-            <span>
-              {adsToday >= watchAdsLimit
-                ? 'DAILY AD LIMIT REACHED'
-                : `WATCH AD & EARN ${watchAdCoins} COINS`}
-            </span>
-          </span>
-          <span className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
-            <ChevronRight className="w-5 h-5" />
-          </span>
-        </button>
+        <div className="space-y-2.5">
+          {pubSet.admobRewardedEnabled !== false ? (
+            <button
+              type="button"
+              disabled={adsToday >= watchAdsLimit || busyAction || Boolean(adLoadingFormat)}
+              onClick={() => void handleStartWatchAd('rewarded')}
+              className="w-full h-14 rounded-2xl bg-gradient-to-r from-[#5851ea] to-[#9844ff] px-5 flex items-center justify-between text-white font-extrabold shadow-[0_10px_28px_rgba(120,68,255,0.35)] disabled:opacity-50"
+            >
+              <span className="flex items-center gap-3 text-sm tracking-wide">
+                <Play className="w-5 h-5 fill-current" />
+                <span>
+                  {adLoadingFormat === 'rewarded'
+                    ? 'LOADING GOOGLE ADMOB VIDEO AD...'
+                    : adsToday >= watchAdsLimit
+                    ? 'DAILY AD LIMIT REACHED'
+                    : `WATCH REWARDED AD (+${watchAdCoins} COINS)`}
+                </span>
+              </span>
+              <span className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
+                <ChevronRight className="w-5 h-5" />
+              </span>
+            </button>
+          ) : null}
+
+          {pubSet.admobRewardedInterstitialEnabled !== false ? (
+            <button
+              type="button"
+              disabled={adsToday >= watchAdsLimit || busyAction || Boolean(adLoadingFormat)}
+              onClick={() => void handleStartWatchAd('rewarded_interstitial')}
+              className="w-full h-12 rounded-2xl border border-amber-400/40 bg-[#141a3a] hover:bg-[#1a224d] px-5 flex items-center justify-between text-amber-200 font-extrabold text-xs tracking-wide disabled:opacity-50"
+            >
+              <span className="flex items-center gap-2.5">
+                <Zap className="w-4 h-4 text-[#f5b727]" />
+                <span>
+                  {adLoadingFormat === 'rewarded_interstitial'
+                    ? 'LOADING BONUS INTERSTITIAL...'
+                    : `OPTIONAL BONUS INTERSTITIAL AD (+${rewardedInterstitialCoins} COINS)`}
+                </span>
+              </span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          ) : null}
+
+          {!isNativeAndroid ? (
+            <div className="rounded-xl border border-sky-500/30 bg-[#0b1530] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px] text-sky-200">
+              <span>
+                Google AdMob Rewarded Ads require the official AG BATTLE Android APK to verify ad completion and credit coins.
+              </span>
+              <a
+                href="/ag-battle-apk-download"
+                className="shrink-0 font-extrabold text-[#38bdf8] hover:underline"
+              >
+                Get APK
+              </a>
+            </div>
+          ) : null}
+        </div>
 
         {/* Watch & Earn Info Card */}
         <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-4 flex gap-3.5 items-start">
@@ -933,55 +981,13 @@ export function EarnViews({
           <AgCoinIcon size="md" />
         </div>
 
-        {/* Native Reward Claim Timer Modal */}
-        {adPlaying ? (
-          <div className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
-            <div className="w-full max-w-sm rounded-3xl border border-[#243d75] bg-[#0b1530] p-5 space-y-4 shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={logoSrc}
-                    alt={pubSet.appName}
-                    className="w-9 h-9 rounded-full object-cover border border-white/20"
-                  />
-                  <div>
-                    <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-400">
-                      {pubSet.appName} Reward Check-In
-                    </p>
-                    <h3 className="text-sm font-extrabold text-white">
-                      +{watchAdCoins} 𝐀𝐆 Coin Reward
-                    </h3>
-                  </div>
-                </div>
-                <span className="px-2.5 py-1 rounded-lg bg-[#16264d] border border-[#2b4a8c] text-xs font-extrabold text-[#f5b727] tabular-nums">
-                  {adSecondsLeft}s
-                </span>
-              </div>
-              <p className="text-xs text-[#cbd5e1] leading-relaxed">
-                Verifying your daily reward claim. Wait {adSecondsLeft} second
-                {adSecondsLeft === 1 ? '' : 's'} to credit +{watchAdCoins} 𝐀𝐆 coins to your wallet.
-              </p>
-              <div className="h-2 rounded-full bg-[#132245] overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#1ea1ff] to-emerald-400 rounded-full transition-all duration-500"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(((adDuration - adSecondsLeft) / Math.max(1, adDuration)) * 100)
-                    )}%`,
-                  }}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setAdPlaying(false)}
-                className="w-full h-10 rounded-xl border border-[#243d75] bg-[#081024] text-xs font-bold text-slate-300 hover:text-white"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : null}
+        <AdMobNativeCard
+          pubSet={pubSet}
+          adId="watch_app_promo"
+          isAppPromo
+          suppressAds={suppressAds}
+        />
+        <AdMobBannerSlot pubSet={pubSet} placement="earn" suppressAds={suppressAds} />
 
         {/* History Modal */}
         {watchHistoryOpen ? (
@@ -1161,6 +1167,14 @@ export function EarnViews({
           </button>
         ) : null}
       </div>
+
+      <AdMobNativeCard
+        pubSet={pubSet}
+        adId="earn_hub_app_promo"
+        isAppPromo
+        suppressAds={suppressAds}
+      />
+      <AdMobBannerSlot pubSet={pubSet} placement="earn" suppressAds={suppressAds} />
     </div>
   );
 }

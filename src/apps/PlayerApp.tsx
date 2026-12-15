@@ -35,6 +35,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MODE_CARD_CONFIG } from '../assets/modeArtwork';
 import { AccountSubView, AccountViews } from '../components/AccountViews';
+import { AdMobBannerSlot, AdMobNativeCard } from '../components/AdMobPlacements';
 import { AgCoinIcon } from '../components/AgCoinIcon';
 import { AuthPortal } from '../components/AuthPortal';
 import { BrandHeader } from '../components/BrandHeader';
@@ -136,6 +137,10 @@ import {
   UserProfile,
   WithdrawalRequest,
 } from '../types/ag';
+import {
+  ensureAdMobReady,
+  showInterstitialIfEligible,
+} from '../utils/admobBridge';
 import { ApkNavigateDetail, initApkConnectorBridge } from '../utils/apkConnector';
 import { initCapacitorNativeBridge, resolveApiUrl } from '../utils/capacitorBridge';
 import { modeToBannerId } from '../utils/imageUtils';
@@ -1869,6 +1874,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     navigateToPushDestination,
   ]);
 
+  // Initialize Google AdMob + UMP Consent SDK when signed in on Android APK
+  useEffect(() => {
+    if (!fbUser || !profile?.uid) return;
+    void ensureAdMobReady(pubSet);
+  }, [fbUser, profile?.uid, pubSet]);
+
   const handleEnablePushAlerts = async () => {
     const nextPerm = await requestPushPermission();
     setPushPermission(nextPerm);
@@ -2288,6 +2299,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const showHomeQuickDaily = earnEnabled && pubSet.dailyTasksEnabled !== false;
   const showHomeQuickSpin = earnEnabled && pubSet.spinEnabled !== false;
   const showHomeQuickWatch = earnEnabled && pubSet.watchAdsEnabled !== false;
+  const suppressAds =
+    cameraControl.streaming ||
+    cameraControl.recordingStatus === 'Recording' ||
+    Boolean(slotModalTournament) ||
+    rulesModalOpen ||
+    (matchView.open && matchView.tab === 'ongoing');
 
   return (
     <div className="min-h-screen bg-[#070d1d] text-[#f1f5f9] pb-20">
@@ -2363,11 +2380,17 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             myCredentials={myCredentials}
             pubSet={pubSet}
             activeTab={matchView.tab}
-            setActiveTab={(tab) => setMatchView((v) => ({ ...v, tab }))}
+            setActiveTab={(tab) => {
+              setMatchView((v) => ({ ...v, tab }));
+              if (tab !== 'ongoing') {
+                void showInterstitialIfEligible(pubSet, suppressAds);
+              }
+            }}
             onBack={() => setMatchView((v) => ({ ...v, open: false }))}
             onJoinMatch={openSlotPicker}
             onCopyRoom={copyText}
             onOpenLeaderboard={openLeaderboardDirect}
+            suppressAds={suppressAds}
           />
         ) : effectiveBottomTab === 'home' ? (
           <div className="space-y-4 pb-6">
@@ -2556,15 +2579,16 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                     <button
                       key={cat.mode}
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        void showInterstitialIfEligible(pubSet, suppressAds);
                         setMatchView({
                           open: true,
                           mode: cat.mode,
                           title: cat.title,
                           onlyMine: false,
                           tab: 'upcoming',
-                        })
-                      }
+                        });
+                      }}
                       className="rounded-xl overflow-hidden border border-[#1d315c] bg-[#0d1936] hover:border-[#1ea1ff] transition-all text-left flex flex-col group"
                     >
                       <div className="relative aspect-square w-full bg-[#091229] overflow-hidden">
@@ -2677,6 +2701,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                 </div>
               </section>
             ) : null}
+
+            <AdMobNativeCard
+              pubSet={pubSet}
+              adId="home_native"
+              isAppPromo={false}
+              suppressAds={suppressAds}
+            />
+            <AdMobBannerSlot
+              pubSet={pubSet}
+              placement="home"
+              suppressAds={suppressAds}
+            />
           </div>
         ) : effectiveBottomTab === 'earn' ? (
           <EarnViews
@@ -2696,6 +2732,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             }
             onOpenWallet={openWalletDirect}
             showToast={showToast}
+            suppressAds={suppressAds}
           />
         ) : (
           <AccountViews

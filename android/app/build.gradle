@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
 
+def agVersionCode = (project.findProperty('agVersionCode') ?: System.getenv('AG_VERSION_CODE') ?: '240') as Integer
+def agVersionName = (project.findProperty('agVersionName') ?: System.getenv('AG_VERSION_NAME') ?: '2.4.0').toString()
+def agKeystorePath = (project.findProperty('agKeystorePath') ?: System.getenv('AG_KEYSTORE_PATH') ?: '').toString().trim()
+def agKeystorePassword = (project.findProperty('agKeystorePassword') ?: System.getenv('AG_KEYSTORE_PASSWORD') ?: '').toString()
+def agKeyAlias = (project.findProperty('agKeyAlias') ?: System.getenv('AG_KEY_ALIAS') ?: '').toString()
+def agKeyPassword = (project.findProperty('agKeyPassword') ?: System.getenv('AG_KEY_PASSWORD') ?: '').toString()
+def agKeystoreFile = agKeystorePath ? file(agKeystorePath) : null
+def hasReleaseSigning = agKeystoreFile != null && agKeystoreFile.exists() && agKeystorePassword && agKeyAlias && agKeyPassword
+
 android {
     namespace "com.agbattle.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +16,8 @@ android {
         applicationId "com.agbattle.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 240
-        versionName "2.4.0"
+        versionCode agVersionCode
+        versionName agVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +25,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile agKeystoreFile
+                storePassword agKeystorePassword
+                keyAlias agKeyAlias
+                keyPassword agKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }
@@ -36,6 +58,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    implementation 'com.google.android.gms:play-services-ads:23.6.0'
+    implementation 'com.google.android.ump:user-messaging-platform:3.1.0'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

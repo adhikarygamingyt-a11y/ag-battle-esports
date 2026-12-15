@@ -80,6 +80,25 @@
         "instagramBannerEnabled": { "type": "boolean" },
         "youtubeBannerUrl": { "type": "string", "maxLength": 500000 },
         "youtubeBannerEnabled": { "type": "boolean" },
+        "admobEnabled": { "type": "boolean" },
+        "admobTestMode": { "type": "boolean" },
+        "admobAppId": { "type": "string", "maxLength": 80 },
+        "admobBannerEnabled": { "type": "boolean" },
+        "admobInterstitialEnabled": { "type": "boolean" },
+        "admobRewardedEnabled": { "type": "boolean" },
+        "admobRewardedInterstitialEnabled": { "type": "boolean" },
+        "admobNativeEnabled": { "type": "boolean" },
+        "admobAppPromoEnabled": { "type": "boolean" },
+        "admobBannerUnitId": { "type": "string", "maxLength": 80 },
+        "admobInterstitialUnitId": { "type": "string", "maxLength": 80 },
+        "admobRewardedUnitId": { "type": "string", "maxLength": 80 },
+        "admobRewardedInterstitialUnitId": { "type": "string", "maxLength": 80 },
+        "admobNativeUnitId": { "type": "string", "maxLength": 80 },
+        "admobAppPromoUnitId": { "type": "string", "maxLength": 80 },
+        "admobInterstitialFrequency": { "type": "number" },
+        "admobBannerPositionsCsv": { "type": "string", "maxLength": 200 },
+        "admobRewardedCoins": { "type": "number" },
+        "admobRewardedInterstitialCoins": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -236,7 +255,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "type": {
           "type": "string",
-          "enum": ["daily_login", "daily_checkin", "watch_ad", "watch_ad_bonus", "spin_win", "join_task", "play_task"]
+          "enum": ["daily_login", "daily_checkin", "watch_ad", "rewarded_interstitial", "watch_ad_bonus", "spin_win", "join_task", "play_task"]
         },
         "amount": { "type": "number" },
         "label": { "type": "string", "minLength": 1, "maxLength": 80 },

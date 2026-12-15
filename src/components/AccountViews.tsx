@@ -84,6 +84,10 @@ import {
   UserProfile,
   WithdrawalRequest,
 } from '../types/ag';
+import {
+  isPrivacyOptionsAvailable,
+  openAdMobPrivacyOptions,
+} from '../utils/admobBridge';
 
 export type AccountSubView =
   | 'menu'
@@ -1860,6 +1864,19 @@ export function AccountViews({
               </span>
               <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
             </a>
+            {isPrivacyOptionsAvailable() ? (
+              <button
+                type="button"
+                onClick={() => void openAdMobPrivacyOptions()}
+                className="w-full h-14 rounded-2xl bg-white px-4 flex items-center justify-between shadow-sm hover:bg-slate-50 transition-colors"
+              >
+                <span className="flex items-center gap-3 text-sm font-bold text-slate-800">
+                  <ShieldCheck className="w-4 h-4 text-[#0ea5e9]" />
+                  <span>Ad Privacy Choices</span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#0ea5e9]" />
+              </button>
+            ) : null}
             <a
               href="/terms-and-conditions"
               target="_blank"

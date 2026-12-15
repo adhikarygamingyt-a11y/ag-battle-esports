@@ -57,6 +57,7 @@ export type AdminTab =
   | 'ban'
   | 'rbac'
   | 'logs'
+  | 'admob'
   | 'set';
 
 type ActivityFilter = 'all' | 'users' | 'payments' | 'matches';

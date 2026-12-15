@@ -68,6 +68,7 @@ export type RewardLogType =
   | 'daily_login'
   | 'daily_checkin'
   | 'watch_ad'
+  | 'rewarded_interstitial'
   | 'watch_ad_bonus'
   | 'spin_win'
   | 'join_task'
@@ -149,6 +150,25 @@ export interface PublicSettings {
   instagramBannerEnabled?: boolean;
   youtubeBannerUrl?: string;
   youtubeBannerEnabled?: boolean;
+  admobEnabled?: boolean;
+  admobTestMode?: boolean;
+  admobAppId?: string;
+  admobBannerEnabled?: boolean;
+  admobInterstitialEnabled?: boolean;
+  admobRewardedEnabled?: boolean;
+  admobRewardedInterstitialEnabled?: boolean;
+  admobNativeEnabled?: boolean;
+  admobAppPromoEnabled?: boolean;
+  admobBannerUnitId?: string;
+  admobInterstitialUnitId?: string;
+  admobRewardedUnitId?: string;
+  admobRewardedInterstitialUnitId?: string;
+  admobNativeUnitId?: string;
+  admobAppPromoUnitId?: string;
+  admobInterstitialFrequency?: number;
+  admobBannerPositionsCsv?: string;
+  admobRewardedCoins?: number;
+  admobRewardedInterstitialCoins?: number;
   updatedAt?: Timestamp;
 }
 

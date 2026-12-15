@@ -30,14 +30,34 @@ import {
 import { PublicSettings } from '../types/ag';
 import { ToastBar } from './ToastBar';
 
+interface PreviousApkRelease {
+  tagName: string;
+  version: string;
+  releaseDate: string;
+  whatsNew: string;
+  downloadUrl: string;
+  fileName: string;
+  sizeBytes: number;
+  htmlUrl: string;
+  debugApkUrl?: string;
+  checksumUrl?: string;
+}
+
 interface ApkInfoResponse {
   configured: boolean;
-  source: 'server_file' | 'external_url' | 'pwa_only';
+  source: 'github_release' | 'server_file' | 'external_url' | 'pwa_only';
   downloadUrl: string;
+  githubRepo?: string;
   fileName: string;
   version: string;
   sizeBytes?: number;
+  releaseDate?: string;
+  whatsNew?: string;
   notes?: string;
+  releaseHtmlUrl?: string;
+  debugApkUrl?: string;
+  checksumUrl?: string;
+  previousReleases?: PreviousApkRelease[];
   updatedAtMs?: number;
 }
 
@@ -75,6 +95,20 @@ function formatBytesLabel(sizeBytes?: number): string {
     return `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`;
   }
   return `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+}
+
+function formatReleaseDateLabel(isoDate?: string, fallbackMs?: number): string {
+  const ms = isoDate ? Date.parse(isoDate) : fallbackMs || 0;
+  if (!ms || !Number.isFinite(ms)) return '';
+  try {
+    return new Date(ms).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+  } catch {
+    return '';
+  }
 }
 
 function PreviewScreenMock({
@@ -339,6 +373,9 @@ export function ApkDownloadPage() {
   const whatsappUrl = (pubSet.whatsappUrl || '').trim();
   const appVersion = apkInfo.version || pubSet.appVersion || '2.4.0';
   const sizeLabel = formatBytesLabel(apkInfo.sizeBytes);
+  const releaseDateLabel = formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
+  const whatsNewText = (apkInfo.whatsNew || apkInfo.notes || pubSet.updateNoticeText || '').trim();
+  const previousReleases = Array.isArray(apkInfo.previousReleases) ? apkInfo.previousReleases : [];
 
   useEffect(() => {
     document.title =
@@ -514,6 +551,12 @@ export function ApkDownloadPage() {
                 {' '}
                 <span aria-hidden="true">·</span> {sizeLabel}
               </>
+            ) : null}
+            {releaseDateLabel ? (
+              <>
+                {' '}
+                <span aria-hidden="true">·</span> Released {releaseDateLabel}
+              </>
             ) : null}{' '}
             <span aria-hidden="true">·</span> Support via Telegram {telegramHandle}
           </p>
@@ -664,6 +707,45 @@ export function ApkDownloadPage() {
               Get the official {appName} Android app{apkInfo.configured ? ` (${apkInfo.fileName})` : ''} or contact our support desk for help.
             </p>
 
+            {/* Release Metadata Strip */}
+            <div className="mt-5 grid grid-cols-3 gap-2 max-w-md mx-auto text-left">
+              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Latest Version
+                </span>
+                <span className="block text-sm font-extrabold text-white mt-0.5 tabular-nums">
+                  v{appVersion}
+                </span>
+              </div>
+              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  File Size
+                </span>
+                <span className="block text-sm font-extrabold text-[#38bdf8] mt-0.5 tabular-nums">
+                  {sizeLabel || 'Auto-Size'}
+                </span>
+              </div>
+              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Release Date
+                </span>
+                <span className="block text-sm font-extrabold text-white mt-0.5 truncate">
+                  {releaseDateLabel || 'Latest'}
+                </span>
+              </div>
+            </div>
+
+            {whatsNewText ? (
+              <div className="mt-4 max-w-md mx-auto rounded-2xl border border-[#19305c] bg-[#071128] p-4 text-left">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#38bdf8]">
+                  What&apos;s New in v{appVersion}
+                </p>
+                <p className="mt-1.5 text-xs text-[#cbd5e1] whitespace-pre-line leading-relaxed">
+                  {whatsNewText}
+                </p>
+              </div>
+            ) : null}
+
             <div className="mt-6 flex flex-col gap-3 max-w-md mx-auto">
               <button
                 type="button"
@@ -672,8 +754,47 @@ export function ApkDownloadPage() {
                 className="w-full min-h-[52px] rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(14,120,255,0.35)] transition-[filter,transform] whitespace-nowrap cursor-pointer disabled:opacity-70"
               >
                 <Download className="w-4 h-4 shrink-0" />
-                <span>{downloading ? 'Starting Download...' : `Download ${appName}`}</span>
+                <span>
+                  {downloading
+                    ? 'Starting Download...'
+                    : `Download APK v${appVersion}${sizeLabel ? ` (${sizeLabel})` : ''}`}
+                </span>
               </button>
+
+              {(apkInfo.debugApkUrl || apkInfo.checksumUrl || apkInfo.releaseHtmlUrl) ? (
+                <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-[#7dd3fc]">
+                  {apkInfo.debugApkUrl ? (
+                    <a
+                      href={apkInfo.debugApkUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline"
+                    >
+                      Debug APK (QA)
+                    </a>
+                  ) : null}
+                  {apkInfo.checksumUrl ? (
+                    <a
+                      href={apkInfo.checksumUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline"
+                    >
+                      SHA-256 Checksum
+                    </a>
+                  ) : null}
+                  {apkInfo.releaseHtmlUrl ? (
+                    <a
+                      href={apkInfo.releaseHtmlUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:underline"
+                    >
+                      GitHub Release Notes
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
 
               <a
                 href={telegramUrl}
@@ -691,6 +812,59 @@ export function ApkDownloadPage() {
               your browser.
             </p>
           </div>
+
+          {previousReleases.length > 0 ? (
+            <div className="mt-6 max-w-2xl mx-auto rounded-3xl border border-[#16294f] bg-[#081022] p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold uppercase tracking-wider text-white">
+                  Previous Versions
+                </h3>
+                <span className="text-[11px] font-mono text-[#7d8db0]">
+                  {previousReleases.length} archived build{previousReleases.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {previousReleases.map((rel) => {
+                  const prevSize = formatBytesLabel(rel.sizeBytes);
+                  const prevDate = formatReleaseDateLabel(rel.releaseDate);
+                  return (
+                    <div
+                      key={rel.tagName}
+                      className="rounded-2xl border border-[#1a2f5c] bg-[#060d1f] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-extrabold text-white">
+                            v{rel.version}
+                          </span>
+                          {prevDate ? (
+                            <span className="text-[11px] text-[#94a3b8]">{prevDate}</span>
+                          ) : null}
+                          {prevSize ? (
+                            <span className="text-[11px] font-mono text-[#38bdf8]">{prevSize}</span>
+                          ) : null}
+                        </div>
+                        {rel.whatsNew ? (
+                          <p className="text-[11px] text-[#94a3b8] mt-1 line-clamp-2">
+                            {rel.whatsNew}
+                          </p>
+                        ) : null}
+                      </div>
+                      <a
+                        href={rel.downloadUrl}
+                        download={rel.fileName || `ag-battle-${rel.version}.apk`}
+                        rel="noopener noreferrer"
+                        className="shrink-0 min-h-[40px] px-4 rounded-xl border border-[#22417d] bg-[#0b1836] hover:bg-[#11244f] text-xs font-extrabold uppercase tracking-wide text-white inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#38bdf8]" />
+                        <span>Download</span>
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </section>
 
         {/* SUPPORT SECTION */}

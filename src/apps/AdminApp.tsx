@@ -47,6 +47,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AdminAdMobPanel } from '../components/AdminAdMobPanel';
 import { AdminBannerManager } from '../components/AdminBannerManager';
 import { AdminCameraPreviewPanel } from '../components/AdminCameraPreviewPanel';
 import { AdminCustomizer } from '../components/AdminCustomizer';
@@ -1507,6 +1508,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
     { id: 'rbac', label: 'Admin Roles', icon: <Shield className="w-4 h-4 shrink-0" />, perm: 'rbac' },
     { id: 'logs', label: 'Activity Logs', icon: <FileText className="w-4 h-4 shrink-0" />, perm: 'logs' },
+    { id: 'admob', label: 'Google AdMob', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'settings' },
     { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
   ];
 
@@ -2879,6 +2881,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             tournaments={tournaments}
             showToast={showToast}
           />
+        )}
+
+        {/* GOOGLE ADMOB ADVERTISING CONTROL TAB */}
+        {atab === 'admob' && (
+          <main>
+            <AdminAdMobPanel
+              setDraft={setDraft}
+              setSetDraft={setSetDraft}
+              onSaveAll={handleSaveAllSettings}
+              showToast={showToast}
+            />
+          </main>
         )}
 
         {/* SETTINGS / A-TO-Z CUSTOMIZER TAB */}

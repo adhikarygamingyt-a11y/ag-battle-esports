@@ -86,8 +86,11 @@ export function AdminCustomizer({
     'logo' | 'promo' | 'upi' | 'redeem' | null
   >(null);
   const [apkExternalUrl, setApkExternalUrl] = useState('');
+  const [apkGithubRepo, setApkGithubRepo] = useState('');
   const [apkFileName, setApkFileName] = useState('ag-battle.apk');
-  const [apkHostedSource, setApkHostedSource] = useState<'server_file' | 'external_url' | 'pwa_only'>('pwa_only');
+  const [apkHostedSource, setApkHostedSource] = useState<
+    'github_release' | 'server_file' | 'external_url' | 'pwa_only'
+  >('pwa_only');
   const [apkHostedSize, setApkHostedSize] = useState(0);
   const [apkPackageName, setApkPackageName] = useState('com.agbattle.app');
   const [apkSha256Input, setApkSha256Input] = useState('');
@@ -95,13 +98,15 @@ export function AdminCustomizer({
   const [apkAssetLinksReady, setApkAssetLinksReady] = useState(false);
   const [apkBusy, setApkBusy] = useState(false);
 
-  const loadApkInfo = async () => {
+  const loadApkInfo = async (bypassCache = false) => {
     try {
-      const res = await fetch(resolveApiUrl('/api/app/apk-info'), { cache: 'no-store' });
+      const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
+      const res = await fetch(resolveApiUrl(endpoint), { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as {
-        source?: 'server_file' | 'external_url' | 'pwa_only';
+        source?: 'github_release' | 'server_file' | 'external_url' | 'pwa_only';
         externalUrl?: string;
+        githubRepo?: string;
         downloadUrl?: string;
         fileName?: string;
         sizeBytes?: number;
@@ -113,6 +118,7 @@ export function AdminCustomizer({
       setApkHostedSource(data.source || 'pwa_only');
       setApkHostedSize(data.sizeBytes || 0);
       setApkFileName(data.fileName || 'ag-battle.apk');
+      if (typeof data.githubRepo === 'string') setApkGithubRepo(data.githubRepo);
       if (data.packageName) setApkPackageName(data.packageName);
       if (Array.isArray(data.sha256Fingerprints)) {
         setApkSha256Input(data.sha256Fingerprints.join('\n'));
@@ -149,6 +155,10 @@ export function AdminCustomizer({
     if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(cleanPkg)) {
       return showToast('Package Name must look like com.agbattle.app');
     }
+    const cleanRepo = apkGithubRepo.trim();
+    if (cleanRepo && !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(cleanRepo)) {
+      return showToast('GitHub Repository must look like owner/repo (e.g. adhikary/ag-battle)');
+    }
     setApkBusy(true);
     try {
       const token = await user.getIdToken();
@@ -160,6 +170,7 @@ export function AdminCustomizer({
         },
         body: JSON.stringify({
           packageName: cleanPkg,
+          githubRepo: cleanRepo,
           sha256Fingerprints: apkSha256Input,
           connectorType: apkConnectorType,
           version: setDraft.appVersion || '2.4.0',
@@ -167,8 +178,8 @@ export function AdminCustomizer({
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to save APK Connector settings');
-      await loadApkInfo();
-      showToast('APK Connector configuration saved cleanly');
+      await loadApkInfo(true);
+      showToast('APK Connector & GitHub Release sync saved cleanly');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to save APK Connector config');
     } finally {
@@ -1688,7 +1699,7 @@ export function AdminCustomizer({
               </div>
             ) : null}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
               <div>
                 <span className="ag-lbl" style={{ marginTop: 0 }}>
                   Android Package Name (Application ID)
@@ -1698,6 +1709,17 @@ export function AdminCustomizer({
                   value={apkPackageName}
                   onChange={(e) => setApkPackageName(e.target.value)}
                   placeholder="com.agbattle.app"
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  GitHub Releases Repo (owner/repo)
+                </span>
+                <input
+                  className="ag-input font-mono text-xs"
+                  value={apkGithubRepo}
+                  onChange={(e) => setApkGithubRepo(e.target.value)}
+                  placeholder="adhikarygaming/ag-battle"
                 />
               </div>
               <div>
@@ -1713,8 +1735,8 @@ export function AdminCustomizer({
                     )
                   }
                 >
-                  <option value="twa">TWA / Chrome Custom Tabs (Recommended for Google Login)</option>
-                  <option value="capacitor">Capacitor / Native Wrapper</option>
+                  <option value="capacitor">Capacitor / Native Android (AdMob + Auto Updates)</option>
+                  <option value="twa">TWA / Chrome Custom Tabs (Google Login)</option>
                   <option value="webview">Embedded Android WebView</option>
                   <option value="external">Custom External APK Builder</option>
                 </select>
@@ -1734,21 +1756,43 @@ export function AdminCustomizer({
               />
             </div>
 
+            <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3 text-[11px] text-[#94a3b8] space-y-1">
+              <p className="font-bold text-[#38bdf8]">
+                GitHub Actions Automated Release Workflow (.github/workflows/build-android-apk.yml)
+              </p>
+              <p>
+                Add <span className="font-mono text-white">ANDROID_KEYSTORE_BASE64</span>,{' '}
+                <span className="font-mono text-white">AG_KEYSTORE_PASSWORD</span>,{' '}
+                <span className="font-mono text-white">AG_KEY_ALIAS</span>,{' '}
+                <span className="font-mono text-white">AG_KEY_PASSWORD</span>, and optional{' '}
+                <span className="font-mono text-white">ADMOB_ANDROID_APP_ID</span> to GitHub Repository Secrets. Every push builds signed + debug APKs, increments <span className="font-mono text-white">versionCode</span>, and publishes to GitHub Releases automatically while preserving older versions.
+              </p>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-[#94a3b8] max-w-2xl">
-                Tip: Enable <strong className="text-white">Trusted Web Activity (TWA)</strong> or{' '}
-                <strong className="text-white">Chrome Custom Tabs</strong> in your APK Connector so{' '}
-                Google Sign-In works seamlessly inside the APK without browser restrictions. Once your APK is built, upload it below to publish it on <span className="font-mono text-sky-300">/ag-battle-apk-download</span>.
+                Connect your GitHub <span className="font-mono text-sky-300">owner/repo</span> above or upload a binary below to publish live on <span className="font-mono text-sky-300">/ag-battle-apk-download</span>.
               </p>
-              <button
-                type="button"
-                disabled={apkBusy}
-                onClick={() => void handleSaveApkConnector()}
-                className="ag-btn sm shrink-0"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{apkBusy ? 'Saving...' : 'Save Connector Settings'}</span>
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={apkBusy}
+                  onClick={() => void loadApkInfo(true)}
+                  className="ag-btn sm ghost"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Sync GitHub Releases</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={apkBusy}
+                  onClick={() => void handleSaveApkConnector()}
+                  className="ag-btn sm"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{apkBusy ? 'Saving...' : 'Save Connector Settings'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1798,7 +1842,9 @@ export function AdminCustomizer({
                 <p className="text-[11px] text-[#94a3b8]">
                   Current status:{' '}
                   <strong className="text-[#38bdf8]">
-                    {apkHostedSource === 'server_file'
+                    {apkHostedSource === 'github_release'
+                      ? `GitHub Release Live (${apkGithubRepo} · ${apkFileName}${apkHostedSize ? ` · ${(apkHostedSize / (1024 * 1024)).toFixed(2)} MB` : ''})`
+                      : apkHostedSource === 'server_file'
                       ? `Hosted (${apkFileName} · ${(apkHostedSize / (1024 * 1024)).toFixed(2)} MB)`
                       : apkHostedSource === 'external_url'
                       ? 'External HTTPS APK URL active'

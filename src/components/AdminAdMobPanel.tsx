@@ -1,0 +1,595 @@
+import {
+  Activity,
+  BarChart3,
+  Coins,
+  DollarSign,
+  Eye,
+  Megaphone,
+  MousePointerClick,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Tv,
+} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { auth } from '../firebase';
+import { PublicSettings } from '../types/ag';
+import {
+  ADMOB_TEST_APP_ID,
+  ADMOB_TEST_UNIT_IDS,
+  AdMobPlacement,
+} from '../utils/admobBridge';
+import { resolveApiUrl } from '../utils/capacitorBridge';
+
+interface AdMobReportingResponse {
+  tracked: {
+    impressions: number;
+    clicks: number;
+    loaded: number;
+    failed: number;
+    rewardedCompletions: number;
+    coinsDistributed: number;
+    byFormat: Record<string, { impressions: number; clicks: number; rewarded: number }>;
+    updatedAtMs: number;
+  };
+  admobReport: {
+    configured: boolean;
+    estimatedEarningsUsd: number;
+    impressions: number;
+    clicks: number;
+    observedEcpmUsd: number;
+    matchRate: number;
+    periodDays: number;
+    error?: string;
+  };
+}
+
+interface AdminAdMobPanelProps {
+  setDraft: PublicSettings;
+  setSetDraft: React.Dispatch<React.SetStateAction<PublicSettings>>;
+  onSaveAll: (e: React.FormEvent) => void;
+  showToast: (msg: string) => void;
+}
+
+const PLACEMENT_OPTIONS: { id: AdMobPlacement; label: string; desc: string }[] = [
+  { id: 'home', label: 'Home Screen', desc: 'Dashboard native & banner below contests' },
+  { id: 'tournaments', label: 'Tournaments', desc: 'Upcoming match browsing list' },
+  { id: 'results', label: 'Match Results', desc: 'Completed results & App Promo cards' },
+  { id: 'free_match', label: 'Free Match', desc: 'Free entry match listing screens' },
+  { id: 'earn', label: 'AG Coins & Earn', desc: 'Earn hub, Watch & Earn, & rewards' },
+];
+
+export function AdminAdMobPanel({
+  setDraft,
+  setSetDraft,
+  onSaveAll,
+  showToast,
+}: AdminAdMobPanelProps) {
+  const [report, setReport] = useState<AdMobReportingResponse | null>(null);
+  const [loadingReport, setLoadingReport] = useState(false);
+
+  const loadReporting = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setLoadingReport(true);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch(resolveApiUrl('/api/admob/reporting'), {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!resp.ok) throw new Error('Could not load AdMob metrics');
+      const data = (await resp.json()) as AdMobReportingResponse;
+      setReport(data);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unable to fetch AdMob reporting');
+    } finally {
+      setLoadingReport(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    void loadReporting();
+  }, [loadReporting]);
+
+  const activePlacements = new Set(
+    (setDraft.admobBannerPositionsCsv || 'home,tournaments,results,free_match,earn')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const togglePlacement = (id: AdMobPlacement) => {
+    const next = new Set(activePlacements);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSetDraft((s) => ({
+      ...s,
+      admobBannerPositionsCsv: Array.from(next).join(','),
+    }));
+  };
+
+  const renderToggle = (
+    key: keyof PublicSettings,
+    title: string,
+    description: string
+  ) => {
+    const enabled = setDraft[key] !== false;
+    return (
+      <div
+        key={String(key)}
+        className="rounded-xl border border-[#1d315c] bg-[#081024] p-3.5 flex items-center justify-between gap-3"
+      >
+        <div className="min-w-0">
+          <div className="text-xs font-extrabold text-white">{title}</div>
+          <div className="text-[11px] text-[#94a3b8] mt-0.5">{description}</div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          onClick={() =>
+            setSetDraft((s) => ({
+              ...s,
+              [key]: s[key] === false,
+            }))
+          }
+          className={`w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
+            enabled ? 'bg-[#2563eb]' : 'bg-[#1a294d]'
+          }`}
+        >
+          <span
+            className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+              enabled ? 'translate-x-5' : 'translate-x-0'
+            }`}
+          />
+        </button>
+      </div>
+    );
+  };
+
+  const trackedCtr =
+    report && report.tracked.impressions > 0
+      ? ((report.tracked.clicks / report.tracked.impressions) * 100).toFixed(2)
+      : '0.00';
+
+  return (
+    <form onSubmit={onSaveAll} className="space-y-5">
+      {/* Header */}
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+            <Megaphone className="w-5 h-5 text-[#38bdf8]" />
+            <span>Google AdMob Advertising Control</span>
+          </h2>
+          <p className="text-xs text-[#94a3b8] mt-0.5">
+            Configure Google AdMob formats, placements, rewarded AG Coins, production unit IDs, and view live reporting metrics.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadReporting()}
+            disabled={loadingReport}
+            className="h-10 px-3.5 rounded-xl border border-[#233b6e] bg-[#091229] hover:bg-[#102045] text-xs font-bold text-white inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingReport ? 'animate-spin' : ''}`} />
+            <span>Refresh Stats</span>
+          </button>
+          <button
+            type="submit"
+            className="h-10 px-4 rounded-xl bg-[#2563eb] hover:bg-[#1d4ed8] text-xs font-extrabold text-white inline-flex items-center gap-2 shadow"
+          >
+            <Save className="w-4 h-4" />
+            <span>Save AdMob Settings</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Live Revenue & Impression Telemetry */}
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
+            <BarChart3 className="w-4 h-4 text-[#38bdf8]" />
+            <span>Ad Performance &amp; Monetization Summary</span>
+          </h3>
+          <span
+            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold uppercase tracking-wider border ${
+              report?.admobReport?.configured
+                ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
+                : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+            }`}
+          >
+            {report?.admobReport?.configured
+              ? 'AdMob Reporting API Linked'
+              : 'Live App Telemetry (Add AdMob OAuth Env for Revenue Sync)'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Est. Revenue (30d)</span>
+            </div>
+            <p className="text-lg font-black text-emerald-400 mt-1 tabular-nums">
+              ${(report?.admobReport?.estimatedEarningsUsd ?? 0).toFixed(2)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Eye className="w-3.5 h-3.5 text-sky-400" />
+              <span>Impressions</span>
+            </div>
+            <p className="text-lg font-black text-white mt-1 tabular-nums">
+              {Math.max(
+                report?.admobReport?.impressions ?? 0,
+                report?.tracked?.impressions ?? 0
+              ).toLocaleString('en-IN')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <MousePointerClick className="w-3.5 h-3.5 text-purple-400" />
+              <span>Clicks (CTR {trackedCtr}%)</span>
+            </div>
+            <p className="text-lg font-black text-white mt-1 tabular-nums">
+              {Math.max(
+                report?.admobReport?.clicks ?? 0,
+                report?.tracked?.clicks ?? 0
+              ).toLocaleString('en-IN')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Activity className="w-3.5 h-3.5 text-amber-400" />
+              <span>Observed eCPM</span>
+            </div>
+            <p className="text-lg font-black text-amber-300 mt-1 tabular-nums">
+              ${(report?.admobReport?.observedEcpmUsd ?? 0).toFixed(2)}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Tv className="w-3.5 h-3.5 text-sky-300" />
+              <span>Rewarded Watched</span>
+            </div>
+            <p className="text-lg font-black text-white mt-1 tabular-nums">
+              {(report?.tracked?.rewardedCompletions ?? 0).toLocaleString('en-IN')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Coins className="w-3.5 h-3.5 text-[#f5b727]" />
+              <span>Coins Rewarded</span>
+            </div>
+            <p className="text-lg font-black text-[#f5b727] mt-1 tabular-nums">
+              {(report?.tracked?.coinsDistributed ?? 0).toLocaleString('en-IN')}
+            </p>
+          </div>
+        </div>
+
+        {report?.admobReport?.error ? (
+          <p className="text-[11px] text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3 py-2">
+            AdMob API Notice: {report.admobReport.error}
+          </p>
+        ) : null}
+
+        {report?.tracked?.byFormat && Object.keys(report.tracked.byFormat).length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+            {Object.entries(report.tracked.byFormat).map(([fmt, st]) => (
+              <div
+                key={fmt}
+                className="rounded-lg border border-[#18294f] bg-[#060d1f] px-3 py-2 text-[11px]"
+              >
+                <div className="font-extrabold uppercase text-[#38bdf8]">{fmt.replace('_', ' ')}</div>
+                <div className="text-[#cbd5e1] mt-0.5 tabular-nums">
+                  {st.impressions} imp · {st.clicks} clk
+                  {st.rewarded > 0 ? ` · ${st.rewarded} rew` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Master Switches & Individual Format Toggles */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5">
+          <h3 className="text-sm font-extrabold text-white flex items-center gap-2 mb-2">
+            <ShieldCheck className="w-4 h-4 text-[#38bdf8]" />
+            <span>Global Ad &amp; Format Controls</span>
+          </h3>
+          {renderToggle(
+            'admobEnabled',
+            'Master Advertising Switch',
+            'Enable or pause all Google AdMob advertisements globally across AG BATTLE.'
+          )}
+          {renderToggle(
+            'admobTestMode',
+            'Google Official Test Ad Mode',
+            'When ON, serves official Google Test Ad Units safely during QA before publishing.'
+          )}
+          {renderToggle(
+            'admobBannerEnabled',
+            'Adaptive Banner Ads',
+            'Small anchored banners placed safely on enabled non-gameplay tabs.'
+          )}
+          {renderToggle(
+            'admobInterstitialEnabled',
+            'Interstitial Full-Screen Ads',
+            'Full-screen transitions shown strictly between navigation steps (never in gameplay).'
+          )}
+          {renderToggle(
+            'admobRewardedEnabled',
+            'Rewarded Video Ads',
+            'Players voluntarily watch AdMob video ads in Watch & Earn for AG Coins.'
+          )}
+          {renderToggle(
+            'admobRewardedInterstitialEnabled',
+            'Rewarded Interstitial Ads',
+            'Optional quick-reward interstitial ads inside the Watch & Earn center.'
+          )}
+          {renderToggle(
+            'admobNativeEnabled',
+            'Native UI Ads',
+            'NativeAdView cards styled to blend cleanly inside Home & Tournament sections.'
+          )}
+          {renderToggle(
+            'admobAppPromoEnabled',
+            'Google Play App Promotion Ads',
+            'Play Store app discovery cards placed in Match Results & Earn screens.'
+          )}
+        </div>
+
+        {/* Placements, Frequency & Reward Economics */}
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-white">Safe Ad Placements</h3>
+            <p className="text-[11px] text-[#94a3b8]">
+              Ads are automatically suppressed during live gameplay, ongoing matches, screen sharing, camera recording, and slot booking modals.
+            </p>
+            <div className="space-y-2">
+              {PLACEMENT_OPTIONS.map((opt) => {
+                const checked = activePlacements.has(opt.id);
+                return (
+                  <label
+                    key={opt.id}
+                    className="flex items-start gap-3 rounded-xl border border-[#1a2f5c] bg-[#081024] p-3 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePlacement(opt.id)}
+                      className="mt-0.5 accent-[#2563eb]"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-white">{opt.label}</div>
+                      <div className="text-[11px] text-[#94a3b8]">{opt.desc}</div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-white">Frequency &amp; Reward Values</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Interstitial Every N Steps
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  className="ag-input font-mono text-xs"
+                  value={setDraft.admobInterstitialFrequency ?? 3}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      admobInterstitialFrequency: Math.max(
+                        1,
+                        Math.min(20, Number(e.target.value) || 3)
+                      ),
+                    }))
+                  }
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Rewarded Video (AG Coins)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono text-xs"
+                  value={setDraft.admobRewardedCoins ?? 10}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      admobRewardedCoins: Math.max(
+                        0,
+                        Math.min(500, Number(e.target.value) || 0)
+                      ),
+                    }))
+                  }
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Rewarded Interstitial Coins
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono text-xs"
+                  value={setDraft.admobRewardedInterstitialCoins ?? 15}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      admobRewardedInterstitialCoins: Math.max(
+                        0,
+                        Math.min(500, Number(e.target.value) || 0)
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* AdMob App ID & Ad Unit IDs */}
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-extrabold text-white">
+              AdMob App ID &amp; Ad Unit IDs
+            </h3>
+            <p className="text-[11px] text-[#94a3b8]">
+              Set your live Google AdMob publisher IDs when ready for production APK builds (turn off Test Ad Mode above to activate live units).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSetDraft((s) => ({
+                ...s,
+                admobTestMode: true,
+                admobAppId: ADMOB_TEST_APP_ID,
+                admobBannerUnitId: ADMOB_TEST_UNIT_IDS.banner,
+                admobInterstitialUnitId: ADMOB_TEST_UNIT_IDS.interstitial,
+                admobRewardedUnitId: ADMOB_TEST_UNIT_IDS.rewarded,
+                admobRewardedInterstitialUnitId: ADMOB_TEST_UNIT_IDS.rewarded_interstitial,
+                admobNativeUnitId: ADMOB_TEST_UNIT_IDS.native,
+                admobAppPromoUnitId: ADMOB_TEST_UNIT_IDS.app_promo,
+              }));
+              showToast('Official Google AdMob Test IDs filled — click Save AdMob Settings');
+            }}
+            className="ag-btn sm ghost"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Load Official Google Test IDs</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              AdMob App ID (Android Manifest / Build Secret: ADMOB_ANDROID_APP_ID)
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobAppId || ''}
+              onChange={(e) => setSetDraft((s) => ({ ...s, admobAppId: e.target.value }))}
+              placeholder={ADMOB_TEST_APP_ID}
+            />
+          </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              Banner Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobBannerUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobBannerUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.banner}
+            />
+          </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              Interstitial Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobInterstitialUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobInterstitialUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.interstitial}
+            />
+          </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              Rewarded Video Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobRewardedUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobRewardedUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.rewarded}
+            />
+          </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              Rewarded Interstitial Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobRewardedInterstitialUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({
+                  ...s,
+                  admobRewardedInterstitialUnitId: e.target.value,
+                }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.rewarded_interstitial}
+            />
+          </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              Native Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobNativeUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobNativeUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.native}
+            />
+          </div>
+          <div className="md:col-span-2">
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              App Promotion (Google Play Native) Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobAppPromoUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobAppPromoUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.app_promo}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#19305c] bg-[#071024] p-3 text-[11px] text-[#94a3b8] space-y-1">
+          <p className="font-bold text-[#38bdf8]">
+            SSV &amp; Revenue Sync Server Configuration
+          </p>
+          <p>
+            Configure your AdMob Server-Side Verification callback URL to{' '}
+            <span className="font-mono text-white">
+              {typeof window !== 'undefined' ? window.location.origin : ''}/api/admob/ssv
+            </span>{' '}
+            and optionally add <span className="font-mono text-white">ADMOB_PUBLISHER_ID</span>,{' '}
+            <span className="font-mono text-white">ADMOB_CLIENT_ID</span>,{' '}
+            <span className="font-mono text-white">ADMOB_CLIENT_SECRET</span>, and{' '}
+            <span className="font-mono text-white">ADMOB_REFRESH_TOKEN</span> in server secrets for live 30-day revenue/eCPM reporting.
+          </p>
+        </div>
+      </div>
+    </form>
+  );
+}

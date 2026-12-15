@@ -8,6 +8,7 @@ import {
   TournamentRegistration,
 } from '../types/ag';
 import { modeToBannerId } from '../utils/imageUtils';
+import { AdMobBannerSlot, AdMobNativeCard } from './AdMobPlacements';
 import { AgCoinIcon } from './AgCoinIcon';
 
 export type MatchFilterTab = 'upcoming' | 'ongoing' | 'results';
@@ -26,6 +27,7 @@ interface MatchBrowserProps {
   onJoinMatch: (t: Tournament) => void;
   onCopyRoom: (text: string, label: string) => void;
   onOpenLeaderboard: () => void;
+  suppressAds?: boolean;
 }
 
 export function MatchBrowser({
@@ -42,6 +44,7 @@ export function MatchBrowser({
   onJoinMatch,
   onCopyRoom,
   onOpenLeaderboard,
+  suppressAds = false,
 }: MatchBrowserProps) {
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
@@ -330,6 +333,34 @@ export function MatchBrowser({
           <p className="text-sm text-[#94a3b8]">No {activeTab} matches in this category yet.</p>
         </div>
       )}
+
+      {activeTab !== 'ongoing' ? (
+        <>
+          <AdMobNativeCard
+            pubSet={pubSet}
+            adId={
+              activeTab === 'results'
+                ? 'results_app_promo'
+                : title.toLowerCase().includes('free')
+                ? 'free_match_native'
+                : 'tournaments_native'
+            }
+            isAppPromo={activeTab === 'results'}
+            suppressAds={suppressAds}
+          />
+          <AdMobBannerSlot
+            pubSet={pubSet}
+            placement={
+              activeTab === 'results'
+                ? 'results'
+                : title.toLowerCase().includes('free')
+                ? 'free_match'
+                : 'tournaments'
+            }
+            suppressAds={suppressAds}
+          />
+        </>
+      ) : null}
 
       {/* Floating Trophy Leaderboard Button */}
       {pubSet.leaderboardEnabled !== false ? (

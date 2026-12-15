@@ -833,6 +833,25 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   instagramBannerEnabled: true,
   youtubeBannerUrl: '',
   youtubeBannerEnabled: true,
+  admobEnabled: true,
+  admobTestMode: true,
+  admobAppId: 'ca-app-pub-3940256099942544~3347511713',
+  admobBannerEnabled: true,
+  admobInterstitialEnabled: true,
+  admobRewardedEnabled: true,
+  admobRewardedInterstitialEnabled: true,
+  admobNativeEnabled: true,
+  admobAppPromoEnabled: true,
+  admobBannerUnitId: 'ca-app-pub-3940256099942544/9214589741',
+  admobInterstitialUnitId: 'ca-app-pub-3940256099942544/1033173712',
+  admobRewardedUnitId: 'ca-app-pub-3940256099942544/5224354917',
+  admobRewardedInterstitialUnitId: 'ca-app-pub-3940256099942544/5354046379',
+  admobNativeUnitId: 'ca-app-pub-3940256099942544/2247696110',
+  admobAppPromoUnitId: 'ca-app-pub-3940256099942544/2247696110',
+  admobInterstitialFrequency: 3,
+  admobBannerPositionsCsv: 'home,tournaments,results,free_match,earn,wallet',
+  admobRewardedCoins: 10,
+  admobRewardedInterstitialCoins: 15,
 };
 
 export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSettings {
@@ -959,6 +978,50 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   merged.adminIdleTimeoutMinutes = Math.max(
     5,
     Math.min(240, Math.floor(Number(merged.adminIdleTimeoutMinutes ?? 30)))
+  );
+  if (merged.admobEnabled === undefined) merged.admobEnabled = true;
+  if (merged.admobTestMode === undefined) merged.admobTestMode = true;
+  if (!merged.admobAppId?.trim()) merged.admobAppId = DEFAULT_PUBLIC_SETTINGS.admobAppId;
+  if (merged.admobBannerEnabled === undefined) merged.admobBannerEnabled = true;
+  if (merged.admobInterstitialEnabled === undefined) merged.admobInterstitialEnabled = true;
+  if (merged.admobRewardedEnabled === undefined) merged.admobRewardedEnabled = true;
+  if (merged.admobRewardedInterstitialEnabled === undefined) {
+    merged.admobRewardedInterstitialEnabled = true;
+  }
+  if (merged.admobNativeEnabled === undefined) merged.admobNativeEnabled = true;
+  if (merged.admobAppPromoEnabled === undefined) merged.admobAppPromoEnabled = true;
+  if (!merged.admobBannerUnitId?.trim()) {
+    merged.admobBannerUnitId = DEFAULT_PUBLIC_SETTINGS.admobBannerUnitId;
+  }
+  if (!merged.admobInterstitialUnitId?.trim()) {
+    merged.admobInterstitialUnitId = DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId;
+  }
+  if (!merged.admobRewardedUnitId?.trim()) {
+    merged.admobRewardedUnitId = DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId;
+  }
+  if (!merged.admobRewardedInterstitialUnitId?.trim()) {
+    merged.admobRewardedInterstitialUnitId = DEFAULT_PUBLIC_SETTINGS.admobRewardedInterstitialUnitId;
+  }
+  if (!merged.admobNativeUnitId?.trim()) {
+    merged.admobNativeUnitId = DEFAULT_PUBLIC_SETTINGS.admobNativeUnitId;
+  }
+  if (!merged.admobAppPromoUnitId?.trim()) {
+    merged.admobAppPromoUnitId = DEFAULT_PUBLIC_SETTINGS.admobAppPromoUnitId;
+  }
+  merged.admobInterstitialFrequency = Math.max(
+    1,
+    Math.min(20, Math.floor(Number(merged.admobInterstitialFrequency ?? 3)))
+  );
+  if (!merged.admobBannerPositionsCsv?.trim()) {
+    merged.admobBannerPositionsCsv = DEFAULT_PUBLIC_SETTINGS.admobBannerPositionsCsv;
+  }
+  merged.admobRewardedCoins = Math.max(
+    0,
+    Math.min(500, Math.floor(Number(merged.admobRewardedCoins ?? merged.watchAdCoins ?? 10)))
+  );
+  merged.admobRewardedInterstitialCoins = Math.max(
+    0,
+    Math.min(500, Math.floor(Number(merged.admobRewardedInterstitialCoins ?? 15)))
   );
   return merged;
 }
@@ -2164,9 +2227,16 @@ async function runRewardClaimTransaction(params: {
       const primarySuffix = uSpinsToday + 1;
       const candidateA = `spin_${dayKey}_${primarySuffix}`;
       const randomB = Math.min(999, Math.max(100, ((Date.now() + primarySuffix * 37) % 890) + 100));
-      const randomC = randomB >= 990 ? randomB - 11 : randomB + 7;
+      const randomC = Math.min(999, Math.max(100, Math.floor(Math.random() * 890) + 100));
+      const randomD = randomC >= 990 ? randomC - 13 : randomC + 9;
       const candidates = Array.from(
-        new Set([candidateA, logId, `spin_${dayKey}_${randomB}`, `spin_${dayKey}_${randomC}`])
+        new Set([
+          candidateA,
+          logId,
+          `spin_${dayKey}_${randomB}`,
+          `spin_${dayKey}_${randomC}`,
+          `spin_${dayKey}_${randomD}`,
+        ])
       ).filter((id) => id && id !== uData.lastRewardLogId);
 
       const candidateSnaps = await Promise.all(
@@ -2177,21 +2247,25 @@ async function runRewardClaimTransaction(params: {
         throw new Error('Daily spin log limit reached. Please retry in a moment.');
       }
       chosenLogId = candidates[freeIdx];
-    } else if (type === 'watch_ad') {
+    } else if (type === 'watch_ad' || type === 'rewarded_interstitial') {
       const safeAdLimit = Math.max(1, Math.min(50, Math.floor(Number(dailyLimit) || 6)));
       const uAdsToday =
         uData.lastAdDate === dayKey ? Math.max(0, Math.floor(Number(uData.adsWatchedToday) || 0)) : 0;
       if (uAdsToday >= safeAdLimit) {
         throw new Error(`Daily limit of ${safeAdLimit} ads reached. Come back tomorrow!`);
       }
+      const prefix = type === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad';
       const nextAdSlot = uAdsToday + 1;
-      chosenLogId = `watch_ad_${dayKey}_${nextAdSlot}`;
-      if (uData.lastRewardLogId === chosenLogId) {
-        chosenLogId = `watch_ad_${dayKey}_${Math.min(999, nextAdSlot + 100)}`;
-      }
-      const logRef = doc(db, 'users', activeUid, 'rewardLogs', chosenLogId);
-      const logSnap = await tx.get(logRef);
-      if (logSnap.exists()) throw new Error('Already claimed today.');
+      const r1 = Math.min(999, Math.max(100, Math.floor(Math.random() * 890) + 100));
+      const adCandidates = Array.from(
+        new Set([`${prefix}_${dayKey}_${nextAdSlot}`, `${prefix}_${dayKey}_${Math.min(999, nextAdSlot + 100)}`, `${prefix}_${dayKey}_${r1}`])
+      ).filter((id) => id && id !== uData.lastRewardLogId);
+      const adSnaps = await Promise.all(
+        adCandidates.map((id) => tx.get(doc(db, 'users', activeUid, 'rewardLogs', id)))
+      );
+      const freeAdIdx = adSnaps.findIndex((s) => !s.exists());
+      if (freeAdIdx < 0) throw new Error('Already claimed today.');
+      chosenLogId = adCandidates[freeAdIdx];
     } else {
       const logRef = doc(db, 'users', activeUid, 'rewardLogs', chosenLogId);
       const logSnap = await tx.get(logRef);
@@ -2225,7 +2299,7 @@ async function runRewardClaimTransaction(params: {
       userId: activeUid,
       type,
       amount,
-      label,
+      label: label.trim().slice(0, 80) || 'Reward',
       dayKey,
       createdAt: serverTimestamp(),
     });
@@ -2407,7 +2481,8 @@ export async function claimWatchAdReward(
   uid: string,
   currentAdsToday: number,
   rewardCoins = 10,
-  dailyLimit = 6
+  dailyLimit = 6,
+  adFormat: 'watch_ad' | 'rewarded_interstitial' = 'watch_ad'
 ): Promise<number> {
   const dayKey = getTodayKey();
   const safeLimit = Math.max(1, Math.min(50, Math.floor(Number(dailyLimit) || 6)));
@@ -2416,12 +2491,16 @@ export async function claimWatchAdReward(
     throw new Error(`Daily limit of ${safeLimit} ads reached. Come back tomorrow!`);
   }
   const amount = Math.max(0, Math.min(500, Math.floor(Number(rewardCoins) || 0)));
+  const prefix = adFormat === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad';
   return executeDailyRewardClaim({
     uid,
-    logId: `watch_ad_${dayKey}_${slot}`,
-    type: 'watch_ad',
+    logId: `${prefix}_${dayKey}_${slot}`,
+    type: adFormat,
     amount,
-    label: `Watched Ad #${slot}`,
+    label:
+      adFormat === 'rewarded_interstitial'
+        ? `Rewarded Interstitial #${slot}`
+        : `Watched Ad #${slot}`,
     dayKey,
     dailyLimit: safeLimit,
     buildUserUpdates: (uData) => {
@@ -3304,6 +3383,13 @@ const ALLOWED_PUBLIC_SETTINGS_KEYS = new Set<string>([
   'appVersion', 'minSupportedVersion', 'updateNoticeText', 'adminIdleTimeoutMinutes',
   'whatsappBannerUrl', 'whatsappBannerEnabled', 'instagramBannerUrl', 'instagramBannerEnabled',
   'youtubeBannerUrl', 'youtubeBannerEnabled',
+  'admobEnabled', 'admobTestMode', 'admobAppId',
+  'admobBannerEnabled', 'admobInterstitialEnabled', 'admobRewardedEnabled',
+  'admobRewardedInterstitialEnabled', 'admobNativeEnabled', 'admobAppPromoEnabled',
+  'admobBannerUnitId', 'admobInterstitialUnitId', 'admobRewardedUnitId',
+  'admobRewardedInterstitialUnitId', 'admobNativeUnitId', 'admobAppPromoUnitId',
+  'admobInterstitialFrequency', 'admobBannerPositionsCsv',
+  'admobRewardedCoins', 'admobRewardedInterstitialCoins',
 ]);
 
 export async function saveAppSettings(
@@ -3369,6 +3455,22 @@ export async function saveAppSettings(
     clampStr('whatsappBannerUrl', 500000);
     clampStr('instagramBannerUrl', 500000);
     clampStr('youtubeBannerUrl', 500000);
+    clampStr('admobAppId', 80, DEFAULT_PUBLIC_SETTINGS.admobAppId || '');
+    clampStr('admobBannerUnitId', 80, DEFAULT_PUBLIC_SETTINGS.admobBannerUnitId || '');
+    clampStr('admobInterstitialUnitId', 80, DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId || '');
+    clampStr('admobRewardedUnitId', 80, DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId || '');
+    clampStr(
+      'admobRewardedInterstitialUnitId',
+      80,
+      DEFAULT_PUBLIC_SETTINGS.admobRewardedInterstitialUnitId || ''
+    );
+    clampStr('admobNativeUnitId', 80, DEFAULT_PUBLIC_SETTINGS.admobNativeUnitId || '');
+    clampStr('admobAppPromoUnitId', 80, DEFAULT_PUBLIC_SETTINGS.admobAppPromoUnitId || '');
+    clampStr(
+      'admobBannerPositionsCsv',
+      200,
+      DEFAULT_PUBLIC_SETTINGS.admobBannerPositionsCsv || ''
+    );
 
     const clampBool = (k: string, fallback: boolean) => {
       cleanPublic[k] = typeof cleanPublic[k] === 'boolean' ? cleanPublic[k] : fallback;
@@ -3390,6 +3492,14 @@ export async function saveAppSettings(
     clampBool('whatsappBannerEnabled', true);
     clampBool('instagramBannerEnabled', true);
     clampBool('youtubeBannerEnabled', true);
+    clampBool('admobEnabled', true);
+    clampBool('admobTestMode', true);
+    clampBool('admobBannerEnabled', true);
+    clampBool('admobInterstitialEnabled', true);
+    clampBool('admobRewardedEnabled', true);
+    clampBool('admobRewardedInterstitialEnabled', true);
+    clampBool('admobNativeEnabled', true);
+    clampBool('admobAppPromoEnabled', true);
 
     clampNum('coinRate', 0.01, 1000, 1);
     clampNum('withdrawCoinRate', 1, 100000, DEFAULT_WITHDRAW_COIN_RATE);
@@ -3407,6 +3517,9 @@ export async function saveAppSettings(
     clampNum('spinsDailyLimit', 1, 50, 3);
     clampNum('adDurationSeconds', 3, 30, 5);
     clampNum('adminIdleTimeoutMinutes', 5, 240, 30);
+    clampNum('admobInterstitialFrequency', 1, 20, 3);
+    clampNum('admobRewardedCoins', 0, 500, 10);
+    clampNum('admobRewardedInterstitialCoins', 0, 500, 15);
 
     const cleanUpi = (paymentSettings.upi || '').trim();
     if (!/^[\w.\-]+@[\w.\-]+$/.test(cleanUpi) || cleanUpi.length < 3 || cleanUpi.length > 80) {
