@@ -7,6 +7,7 @@ on:
       - master
     paths-ignore:
       - '**.md'
+      - 'releases/**'
   workflow_dispatch:
 
 permissions:
@@ -14,29 +15,35 @@ permissions:
 
 jobs:
   build-android:
-    name: Build Debug & Signed Release APK
+    name: Build, Verify & Publish AG-BATTLE.apk
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
-      - name: Setup Java 17
+      - name: Setup Java 21 (required by Capacitor 7)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install npm dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps --no-audit --no-fund
+          else
+            npm install --legacy-peer-deps --no-audit --no-fund
+          fi
 
       - name: Validate TypeScript & Web Bundle
         run: npm run lint && npm run build
@@ -82,14 +89,14 @@ jobs:
             echo "Release keystore decoded."
           else
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
-            echo "No ANDROID_KEYSTORE_BASE64 secret found; will still produce Debug APK."
+            echo "No ANDROID_KEYSTORE_BASE64 secret found; will produce signed Debug APK."
           fi
 
       - name: Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug -PagVersionCode=${{ steps.version.outputs.code }} -PagVersionName=${{ steps.version.outputs.name }}
+          ./gradlew assembleDebug --no-daemon -PagVersionCode=${{ steps.version.outputs.code }} -PagVersionName=${{ steps.version.outputs.name }}
 
       - name: Build Signed Release APK
         if: steps.keystore.outputs.has_keystore == 'true'
@@ -100,28 +107,59 @@ jobs:
           AG_KEY_ALIAS: ${{ secrets.AG_KEY_ALIAS }}
           AG_KEY_PASSWORD: ${{ secrets.AG_KEY_PASSWORD }}
         run: |
-          ./gradlew assembleRelease -PagVersionCode=${{ steps.version.outputs.code }} -PagVersionName=${{ steps.version.outputs.name }}
+          ./gradlew assembleRelease --no-daemon -PagVersionCode=${{ steps.version.outputs.code }} -PagVersionName=${{ steps.version.outputs.name }}
 
       - name: Collect & Checksum APK Outputs
         id: pack
         run: |
-          mkdir -p release-apks
+          mkdir -p release-apks releases
           VERSION_NAME="${{ steps.version.outputs.name }}"
-          VERSION_CODE="${{ steps.version.outputs.code }}"
           DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$DEBUG_APK" ]; then
+            echo "ERROR: Debug APK not found at $DEBUG_APK"
+            exit 1
+          fi
 
           cp "$DEBUG_APK" "release-apks/ag-battle-v${VERSION_NAME}-debug.apk"
           if [ -f "$RELEASE_APK" ]; then
             cp "$RELEASE_APK" "release-apks/ag-battle-v${VERSION_NAME}-release.apk"
-            cp "$RELEASE_APK" "release-apks/ag-battle-latest.apk"
-            echo "primary_apk=ag-battle-v${VERSION_NAME}-release.apk" >> "$GITHUB_OUTPUT"
+            cp "$RELEASE_APK" "release-apks/AG-BATTLE-v${VERSION_NAME}.apk"
+            cp "$RELEASE_APK" "release-apks/AG-BATTLE.apk"
+            cp "$RELEASE_APK" "releases/AG-BATTLE.apk"
+            echo "build_type=signed_release" >> "$GITHUB_OUTPUT"
           else
-            cp "$DEBUG_APK" "release-apks/ag-battle-latest.apk"
-            echo "primary_apk=ag-battle-v${VERSION_NAME}-debug.apk" >> "$GITHUB_OUTPUT"
+            cp "$DEBUG_APK" "release-apks/AG-BATTLE-v${VERSION_NAME}.apk"
+            cp "$DEBUG_APK" "release-apks/AG-BATTLE.apk"
+            cp "$DEBUG_APK" "releases/AG-BATTLE.apk"
+            echo "build_type=debug_signed" >> "$GITHUB_OUTPUT"
           fi
           (cd release-apks && sha256sum *.apk > SHA256SUMS.txt)
-          ls -lh release-apks/
+          cp release-apks/SHA256SUMS.txt releases/SHA256SUMS.txt
+          ls -lh release-apks/ releases/
+
+      - name: Verify APK Integrity, Signature & Package ID
+        run: |
+          APK_FILE="releases/AG-BATTLE.apk"
+          test -s "$APK_FILE"
+          SIZE_BYTES=$(stat -c%s "$APK_FILE")
+          echo "APK size: $SIZE_BYTES bytes"
+          if [ "$SIZE_BYTES" -lt 1000000 ]; then
+            echo "ERROR: APK file unexpectedly small ($SIZE_BYTES bytes)"
+            exit 1
+          fi
+
+          unzip -tq "$APK_FILE"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
+
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_FILE")
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -q "package: name='com.agbattle.app'"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$APK_FILE"
+          echo "Verified AG-BATTLE.apk (com.agbattle.app) successfully."
 
       - name: Upload APK Build Artifacts
         uses: actions/upload-artifact@v4
@@ -142,3 +180,26 @@ jobs:
           files: |
             release-apks/*.apk
             release-apks/SHA256SUMS.txt
+
+      - name: Commit /releases/AG-BATTLE.apk to Repository
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SIZE_BYTES=$(stat -c%s releases/AG-BATTLE.apk)
+          if [ "$SIZE_BYTES" -gt 99614720 ]; then
+            echo "APK exceeds 95 MB git limit; skipping repository commit (available via GitHub Releases)."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f releases/AG-BATTLE.apk releases/SHA256SUMS.txt
+          if git diff --cached --quiet; then
+            echo "No APK binary changes to commit."
+            exit 0
+          fi
+
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          git commit -m "chore(apk): publish AG-BATTLE.apk v${{ steps.version.outputs.name }} [skip ci]"
+          git pull --rebase origin "$BRANCH" || true
+          git push origin "HEAD:${BRANCH}"

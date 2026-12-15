@@ -504,6 +504,8 @@ async function fetchGithubApkReleases(repo: string, bypassCache = false): Promis
 
       const releaseAsset =
         apkAssets.find((a) => /release/i.test(a.name || '') && !/unsigned/i.test(a.name || '')) ||
+        apkAssets.find((a) => /^ag-battle\.apk$/i.test(a.name || '')) ||
+        apkAssets.find((a) => /^ag-battle-v/i.test(a.name || '') && !/debug/i.test(a.name || '')) ||
         apkAssets.find((a) => /latest/i.test(a.name || '')) ||
         apkAssets[0];
       const debugAsset = apkAssets.find((a) => /debug/i.test(a.name || ''));
