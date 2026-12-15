@@ -94,7 +94,7 @@ export function AdminCustomizer({
   const [apkHostedSize, setApkHostedSize] = useState(0);
   const [apkPackageName, setApkPackageName] = useState('com.agbattle.app');
   const [apkSha256Input, setApkSha256Input] = useState('');
-  const [apkConnectorType, setApkConnectorType] = useState<'twa' | 'webview' | 'capacitor' | 'external'>('capacitor');
+  const [apkConnectorType, setApkConnectorType] = useState<'twa' | 'webview' | 'capacitor' | 'cordova' | 'external'>('capacitor');
   const [apkAssetLinksReady, setApkAssetLinksReady] = useState(false);
   const [apkBusy, setApkBusy] = useState(false);
 
@@ -112,7 +112,7 @@ export function AdminCustomizer({
         sizeBytes?: number;
         packageName?: string;
         sha256Fingerprints?: string[];
-        connectorType?: 'twa' | 'webview' | 'capacitor' | 'external';
+        connectorType?: 'twa' | 'webview' | 'capacitor' | 'cordova' | 'external';
         assetLinksReady?: boolean;
       };
       setApkHostedSource(data.source || 'pwa_only');
@@ -1551,7 +1551,7 @@ export function AdminCustomizer({
                   <span>Android APK Connector Setup</span>
                 </h3>
                 <p className="text-[11.5px] text-[#94a3b8] mt-0.5">
-                  Connect AG BATTLE to PWABuilder, Bubblewrap, Capacitor, or any Android APK builder using these verified endpoints.
+                  Connect AG BATTLE to Capacitor, Apache Cordova, PWABuilder, Bubblewrap, or any Android APK builder using these verified endpoints.
                 </p>
               </div>
               <span
@@ -1585,6 +1585,10 @@ export function AdminCustomizer({
                     {
                       label: 'Capacitor Config JSON Endpoint',
                       value: `${window.location.origin}/capacitor.config.json`,
+                    },
+                    {
+                      label: 'Apache Cordova Config XML URL',
+                      value: `${window.location.origin}/config.xml`,
                     },
                     {
                       label: 'PWA Web Manifest URL',
@@ -1627,14 +1631,14 @@ export function AdminCustomizer({
                   ))}
                 </div>
 
-                {/* Capacitor Quick-Connect Bar */}
+                {/* Capacitor & Apache Cordova Quick-Connect Bar */}
                 <div className="rounded-xl border border-sky-500/30 bg-[#07122a] p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-white">
-                      Capacitor Live Auto-Update Connected ({apkPackageName || 'com.agbattle.app'})
+                      Capacitor &amp; Cordova Live APK Connectors ({apkPackageName || 'com.agbattle.app'})
                     </div>
                     <div className="text-[11px] font-mono text-sky-200/90 mt-0.5 truncate">
-                      npm run cap:apk-debug · Auto-updates every time you publish new features
+                      Capacitor: npm run cap:apk-debug · Cordova: cordova platform add android &amp;&amp; cordova build android
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1683,6 +1687,33 @@ export function AdminCustomizer({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        const pkg = apkPackageName.trim() || 'com.agbattle.app';
+                        const name = setDraft.appName || 'AG BATTLE';
+                        const ver = (setDraft.appVersion || '2.4.0').replace(/[^0-9.]/g, '') || '2.4.0';
+                        const cordovaXml = `<?xml version='1.0' encoding='utf-8'?>\n<widget id="${pkg}" version="${ver}" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">\n  <name>${name}</name>\n  <content src="${window.location.origin}" />\n  <access origin="*" />\n  <allow-navigation href="https://*.run.app/*" />\n  <allow-navigation href="https://*.firebaseapp.com/*" />\n  <allow-navigation href="https://*.google.com/*" />\n  <preference name="StatusBarBackgroundColor" value="#04060b" />\n  <preference name="AndroidWindowSplashScreenBackground" value="#04060b" />\n  <preference name="AndroidXEnabled" value="true" />\n</widget>`;
+                        copyConnectorValue('Cordova config.xml', cordovaXml);
+                      }}
+                      className="ag-btn sm ghost"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Cordova config.xml</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyConnectorValue(
+                          'Cordova APK Build Command',
+                          'cordova platform add android && cordova build android'
+                        )
+                      }
+                      className="ag-btn sm ghost"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Cordova CLI</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         copyConnectorValue(
                           'Capacitor APK Build Command',
@@ -1692,7 +1723,7 @@ export function AdminCustomizer({
                       className="ag-btn sm ghost"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy APK Command</span>
+                      <span>Copy Capacitor CLI</span>
                     </button>
                   </div>
                 </div>
@@ -1731,11 +1762,12 @@ export function AdminCustomizer({
                   value={apkConnectorType}
                   onChange={(e) =>
                     setApkConnectorType(
-                      e.target.value as 'twa' | 'webview' | 'capacitor' | 'external'
+                      e.target.value as 'twa' | 'webview' | 'capacitor' | 'cordova' | 'external'
                     )
                   }
                 >
                   <option value="capacitor">Capacitor / Native Android (AdMob + Auto Updates)</option>
+                  <option value="cordova">Apache Cordova (config.xml + Cordova CLI / Cloud Builder)</option>
                   <option value="twa">TWA / Chrome Custom Tabs (Google Login)</option>
                   <option value="webview">Embedded Android WebView</option>
                   <option value="external">Custom External APK Builder</option>

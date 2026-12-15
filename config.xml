@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='utf-8'?>
+<widget id="com.agbattle.app" version="2.4.0" xmlns="http://www.w3.org/ns/widgets" xmlns:android="http://schemas.android.com/apk/res/android" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+    <name>AG BATTLE</name>
+    <description>AG BATTLE — Official Free Fire Esports Tournament Platform</description>
+    <author email="adhikarygamingyt@gmail.com" href="https://ag-battel.com">AG BATTLE Esports</author>
+    <content src="https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app" />
+    <access origin="*" />
+    <allow-navigation href="https://*.run.app/*" />
+    <allow-navigation href="https://*.firebaseapp.com/*" />
+    <allow-navigation href="https://*.google.com/*" />
+    <allow-navigation href="https://*.googleusercontent.com/*" />
+    <allow-navigation href="https://ag-battel.com/*" />
+    <allow-navigation href="https://www.ag-battel.com/*" />
+    <allow-intent href="http://*/*" />
+    <allow-intent href="https://*/*" />
+    <allow-intent href="tel:*" />
+    <allow-intent href="sms:*" />
+    <allow-intent href="mailto:*" />
+    <allow-intent href="agbattle:*" />
+
+    <preference name="Fullscreen" value="false" />
+    <preference name="StatusBarOverlaysWebView" value="false" />
+    <preference name="StatusBarBackgroundColor" value="#04060b" />
+    <preference name="StatusBarStyle" value="lightcontent" />
+    <preference name="AndroidWindowSplashScreenBackground" value="#04060b" />
+    <preference name="AndroidWindowSplashScreenAnimatedIcon" value="public/pwa-512x512.png" />
+    <preference name="SplashScreenDelay" value="1800" />
+    <preference name="AutoHideSplashScreen" value="true" />
+    <preference name="AndroidXEnabled" value="true" />
+    <preference name="android-minSdkVersion" value="23" />
+    <preference name="android-targetSdkVersion" value="35" />
+
+    <platform name="android">
+        <icon src="public/pwa-192x192.png" density="xhdpi" />
+        <icon src="public/pwa-512x512.png" density="xxxhdpi" />
+        <preference name="SplashMaintainAspectRatio" value="true" />
+    </platform>
+</widget>

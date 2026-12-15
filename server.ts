@@ -190,7 +190,7 @@ function listUploadedChunkIndices(sessionDir: string): number[] {
   }
 }
 
-type ApkConnectorType = 'twa' | 'webview' | 'capacitor' | 'external';
+type ApkConnectorType = 'twa' | 'webview' | 'capacitor' | 'cordova' | 'external';
 
 interface StoredApkConfig {
   externalUrl: string;
@@ -530,6 +530,45 @@ async function fetchGithubApkReleases(repo: string, bypassCache = false): Promis
       });
     }
 
+    if (releases.length === 0) {
+      try {
+        const repoFileResp = await fetch(
+          `https://api.github.com/repos/${cleanRepo}/contents/releases/AG-BATTLE.apk`,
+          { headers }
+        );
+        if (repoFileResp.ok) {
+          const fileMeta = (await repoFileResp.json()) as {
+            name?: string;
+            size?: number;
+            download_url?: string;
+            html_url?: string;
+          };
+          const rawDownloadUrl =
+            typeof fileMeta.download_url === 'string' && fileMeta.download_url.startsWith('https://')
+              ? fileMeta.download_url
+              : `https://github.com/${cleanRepo}/raw/main/releases/AG-BATTLE.apk`;
+          if (Number(fileMeta.size) > 0) {
+            releases.push({
+              tagName: 'main',
+              version: '2.4.0',
+              name: 'AG BATTLE (Repository APK)',
+              releaseDate: new Date().toISOString(),
+              whatsNew: 'Latest AG BATTLE Android APK directly from /releases/AG-BATTLE.apk.',
+              htmlUrl: fileMeta.html_url || `https://github.com/${cleanRepo}/blob/main/releases/AG-BATTLE.apk`,
+              downloadUrl: rawDownloadUrl,
+              releaseApkUrl: rawDownloadUrl,
+              debugApkUrl: '',
+              fileName: fileMeta.name || 'AG-BATTLE.apk',
+              sizeBytes: Number(fileMeta.size) || 0,
+              checksumUrl: '',
+            });
+          }
+        }
+      } catch {
+        // Ignore repo contents fallback errors
+      }
+    }
+
     githubReleaseCache.set(cleanRepo, { fetchedAtMs: now, releases });
     return releases;
   } catch {
@@ -581,7 +620,7 @@ function normalizeSha256FingerprintList(raw: unknown): string[] {
 }
 
 function sanitizeConnectorType(raw: unknown): ApkConnectorType {
-  if (raw === 'twa' || raw === 'webview' || raw === 'capacitor' || raw === 'external') {
+  if (raw === 'twa' || raw === 'webview' || raw === 'capacitor' || raw === 'cordova' || raw === 'external') {
     return raw;
   }
   return 'capacitor';
@@ -623,6 +662,10 @@ function readStoredApkConfig(): StoredApkConfig {
 function resolveHostedApkBinaryPath(): string | null {
   if (fs.existsSync(APK_BINARY_FILE)) {
     return APK_BINARY_FILE;
+  }
+  const repoReleaseApk = path.resolve(ROOT_DIR, 'releases', 'AG-BATTLE.apk');
+  if (fs.existsSync(repoReleaseApk)) {
+    return repoReleaseApk;
   }
   const publicApk = path.resolve(ROOT_DIR, 'public', 'downloads', 'ag-battle.apk');
   if (fs.existsSync(publicApk)) {
@@ -3292,6 +3335,52 @@ async function startServer(): Promise<void> {
         },
       },
     });
+  });
+
+  app.get(['/config.xml', '/api/app/cordova-config.xml'], (req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('x-forwarded-host') || req.get('host') || '';
+    const liveOrigin = host ? `${proto}://${host}` : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    const escXml = (v: string) =>
+      v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+    const pkgId = escXml(cfg.packageName || 'com.agbattle.app');
+    const version = escXml((cfg.version || '2.4.0').replace(/[^0-9.]/g, '') || '2.4.0');
+    const safeOrigin = escXml(liveOrigin);
+
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(`<?xml version='1.0' encoding='utf-8'?>
+<widget id="${pkgId}" version="${version}" xmlns="http://www.w3.org/ns/widgets" xmlns:android="http://schemas.android.com/apk/res/android" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+  <name>AG BATTLE</name>
+  <description>AG BATTLE — Official Free Fire Esports Tournament Platform</description>
+  <author email="adhikarygamingyt@gmail.com" href="${safeOrigin}">AG BATTLE Esports</author>
+  <content src="${safeOrigin}" />
+  <access origin="*" />
+  <allow-navigation href="https://*.run.app/*" />
+  <allow-navigation href="https://*.firebaseapp.com/*" />
+  <allow-navigation href="https://*.google.com/*" />
+  <allow-navigation href="https://*.googleusercontent.com/*" />
+  <allow-navigation href="https://ag-battel.com/*" />
+  <allow-navigation href="https://www.ag-battel.com/*" />
+  <allow-intent href="http://*/*" />
+  <allow-intent href="https://*/*" />
+  <allow-intent href="agbattle:*" />
+  <preference name="Fullscreen" value="false" />
+  <preference name="StatusBarOverlaysWebView" value="false" />
+  <preference name="StatusBarBackgroundColor" value="#04060b" />
+  <preference name="AndroidWindowSplashScreenBackground" value="#04060b" />
+  <preference name="AndroidWindowSplashScreenAnimatedIcon" value="${safeOrigin}/pwa-512x512.png" />
+  <preference name="SplashScreenDelay" value="1800" />
+  <preference name="AndroidXEnabled" value="true" />
+  <preference name="android-minSdkVersion" value="23" />
+  <preference name="android-targetSdkVersion" value="35" />
+  <platform name="android">
+    <icon src="${safeOrigin}/pwa-192x192.png" density="xhdpi" />
+    <icon src="${safeOrigin}/pwa-512x512.png" density="xxxhdpi" />
+  </platform>
+</widget>`);
   });
 
   app.get('/api/app/apk-info', async (req: Request, res: Response) => {

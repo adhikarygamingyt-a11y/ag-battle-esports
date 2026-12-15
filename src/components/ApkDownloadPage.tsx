@@ -1,6 +1,7 @@
 import {
   ArrowDown,
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Coins,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   Gift,
   Headphones,
+  RefreshCw,
   Send,
   ShieldCheck,
   Smartphone,
@@ -47,6 +49,7 @@ interface ApkInfoResponse {
   configured: boolean;
   source: 'github_release' | 'server_file' | 'external_url' | 'pwa_only';
   downloadUrl: string;
+  hostedFallbackUrl?: string;
   githubRepo?: string;
   fileName: string;
   version: string;
@@ -57,6 +60,8 @@ interface ApkInfoResponse {
   releaseHtmlUrl?: string;
   debugApkUrl?: string;
   checksumUrl?: string;
+  packageName?: string;
+  connectorType?: string;
   previousReleases?: PreviousApkRelease[];
   updatedAtMs?: number;
 }
@@ -300,10 +305,12 @@ export function ApkDownloadPage() {
     configured: false,
     source: 'pwa_only',
     downloadUrl: '',
-    fileName: 'ag-battle.apk',
+    fileName: 'AG-BATTLE.apk',
     version: DEFAULT_PUBLIC_SETTINGS.appVersion || '2.4.0',
+    packageName: 'com.agbattle.app',
   });
   const [downloading, setDownloading] = useState(false);
+  const [checkingApk, setCheckingApk] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [activeScreenIdx, setActiveScreenIdx] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState('');
@@ -332,21 +339,34 @@ export function ApkDownloadPage() {
     return () => unsub();
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/api/app/apk-info', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ApkInfoResponse | null) => {
-        if (active && data) {
-          setApkInfo(data);
+  const refreshApkInfo = async (bypassCache = false) => {
+    setCheckingApk(true);
+    try {
+      const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
+      const res = await fetch(endpoint, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as ApkInfoResponse | null;
+      if (data) {
+        setApkInfo(data);
+        if (bypassCache) {
+          showToast(
+            data.configured && data.downloadUrl
+              ? `APK v${data.version} ready to download.`
+              : 'No compiled .apk release published yet.'
+          );
         }
-      })
-      .catch(() => {
-        // Keep graceful PWA install fallback
-      });
-    return () => {
-      active = false;
-    };
+      }
+    } catch {
+      if (bypassCache) {
+        showToast('Could not reach release check endpoint.');
+      }
+    } finally {
+      setCheckingApk(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshApkInfo(false);
   }, []);
 
   useEffect(() => {
@@ -376,6 +396,15 @@ export function ApkDownloadPage() {
   const releaseDateLabel = formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
   const whatsNewText = (apkInfo.whatsNew || apkInfo.notes || pubSet.updateNoticeText || '').trim();
   const previousReleases = Array.isArray(apkInfo.previousReleases) ? apkInfo.previousReleases : [];
+  const packageName = (apkInfo.packageName || 'com.agbattle.app').trim();
+  const githubRepo = (apkInfo.githubRepo || '').trim();
+  const hasDirectApk = Boolean(apkInfo.configured && apkInfo.downloadUrl);
+  const directApkUrl = apkInfo.downloadUrl || '/api/app/download.apk';
+  const directApkName = apkInfo.fileName || 'AG-BATTLE.apk';
+  const githubReleasesPageUrl = githubRepo ? `https://github.com/${githubRepo}/releases` : '';
+  const githubLatestApkAssetUrl = githubRepo
+    ? `https://github.com/${githubRepo}/releases/latest/download/AG-BATTLE.apk`
+    : '';
 
   useEffect(() => {
     document.title =
@@ -523,15 +552,32 @@ export function ApkDownloadPage() {
           </p>
 
           <div className="mt-7 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 max-w-md sm:max-w-lg mx-auto">
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={() => void handleDownloadApk()}
-              className="min-h-[50px] flex-1 rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.38)] transition-[filter,transform] whitespace-nowrap cursor-pointer disabled:opacity-70"
-            >
-              <ArrowDown className="w-4 h-4 shrink-0" />
-              <span>{downloading ? 'Preparing APK...' : 'Download APK'}</span>
-            </button>
+            {hasDirectApk ? (
+              <a
+                href={directApkUrl}
+                download={directApkName}
+                rel="noopener noreferrer"
+                onClick={() =>
+                  showToast(
+                    `Downloading ${directApkName}${sizeLabel ? ` (${sizeLabel})` : ''}...`
+                  )
+                }
+                className="min-h-[50px] flex-1 rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.38)] transition-[filter,transform] whitespace-nowrap"
+              >
+                <ArrowDown className="w-4 h-4 shrink-0" />
+                <span>Download APK</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={downloading}
+                onClick={() => void handleDownloadApk()}
+                className="min-h-[50px] flex-1 rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.38)] transition-[filter,transform] whitespace-nowrap cursor-pointer disabled:opacity-70"
+              >
+                <ArrowDown className="w-4 h-4 shrink-0" />
+                <span>{downloading ? 'Preparing APK...' : 'Download APK'}</span>
+              </button>
+            )}
 
             <a
               href={telegramUrl}
@@ -708,7 +754,7 @@ export function ApkDownloadPage() {
             </p>
 
             {/* Release Metadata Strip */}
-            <div className="mt-5 grid grid-cols-3 gap-2 max-w-md mx-auto text-left">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-xl mx-auto text-left">
               <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
                   Latest Version
@@ -722,7 +768,7 @@ export function ApkDownloadPage() {
                   File Size
                 </span>
                 <span className="block text-sm font-extrabold text-[#38bdf8] mt-0.5 tabular-nums">
-                  {sizeLabel || 'Auto-Size'}
+                  {sizeLabel || (hasDirectApk ? 'Ready' : 'Pending')}
                 </span>
               </div>
               <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
@@ -730,13 +776,21 @@ export function ApkDownloadPage() {
                   Release Date
                 </span>
                 <span className="block text-sm font-extrabold text-white mt-0.5 truncate">
-                  {releaseDateLabel || 'Latest'}
+                  {releaseDateLabel || (hasDirectApk ? 'Latest' : 'Awaiting Build')}
+                </span>
+              </div>
+              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Package ID
+                </span>
+                <span className="block text-xs font-mono font-bold text-[#cbd5e1] mt-1 truncate">
+                  {packageName}
                 </span>
               </div>
             </div>
 
             {whatsNewText ? (
-              <div className="mt-4 max-w-md mx-auto rounded-2xl border border-[#19305c] bg-[#071128] p-4 text-left">
+              <div className="mt-4 max-w-xl mx-auto rounded-2xl border border-[#19305c] bg-[#071128] p-4 text-left">
                 <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#38bdf8]">
                   What&apos;s New in v{appVersion}
                 </p>
@@ -747,22 +801,88 @@ export function ApkDownloadPage() {
             ) : null}
 
             <div className="mt-6 flex flex-col gap-3 max-w-md mx-auto">
-              <button
-                type="button"
-                disabled={downloading}
-                onClick={() => void handleDownloadApk()}
-                className="w-full min-h-[52px] rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(14,120,255,0.35)] transition-[filter,transform] whitespace-nowrap cursor-pointer disabled:opacity-70"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>
-                  {downloading
-                    ? 'Starting Download...'
-                    : `Download APK v${appVersion}${sizeLabel ? ` (${sizeLabel})` : ''}`}
-                </span>
-              </button>
+              {hasDirectApk ? (
+                <a
+                  href={directApkUrl}
+                  download={directApkName}
+                  rel="noopener noreferrer"
+                  onClick={() =>
+                    showToast(
+                      `Downloading ${directApkName}${sizeLabel ? ` (${sizeLabel})` : ''}...`
+                    )
+                  }
+                  className="w-full min-h-[52px] rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(14,120,255,0.35)] transition-[filter,transform] whitespace-nowrap"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>
+                    Download {directApkName} · v{appVersion}
+                    {sizeLabel ? ` (${sizeLabel})` : ''}
+                  </span>
+                </a>
+              ) : (
+                <div className="rounded-2xl border border-amber-500/35 bg-amber-950/25 p-4 text-left space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
+                        APK Binary Pending Release
+                      </p>
+                      <p className="text-[11.5px] text-[#cbd5e1] mt-1 leading-relaxed">
+                        No compiled <span className="font-mono text-white">.apk</span> asset has
+                        been published{githubRepo ? ` on ${githubRepo}` : ''} yet. Push your repo
+                        to trigger GitHub Actions or upload an APK in Admin → System &amp; Backups.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={checkingApk}
+                      onClick={() => void refreshApkInfo(true)}
+                      className="shrink-0 min-h-[34px] px-2.5 rounded-lg border border-amber-400/30 bg-[#0b1530] hover:bg-[#12224a] text-[11px] font-bold text-amber-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${checkingApk ? 'animate-spin' : ''}`} />
+                      <span>{checkingApk ? 'Checking' : 'Refresh'}</span>
+                    </button>
+                  </div>
 
-              {(apkInfo.debugApkUrl || apkInfo.checksumUrl || apkInfo.releaseHtmlUrl) ? (
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    {isInstallable ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadApk()}
+                        className="flex-1 min-h-[44px] rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Smartphone className="w-4 h-4 shrink-0" />
+                        <span>Install Android App Now</span>
+                      </button>
+                    ) : null}
+
+                    {githubReleasesPageUrl ? (
+                      <a
+                        href={githubReleasesPageUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 min-h-[44px] rounded-xl border border-[#244586] bg-[#0a1634] hover:bg-[#112452] px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-sky-200 inline-flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        <span>GitHub APK Releases</span>
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+
+              {hasDirectApk ? (
                 <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-[#7dd3fc]">
+                  <span className="inline-flex items-center gap-1 text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Direct APK Ready</span>
+                  </span>
+                  <a
+                    href="/api/app/download.apk"
+                    download={directApkName}
+                    className="hover:underline"
+                  >
+                    Direct Mirror (/api/app/download.apk)
+                  </a>
                   {apkInfo.debugApkUrl ? (
                     <a
                       href={apkInfo.debugApkUrl}
@@ -793,6 +913,23 @@ export function ApkDownloadPage() {
                       GitHub Release Notes
                     </a>
                   ) : null}
+                </div>
+              ) : githubLatestApkAssetUrl ? (
+                <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-[#7dd3fc]">
+                  <a
+                    href="/api/app/download.apk"
+                    className="hover:underline"
+                  >
+                    Direct Endpoint (/api/app/download.apk)
+                  </a>
+                  <a
+                    href={githubLatestApkAssetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline"
+                  >
+                    Latest GitHub APK Link
+                  </a>
                 </div>
               ) : null}
 
@@ -1058,13 +1195,25 @@ export function ApkDownloadPage() {
             </div>
 
             <div className="flex flex-col sm:flex-row gap-2.5">
-              <a
-                href="/"
-                className="flex-1 min-h-[44px] rounded-xl bg-[#1ea1ff] hover:bg-[#0f8ce8] text-xs font-extrabold uppercase tracking-wider text-white inline-flex items-center justify-center gap-1.5"
-              >
-                <span>Open {appName} Now</span>
-                <ArrowRight className="w-4 h-4" />
-              </a>
+              {githubReleasesPageUrl ? (
+                <a
+                  href={githubReleasesPageUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#1ea1ff] hover:bg-[#0f8ce8] text-xs font-extrabold uppercase tracking-wider text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  <span>GitHub APK Releases</span>
+                </a>
+              ) : (
+                <a
+                  href="/"
+                  className="flex-1 min-h-[44px] rounded-xl bg-[#1ea1ff] hover:bg-[#0f8ce8] text-xs font-extrabold uppercase tracking-wider text-white inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>Open {appName} Now</span>
+                  <ArrowRight className="w-4 h-4" />
+                </a>
+              )}
               <a
                 href={telegramUrl}
                 target="_blank"

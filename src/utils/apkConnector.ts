@@ -1,6 +1,6 @@
 import { isCapacitorNative } from './capacitorBridge';
 
-export type ApkRuntimeMode = 'twa' | 'capacitor' | 'webview' | 'pwa' | 'browser';
+export type ApkRuntimeMode = 'twa' | 'capacitor' | 'cordova' | 'webview' | 'pwa' | 'browser';
 
 export interface ApkNavigateDetail {
   destination?: string;
@@ -16,6 +16,8 @@ export interface AGBattleApkBridge {
     origin: string;
     manifestUrl: string;
     assetLinksUrl: string;
+    capacitorConfigUrl: string;
+    cordovaConfigUrl: string;
     packageName: string;
   };
 }
@@ -24,7 +26,13 @@ declare global {
   interface Window {
     AGBattleApkBridge?: AGBattleApkBridge;
     ApkConnector?: { openExternalUrl?: (url: string) => void };
+    cordova?: unknown;
   }
+}
+
+export function detectCordovaNative(): boolean {
+  if (typeof window === 'undefined' || isCapacitorNative()) return false;
+  return Boolean(window.cordova);
 }
 
 export function detectAndroidWebView(): boolean {
@@ -43,6 +51,9 @@ export function detectApkRuntimeMode(): ApkRuntimeMode {
   const params = new URLSearchParams(window.location.search);
   if (isCapacitorNative()) {
     return 'capacitor';
+  }
+  if (detectCordovaNative() || params.get('source') === 'cordova') {
+    return 'cordova';
   }
   if (
     referrer.startsWith('android-app://') ||
@@ -81,6 +92,8 @@ export function initApkConnectorBridge(packageName = 'com.agbattle.app'): void {
       origin,
       manifestUrl: `${origin}/manifest.webmanifest`,
       assetLinksUrl: `${origin}/.well-known/assetlinks.json`,
+      capacitorConfigUrl: `${origin}/capacitor.config.json`,
+      cordovaConfigUrl: `${origin}/config.xml`,
       packageName,
     }),
   };
