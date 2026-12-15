@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">AG BATTLE</string>
+    <string name="title_activity_main">AG BATTLE</string>
+    <string name="package_name">com.agbattle.app</string>
+    <string name="custom_url_scheme">com.agbattle.app</string>
+</resources>

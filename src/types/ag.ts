@@ -616,12 +616,20 @@ export type AdminLogCategory =
 
 export type ScreenRecordingStatus = 'Recording' | 'Uploading' | 'Saved' | 'Failed' | 'Stopped';
 export type ScreenRecordingStorageProvider = 'firebase_storage' | 'server_vault';
+export type MonitoringRecordingType = 'screen' | 'front_camera' | 'back_camera';
+export type MonitoringCaptureSource =
+  | 'web_display'
+  | 'android_mediaprojection'
+  | 'web_camera'
+  | 'manual_upload';
 
 export interface ScreenRecordingRecord {
   id: string;
   userId: string;
   username: string;
   userEmail: string;
+  recordingType?: MonitoringRecordingType;
+  captureSource?: MonitoringCaptureSource;
   matchId?: string;
   matchTitle?: string;
   roomId?: string;
@@ -633,6 +641,8 @@ export interface ScreenRecordingRecord {
   storagePath?: string;
   mimeType?: string;
   sizeBytes?: number;
+  chunksTotal?: number;
+  chunksUploaded?: number;
   errorNote?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;

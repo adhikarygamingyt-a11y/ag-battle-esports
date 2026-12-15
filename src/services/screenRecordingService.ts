@@ -1,17 +1,34 @@
 import { User } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { deleteObject, getBlob, ref, uploadBytesResumable } from 'firebase/storage';
+import { deleteObject, getBlob, ref } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import {
+  MonitoringCaptureSource,
+  MonitoringRecordingType,
   ScreenRecordingRecord,
   ScreenRecordingStatus,
   ScreenRecordingStorageProvider,
 } from '../types/ag';
+import { resolveApiUrl } from '../utils/capacitorBridge';
 import { recordUserActivity } from './agBattleService';
 
 const IDB_NAME = 'ag_screen_recordings_db';
 const IDB_VERSION = 1;
 const STORE_NAME = 'pending_recordings';
+const CHUNK_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB chunks for resumable uploads
+const MAX_UPLOAD_BYTES = 512 * 1024 * 1024; // 512 MB max per recording
+
+export interface RecordingVaultStats {
+  totalFiles: number;
+  totalBytes: number;
+  maxQuotaBytes: number;
+  pendingChunkSessions: number;
+  byType: {
+    screen: { count: number; bytes: number };
+    front_camera: { count: number; bytes: number };
+    back_camera: { count: number; bytes: number };
+  };
+}
 
 interface PendingRecordingDraft {
   id: string;
@@ -21,6 +38,8 @@ interface PendingRecordingDraft {
   matchId: string;
   matchTitle: string;
   roomId: string;
+  recordingType?: MonitoringRecordingType;
+  captureSource?: MonitoringCaptureSource;
   startedAtMs: number;
   mimeType: string;
   chunks: Blob[];
@@ -141,16 +160,18 @@ export function pickSupportedRecordingMimeType(): string {
   return 'video/webm';
 }
 
-function getFileExtensionForMime(mimeType: string): string {
-  return mimeType.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
-}
-
 export function createScreenRecordingId(uid: string): string {
   const safeUid = (uid || 'usr').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12);
   return `rec_${safeUid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-async function upsertRecordingMetadata(
+export function getRecordingTypeLabel(type?: MonitoringRecordingType): string {
+  if (type === 'front_camera') return 'Front Camera';
+  if (type === 'back_camera') return 'Back Camera';
+  return 'Gameplay Screen';
+}
+
+export async function upsertRecordingMetadata(
   recordingId: string,
   payload: Record<string, unknown>,
   isCreate: boolean
@@ -180,92 +201,172 @@ async function upsertRecordingMetadata(
   }
 }
 
-async function uploadToFirebaseStorage(
-  uid: string,
-  recordingId: string,
-  blob: Blob,
-  mimeType: string
-): Promise<{ storageProvider: ScreenRecordingStorageProvider; storagePath: string }> {
-  const ext = getFileExtensionForMime(mimeType);
-  const storagePath = `screenRecordings/${uid}/${recordingId}.${ext}`;
-  const storageRef = ref(storage, storagePath);
+/**
+ * Primary reliable resumable chunked uploader to AG BATTLE's secure server vault.
+ * Splits large videos into 2 MB chunks, automatically skips already-uploaded chunks on resume,
+ * retries transient network errors, and atomically finalizes the file on the server.
+ */
+export async function uploadBlobChunkedToVault(params: {
+  fbUser: User;
+  recordingId: string;
+  blob: Blob;
+  mimeType: string;
+  recordingType?: MonitoringRecordingType;
+  onProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
+}): Promise<{
+  storageProvider: ScreenRecordingStorageProvider;
+  storagePath: string;
+  totalChunks: number;
+}> {
+  const {
+    fbUser,
+    recordingId,
+    blob,
+    mimeType,
+    recordingType = 'screen',
+    onProgress,
+  } = params;
 
-  await new Promise<void>((resolve, reject) => {
-    const task = uploadBytesResumable(storageRef, blob, {
-      contentType: mimeType || 'video/webm',
-      customMetadata: {
-        userId: uid,
-        recordingId,
-      },
-    });
-    const timeoutId = window.setTimeout(() => {
-      try {
-        task.cancel();
-      } catch {
-        // Ignore
-      }
-      reject(new Error('Firebase Storage upload timed out.'));
-    }, 45_000);
-
-    task.on(
-      'state_changed',
-      undefined,
-      (err) => {
-        window.clearTimeout(timeoutId);
-        reject(err);
-      },
-      () => {
-        window.clearTimeout(timeoutId);
-        resolve();
-      }
-    );
-  });
-
-  return { storageProvider: 'firebase_storage', storagePath };
-}
-
-async function uploadToServerVault(
-  fbUser: User,
-  recordingId: string,
-  blob: Blob,
-  mimeType: string
-): Promise<{ storageProvider: ScreenRecordingStorageProvider; storagePath: string }> {
-  const idToken = await fbUser.getIdToken();
-  const res = await fetch('/api/recordings/upload', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/octet-stream',
-      'X-Recording-Id': recordingId,
-      'X-Recording-Mime': mimeType || 'video/webm',
-    },
-    body: blob,
-  });
-
-  if (!res.ok) {
-    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errJson.error || `Secure recording upload failed (${res.status}).`);
+  const totalBytes = blob.size;
+  if (totalBytes <= 0) {
+    throw new Error('Recording file is empty.');
+  }
+  if (totalBytes > MAX_UPLOAD_BYTES) {
+    throw new Error('Recording exceeds the 512 MB secure vault limit.');
   }
 
-  const data = (await res.json()) as { storagePath?: string };
+  const totalChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_UPLOAD_BYTES));
+  const getToken = (force = false) => fbUser.getIdToken(force);
+
+  let initToken = await getToken(false);
+  let initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${initToken}`,
+    },
+    body: JSON.stringify({
+      recordingId,
+      mimeType: mimeType || 'video/webm',
+      recordingType,
+      totalChunks,
+      totalBytes,
+    }),
+  });
+
+  if (initRes.status === 401) {
+    initToken = await getToken(true);
+    initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${initToken}`,
+      },
+      body: JSON.stringify({
+        recordingId,
+        mimeType: mimeType || 'video/webm',
+        recordingType,
+        totalChunks,
+        totalBytes,
+      }),
+    });
+  }
+
+  if (!initRes.ok) {
+    const errJson = (await initRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errJson.error || `Chunk upload init failed (${initRes.status}).`);
+  }
+
+  const initData = (await initRes.json()) as { uploadedChunks?: number[] };
+  const uploadedSet = new Set<number>(
+    Array.isArray(initData.uploadedChunks) ? initData.uploadedChunks : []
+  );
+
+  let completedCount = uploadedSet.size;
+  onProgress?.(
+    Math.min(99, Math.round((completedCount / totalChunks) * 100)),
+    completedCount,
+    totalChunks
+  );
+
+  for (let idx = 0; idx < totalChunks; idx += 1) {
+    if (uploadedSet.has(idx)) continue;
+
+    const start = idx * CHUNK_UPLOAD_BYTES;
+    const end = Math.min(totalBytes, start + CHUNK_UPLOAD_BYTES);
+    const slice = blob.slice(start, end);
+
+    let chunkSaved = false;
+    let lastErr: Error | null = null;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const token = await getToken(attempt > 0);
+        const res = await fetch(
+          resolveApiUrl(`/api/recordings/chunks/${encodeURIComponent(recordingId)}/${idx}`),
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+            },
+            body: slice,
+          }
+        );
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(errJson.error || `Chunk ${idx + 1}/${totalChunks} failed (${res.status}).`);
+        }
+        chunkSaved = true;
+        break;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(`Chunk ${idx + 1} upload failed.`);
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+      }
+    }
+
+    if (!chunkSaved) {
+      throw lastErr || new Error(`Failed uploading chunk ${idx + 1}/${totalChunks}.`);
+    }
+
+    completedCount += 1;
+    onProgress?.(
+      Math.min(99, Math.round((completedCount / totalChunks) * 100)),
+      completedCount,
+      totalChunks
+    );
+  }
+
+  const finalToken = await getToken(false);
+  const completeRes = await fetch(
+    resolveApiUrl(`/api/recordings/chunks/${encodeURIComponent(recordingId)}/complete`),
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${finalToken}`,
+      },
+      body: JSON.stringify({
+        totalChunks,
+        mimeType: mimeType || 'video/webm',
+        recordingType,
+      }),
+    }
+  );
+
+  if (!completeRes.ok) {
+    const errJson = (await completeRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errJson.error || `Failed to finalize recording (${completeRes.status}).`);
+  }
+
+  const data = (await completeRes.json()) as { storagePath?: string };
+  onProgress?.(100, totalChunks, totalChunks);
+
   return {
     storageProvider: 'server_vault',
     storagePath: data.storagePath || `vault://${fbUser.uid}/${recordingId}`,
+    totalChunks,
   };
-}
-
-async function uploadRecordingBlobWithFallback(
-  fbUser: User,
-  recordingId: string,
-  blob: Blob,
-  mimeType: string
-): Promise<{ storageProvider: ScreenRecordingStorageProvider; storagePath: string }> {
-  try {
-    return await uploadToFirebaseStorage(fbUser.uid, recordingId, blob, mimeType);
-  } catch (storageErr) {
-    console.warn('Firebase Storage unavailable/unauthorized, using encrypted server vault:', storageErr);
-    return uploadToServerVault(fbUser, recordingId, blob, mimeType);
-  }
 }
 
 export interface StartScreenRecorderParams {
@@ -273,16 +374,23 @@ export interface StartScreenRecorderParams {
   stream: MediaStream;
   username: string;
   userEmail: string;
+  recordingType?: MonitoringRecordingType;
+  captureSource?: MonitoringCaptureSource;
+  includeAudio?: boolean;
   matchId?: string;
   matchTitle?: string;
   roomId?: string;
   onStatusChange?: (status: ScreenRecordingStatus, note?: string) => void;
+  onUploadProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
 }
 
 export class ScreenRecorderController {
   readonly recordingId: string;
   readonly startedAtMs: number;
   readonly mimeType: string;
+  readonly recordingType: MonitoringRecordingType;
+  readonly captureSource: MonitoringCaptureSource;
+  private includeAudio: boolean;
   private fbUser: User;
   private username: string;
   private userEmail: string;
@@ -292,8 +400,8 @@ export class ScreenRecorderController {
   private recorder: MediaRecorder | null = null;
   private chunks: Blob[] = [];
   private finalized = false;
-  private status: ScreenRecordingStatus = 'Recording';
   private onStatusChange?: (status: ScreenRecordingStatus, note?: string) => void;
+  private onUploadProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
 
   constructor(params: StartScreenRecorderParams) {
     this.fbUser = params.fbUser;
@@ -302,6 +410,11 @@ export class ScreenRecorderController {
       (params.userEmail || params.fbUser.email || `${params.fbUser.uid}@player.agbattle`)
         .trim()
         .slice(0, 120);
+    this.recordingType = params.recordingType || 'screen';
+    this.captureSource =
+      params.captureSource ||
+      (this.recordingType === 'screen' ? 'web_display' : 'web_camera');
+    this.includeAudio = Boolean(params.includeAudio);
     this.matchId = (params.matchId || '').trim().slice(0, 80);
     this.matchTitle = (params.matchTitle || '').trim().slice(0, 100);
     this.roomId = (params.roomId || '').trim().slice(0, 60);
@@ -309,23 +422,31 @@ export class ScreenRecorderController {
     this.startedAtMs = Date.now();
     this.mimeType = pickSupportedRecordingMimeType();
     this.onStatusChange = params.onStatusChange;
+    this.onUploadProgress = params.onUploadProgress;
   }
 
   async start(stream: MediaStream): Promise<void> {
     if (!isMediaRecorderSupported()) {
-      throw new Error('Screen recording (MediaRecorder) is not supported on this device/browser.');
+      throw new Error('Video recording (MediaRecorder) is not supported on this device/browser.');
     }
 
-    // Never include microphone; record strictly the captured screen stream
-    const videoOnlyStream = new MediaStream(stream.getVideoTracks());
+    const tracks: MediaStreamTrack[] = [...stream.getVideoTracks()];
+    if (this.includeAudio && stream.getAudioTracks().length > 0) {
+      tracks.push(...stream.getAudioTracks());
+    }
+    const captureStream = new MediaStream(tracks);
+
     const options: MediaRecorderOptions = {
-      videoBitsPerSecond: 1_100_000,
+      videoBitsPerSecond: this.recordingType === 'screen' ? 1_600_000 : 1_100_000,
     };
+    if (tracks.some((t) => t.kind === 'audio')) {
+      options.audioBitsPerSecond = 96_000;
+    }
     if (MediaRecorder.isTypeSupported(this.mimeType)) {
       options.mimeType = this.mimeType;
     }
 
-    const recorder = new MediaRecorder(videoOnlyStream, options);
+    const recorder = new MediaRecorder(captureStream, options);
     this.recorder = recorder;
 
     recorder.ondataavailable = (ev) => {
@@ -339,6 +460,8 @@ export class ScreenRecorderController {
           matchId: this.matchId,
           matchTitle: this.matchTitle,
           roomId: this.roomId,
+          recordingType: this.recordingType,
+          captureSource: this.captureSource,
           startedAtMs: this.startedAtMs,
           mimeType: recorder.mimeType || this.mimeType,
           chunks: [...this.chunks],
@@ -348,7 +471,7 @@ export class ScreenRecorderController {
     };
 
     recorder.onerror = () => {
-      this.setStatus('Failed', 'Screen recorder encountered a capture error.');
+      this.setStatus('Failed', 'Recorder encountered a capture error.');
     };
 
     recorder.start(3000);
@@ -360,6 +483,8 @@ export class ScreenRecorderController {
         userId: this.fbUser.uid,
         username: this.username,
         userEmail: this.userEmail,
+        recordingType: this.recordingType,
+        captureSource: this.captureSource,
         ...(this.matchId ? { matchId: this.matchId } : {}),
         ...(this.matchTitle ? { matchTitle: this.matchTitle } : {}),
         ...(this.roomId ? { roomId: this.roomId } : {}),
@@ -372,13 +497,14 @@ export class ScreenRecorderController {
       true
     );
 
+    const typeLabel = getRecordingTypeLabel(this.recordingType);
     void recordUserActivity({
       userId: this.fbUser.uid,
       username: this.username,
       email: this.userEmail,
       eventType: 'screen_share_started',
-      title: 'Fair-Play Screen Sharing & Recording Started',
-      details: `${this.matchTitle ? `Match: ${this.matchTitle}` : 'General Fair-Play Verification'}${
+      title: `Authorized ${typeLabel} Recording Started`,
+      details: `${this.matchTitle ? `Match: ${this.matchTitle}` : 'Fair-Play Verification'}${
         this.roomId ? ` · Room ${this.roomId}` : ''
       }`,
     });
@@ -402,7 +528,7 @@ export class ScreenRecorderController {
             resolve();
           }
         };
-        const timer = window.setTimeout(finish, 1800);
+        const timer = window.setTimeout(finish, 2000);
         recorder.addEventListener(
           'stop',
           () => {
@@ -445,7 +571,7 @@ export class ScreenRecorderController {
       return;
     }
 
-    // Save draft immediately in IndexedDB in case device went offline right when stopping
+    // Buffer full recording safely in IndexedDB in case device loses connectivity
     await idbPutDraft({
       id: this.recordingId,
       userId: this.fbUser.uid,
@@ -454,14 +580,18 @@ export class ScreenRecorderController {
       matchId: this.matchId,
       matchTitle: this.matchTitle,
       roomId: this.roomId,
+      recordingType: this.recordingType,
+      captureSource: this.captureSource,
       startedAtMs: this.startedAtMs,
       mimeType: activeMime,
       chunks: [...this.chunks],
       updatedAtMs: endedAtMs,
     });
 
+    const totalChunks = Math.max(1, Math.ceil(fullBlob.size / CHUNK_UPLOAD_BYTES));
+
     if (reason === 'offline' || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      this.setStatus('Stopped', 'Saved locally while offline; will auto-upload when back online.');
+      this.setStatus('Stopped', 'Saved locally while offline; will auto-resume upload when online.');
       await upsertRecordingMetadata(
         this.recordingId,
         {
@@ -469,7 +599,9 @@ export class ScreenRecorderController {
           durationSec,
           status: 'Stopped',
           sizeBytes: fullBlob.size,
-          errorNote: 'Waiting for internet connection to finish secure cloud upload.',
+          chunksTotal: totalChunks,
+          chunksUploaded: 0,
+          errorNote: 'Waiting for internet connection to resume chunked cloud upload.',
         },
         false
       );
@@ -484,17 +616,36 @@ export class ScreenRecorderController {
         durationSec,
         status: 'Uploading',
         sizeBytes: fullBlob.size,
+        chunksTotal: totalChunks,
+        chunksUploaded: 0,
       },
       false
     );
 
     try {
-      const uploaded = await uploadRecordingBlobWithFallback(
-        this.fbUser,
-        this.recordingId,
-        fullBlob,
-        activeMime
-      );
+      let lastReportedChunk = 0;
+      const uploaded = await uploadBlobChunkedToVault({
+        fbUser: this.fbUser,
+        recordingId: this.recordingId,
+        blob: fullBlob,
+        mimeType: activeMime,
+        recordingType: this.recordingType,
+        onProgress: (pct, uploadedCount, total) => {
+          this.onUploadProgress?.(pct, uploadedCount, total);
+          if (uploadedCount !== lastReportedChunk && (uploadedCount % 2 === 0 || uploadedCount === total)) {
+            lastReportedChunk = uploadedCount;
+            void upsertRecordingMetadata(
+              this.recordingId,
+              {
+                chunksTotal: total,
+                chunksUploaded: uploadedCount,
+              },
+              false
+            );
+          }
+        },
+      });
+
       await upsertRecordingMetadata(
         this.recordingId,
         {
@@ -505,6 +656,8 @@ export class ScreenRecorderController {
           storagePath: uploaded.storagePath.slice(0, 300),
           mimeType: activeMime,
           sizeBytes: fullBlob.size,
+          chunksTotal: uploaded.totalChunks,
+          chunksUploaded: uploaded.totalChunks,
           errorNote: '',
         },
         false
@@ -512,12 +665,13 @@ export class ScreenRecorderController {
       await idbDeleteDraft(this.recordingId);
       this.setStatus('Saved');
 
+      const typeLabel = getRecordingTypeLabel(this.recordingType);
       void recordUserActivity({
         userId: this.fbUser.uid,
         username: this.username,
         email: this.userEmail,
         eventType: 'screen_recording_saved',
-        title: 'Screen Recording Saved Securely',
+        title: `${typeLabel} Recording Saved Securely`,
         details: `${durationSec}s · ${Math.max(1, Math.round(fullBlob.size / 1024))} KB${
           this.matchTitle ? ` · ${this.matchTitle}` : ''
         }`,
@@ -541,14 +695,13 @@ export class ScreenRecorderController {
         username: this.username,
         email: this.userEmail,
         eventType: 'screen_recording_failed',
-        title: 'Screen Recording Upload Pending/Failed',
+        title: 'Monitoring Recording Upload Interrupted (Will Auto-Resume)',
         details: errMsg.slice(0, 300),
       });
     }
   }
 
   private setStatus(status: ScreenRecordingStatus, note?: string): void {
-    this.status = status;
     this.onStatusChange?.(status, note);
   }
 }
@@ -556,7 +709,8 @@ export class ScreenRecorderController {
 let recoveryInFlight = false;
 
 /**
- * Recovers incomplete or offline screen recordings stored in IndexedDB after crash/disconnect/network return.
+ * Automatically resumes interrupted or offline recordings buffered in IndexedDB
+ * using the resumable chunked upload protocol so already-uploaded chunks aren't resent.
  */
 export async function recoverPendingScreenRecordings(
   fbUser: User,
@@ -571,7 +725,6 @@ export async function recoverPendingScreenRecordings(
     const drafts = await idbGetAllDraftsForUser(fbUser.uid);
     for (const draft of drafts) {
       if (!draft.id || draft.id === activeRecordingId) continue;
-      // Only recover drafts older than 8 seconds so live streams aren't touched
       if (Date.now() - (draft.updatedAtMs || draft.startedAtMs) < 8000) continue;
 
       const blob = new Blob(draft.chunks || [], { type: draft.mimeType || 'video/webm' });
@@ -582,6 +735,10 @@ export async function recoverPendingScreenRecordings(
 
       const endedAtMs = draft.updatedAtMs || Date.now();
       const durationSec = Math.max(1, Math.round((endedAtMs - draft.startedAtMs) / 1000));
+      const recType: MonitoringRecordingType = draft.recordingType || 'screen';
+      const captureSource: MonitoringCaptureSource =
+        draft.captureSource || (recType === 'screen' ? 'web_display' : 'web_camera');
+      const totalChunks = Math.max(1, Math.ceil(blob.size / CHUNK_UPLOAD_BYTES));
 
       try {
         await upsertRecordingMetadata(
@@ -590,6 +747,8 @@ export async function recoverPendingScreenRecordings(
             userId: draft.userId,
             username: draft.username || 'Player',
             userEmail: draft.userEmail || fbUser.email || `${draft.userId}@player.agbattle`,
+            recordingType: recType,
+            captureSource,
             ...(draft.matchId ? { matchId: draft.matchId } : {}),
             ...(draft.matchTitle ? { matchTitle: draft.matchTitle } : {}),
             ...(draft.roomId ? { roomId: draft.roomId } : {}),
@@ -599,16 +758,18 @@ export async function recoverPendingScreenRecordings(
             status: 'Uploading',
             mimeType: draft.mimeType || 'video/webm',
             sizeBytes: blob.size,
+            chunksTotal: totalChunks,
           },
           false
         );
 
-        const uploaded = await uploadRecordingBlobWithFallback(
+        const uploaded = await uploadBlobChunkedToVault({
           fbUser,
-          draft.id,
+          recordingId: draft.id,
           blob,
-          draft.mimeType || 'video/webm'
-        );
+          mimeType: draft.mimeType || 'video/webm',
+          recordingType: recType,
+        });
 
         await upsertRecordingMetadata(
           draft.id,
@@ -620,6 +781,8 @@ export async function recoverPendingScreenRecordings(
             storagePath: uploaded.storagePath.slice(0, 300),
             mimeType: draft.mimeType || 'video/webm',
             sizeBytes: blob.size,
+            chunksTotal: uploaded.totalChunks,
+            chunksUploaded: uploaded.totalChunks,
             errorNote: '',
           },
           false
@@ -643,8 +806,22 @@ export async function recoverPendingScreenRecordings(
   return recoveredCount;
 }
 
+export async function fetchRecordingVaultStats(idToken: string): Promise<RecordingVaultStats> {
+  const res = await fetch(resolveApiUrl('/api/recordings/stats'), {
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errJson.error || `Failed to load storage metrics (${res.status}).`);
+  }
+  return (await res.json()) as RecordingVaultStats;
+}
+
 /**
- * Fetches recording video bytes strictly using authenticated Firebase Storage SDK or Bearer API call (no public URLs).
+ * Fetches recording video bytes strictly using authenticated Admin Bearer token (no public URLs).
  */
 export async function fetchRecordingMediaBlob(
   rec: ScreenRecordingRecord,
@@ -656,7 +833,7 @@ export async function fetchRecordingMediaBlob(
   if (rec.storageProvider === 'firebase_storage') {
     return getBlob(ref(storage, rec.storagePath));
   }
-  const res = await fetch(`/api/recordings/${encodeURIComponent(rec.id)}/media`, {
+  const res = await fetch(resolveApiUrl(`/api/recordings/${encodeURIComponent(rec.id)}/media`), {
     headers: {
       Authorization: `Bearer ${idToken}`,
     },
@@ -673,12 +850,12 @@ export async function deleteRecordingBinaryAsset(
   rec: ScreenRecordingRecord,
   idToken: string
 ): Promise<void> {
-  if (!rec.storagePath) return;
-  if (rec.storageProvider === 'firebase_storage') {
+  if (!rec.storagePath && rec.storageProvider !== 'server_vault') return;
+  if (rec.storageProvider === 'firebase_storage' && rec.storagePath) {
     await deleteObject(ref(storage, rec.storagePath)).catch(() => {});
     return;
   }
-  await fetch(`/api/recordings/${encodeURIComponent(rec.id)}`, {
+  await fetch(resolveApiUrl(`/api/recordings/${encodeURIComponent(rec.id)}`), {
     method: 'DELETE',
     headers: {
       Authorization: `Bearer ${idToken}`,
@@ -706,7 +883,10 @@ async function probeVideoDurationSec(file: File): Promise<number> {
     }, 2500);
     video.preload = 'metadata';
     video.onloadedmetadata = () => {
-      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : file.size / 150_000;
+      const dur =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? video.duration
+          : file.size / 150_000;
       finish(dur);
     };
     video.onerror = () => {
@@ -721,21 +901,39 @@ export async function uploadManualScreenRecording(params: {
   file: File;
   username: string;
   userEmail: string;
+  recordingType?: MonitoringRecordingType;
   matchId?: string;
   matchTitle?: string;
   roomId?: string;
   onStatusChange?: (status: ScreenRecordingStatus, note?: string) => void;
+  onUploadProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
 }): Promise<string> {
-  const { fbUser, file, username, userEmail, matchId, matchTitle, roomId, onStatusChange } = params;
+  const {
+    fbUser,
+    file,
+    username,
+    userEmail,
+    recordingType = 'screen',
+    matchId,
+    matchTitle,
+    roomId,
+    onStatusChange,
+    onUploadProgress,
+  } = params;
   if (!file || file.size <= 0) {
     throw new Error('Selected video file is empty.');
   }
-  if (file.size > 145 * 1024 * 1024) {
-    throw new Error('Recording file exceeds the 145 MB upload limit. Please trim or compress the clip.');
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error(
+      'Recording file exceeds the 512 MB upload limit. Please trim or compress the clip.'
+    );
   }
 
   const lowerType = (file.type || '').toLowerCase();
-  const isMp4 = lowerType.includes('mp4') || file.name.toLowerCase().endsWith('.mp4') || lowerType.includes('quicktime');
+  const isMp4 =
+    lowerType.includes('mp4') ||
+    file.name.toLowerCase().endsWith('.mp4') ||
+    lowerType.includes('quicktime');
   const mimeType = isMp4 ? 'video/mp4' : 'video/webm';
 
   const recordingId = createScreenRecordingId(fbUser.uid);
@@ -743,10 +941,13 @@ export async function uploadManualScreenRecording(params: {
   const durationSec = await probeVideoDurationSec(file);
   const startedAtMs = Math.max(0, nowMs - durationSec * 1000);
   const cleanUsername = (username || 'Player').trim().slice(0, 60) || 'Player';
-  const cleanEmail = (userEmail || fbUser.email || `${fbUser.uid}@player.agbattle`).trim().slice(0, 120);
+  const cleanEmail = (userEmail || fbUser.email || `${fbUser.uid}@player.agbattle`)
+    .trim()
+    .slice(0, 120);
   const cleanMatchId = (matchId || '').trim().slice(0, 80);
   const cleanMatchTitle = (matchTitle || '').trim().slice(0, 100);
   const cleanRoomId = (roomId || '').trim().slice(0, 60);
+  const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_UPLOAD_BYTES));
 
   onStatusChange?.('Uploading');
   await upsertRecordingMetadata(
@@ -755,6 +956,8 @@ export async function uploadManualScreenRecording(params: {
       userId: fbUser.uid,
       username: cleanUsername,
       userEmail: cleanEmail,
+      recordingType,
+      captureSource: 'manual_upload',
       ...(cleanMatchId ? { matchId: cleanMatchId } : {}),
       ...(cleanMatchTitle ? { matchTitle: cleanMatchTitle } : {}),
       ...(cleanRoomId ? { roomId: cleanRoomId } : {}),
@@ -764,12 +967,31 @@ export async function uploadManualScreenRecording(params: {
       status: 'Uploading',
       mimeType,
       sizeBytes: file.size,
+      chunksTotal: totalChunks,
+      chunksUploaded: 0,
     },
     true
   );
 
   try {
-    const uploaded = await uploadRecordingBlobWithFallback(fbUser, recordingId, file, mimeType);
+    const uploaded = await uploadBlobChunkedToVault({
+      fbUser,
+      recordingId,
+      blob: file,
+      mimeType,
+      recordingType,
+      onProgress: (pct, chunksUploaded, total) => {
+        onUploadProgress?.(pct, chunksUploaded, total);
+        if (chunksUploaded % 2 === 0 || chunksUploaded === total) {
+          void upsertRecordingMetadata(
+            recordingId,
+            { chunksTotal: total, chunksUploaded },
+            false
+          );
+        }
+      },
+    });
+
     await upsertRecordingMetadata(
       recordingId,
       {
@@ -780,6 +1002,8 @@ export async function uploadManualScreenRecording(params: {
         storagePath: uploaded.storagePath.slice(0, 300),
         mimeType,
         sizeBytes: file.size,
+        chunksTotal: uploaded.totalChunks,
+        chunksUploaded: uploaded.totalChunks,
         errorNote: '',
       },
       false
@@ -791,7 +1015,7 @@ export async function uploadManualScreenRecording(params: {
       username: cleanUsername,
       email: cleanEmail,
       eventType: 'screen_recording_saved',
-      title: 'Match Screen Recording Uploaded',
+      title: 'Match Recording Uploaded Securely',
       details: `${durationSec}s · ${Math.max(1, Math.round(file.size / 1024))} KB${
         cleanMatchTitle ? ` · ${cleanMatchTitle}` : ''
       }`,
@@ -799,7 +1023,7 @@ export async function uploadManualScreenRecording(params: {
 
     return recordingId;
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Screen recording upload failed.';
+    const errMsg = err instanceof Error ? err.message : 'Recording upload failed.';
     onStatusChange?.('Failed', errMsg);
     await upsertRecordingMetadata(
       recordingId,

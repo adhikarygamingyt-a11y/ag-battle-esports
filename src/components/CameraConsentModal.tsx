@@ -1,18 +1,21 @@
 import {
   AlertTriangle,
   Camera,
+  CheckSquare,
   Eye,
+  Mic,
   Monitor,
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  Square,
   Upload,
   UploadCloud,
   Video,
   VideoOff,
   X,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PlayerCameraController } from '../hooks/usePlayerCameraSharing';
 import {
   CameraSharingStatus,
@@ -101,6 +104,15 @@ function formatDurationClock(totalSec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+function getActiveModeLabel(camera: PlayerCameraController): string {
+  if (camera.activeRecordingType === 'front_camera') return 'Front Camera';
+  if (camera.activeRecordingType === 'back_camera') return 'Back Camera';
+  if (camera.activeRecordingType === 'screen') return 'Gameplay Screen';
+  if (camera.cameraType === 'back') return 'Back Camera';
+  if (camera.cameraType === 'front') return 'Front Camera';
+  return 'Gameplay Screen';
+}
+
 export function CameraConsentModal({
   open,
   camera,
@@ -109,11 +121,16 @@ export function CameraConsentModal({
   onClose,
 }: CameraConsentModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [explicitConsent, setExplicitConsent] = useState(false);
 
   useEffect(() => {
     if (open) {
       camera.clearError();
       void camera.refreshPermissionState();
+      // Require fresh explicit consent before starting a new session
+      if (!camera.streaming) {
+        setExplicitConsent(false);
+      }
     }
   }, [open]);
 
@@ -122,6 +139,9 @@ export function CameraConsentModal({
   const statusUi = getStatusAppearance(camera.sharingStatus);
   const recBadge = getRecordingStatusBadge(camera.recordingStatus);
   const isScreenActive = camera.streaming && camera.cameraType === 'screen';
+  const isCameraActive = camera.streaming && camera.cameraType !== 'screen';
+  const isRecordingActive = camera.recordingStatus === 'Recording';
+  const isUploading = camera.recordingStatus === 'Uploading' || camera.uploadingManualRecording;
 
   return (
     <div
@@ -145,10 +165,10 @@ export function CameraConsentModal({
             </span>
             <div>
               <h3 className="text-sm font-extrabold text-white">
-                Fair-Play Screen &amp; Camera Sharing
+                Fair-Play Screen &amp; Camera Recording
               </h3>
               <p className="text-[11px] text-[#94a3b8]">
-                Voluntary consent · Admin-only live verification
+                Explicit consent required · Admin-only secure vault
               </p>
             </div>
           </div>
@@ -173,7 +193,11 @@ export function CameraConsentModal({
                 <>
                   Screen Capture:{' '}
                   <span className="font-mono text-[#38bdf8]">
-                    {camera.screenSupported ? 'Supported' : 'Unsupported'}
+                    {camera.nativeScreenSupported
+                      ? 'Android Native Ready'
+                      : camera.screenSupported
+                      ? 'Browser Supported'
+                      : 'Upload Mode'}
                   </span>
                 </>
               ) : (
@@ -185,14 +209,12 @@ export function CameraConsentModal({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {camera.cameraType === 'screen' || camera.recordingStatus !== 'Stopped' ? (
+            {camera.recordingStatus !== 'Stopped' ? (
               <span
                 className={`px-2 py-1 rounded-md border text-[10px] font-extrabold whitespace-nowrap ${recBadge.badgeClass}`}
               >
                 {recBadge.label}
-                {camera.recordingStatus === 'Recording'
-                  ? ` ${formatDurationClock(camera.recordingDurationSec)}`
-                  : ''}
+                {isRecordingActive ? ` ${formatDurationClock(camera.recordingDurationSec)}` : ''}
               </span>
             ) : null}
             <span
@@ -203,12 +225,34 @@ export function CameraConsentModal({
           </div>
         </div>
 
-        {/* Dedicated Match / Room Verification Association & Start/Stop Screen Sharing Controls */}
+        {/* Explicit Consent Confirmation (Mandatory before starting any recording) */}
+        {!camera.streaming ? (
+          <button
+            type="button"
+            onClick={() => setExplicitConsent((prev) => !prev)}
+            className={`w-full text-left rounded-xl border p-3 flex items-start gap-2.5 transition-colors ${
+              explicitConsent
+                ? 'border-emerald-500/55 bg-emerald-950/25'
+                : 'border-amber-500/45 bg-amber-950/20'
+            }`}
+          >
+            {explicitConsent ? (
+              <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <Square className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+            )}
+            <span className="text-[11.5px] leading-relaxed text-slate-200">
+              <strong className="text-white">Explicit Recording Consent:</strong> I voluntarily agree to share and record my selected screen or camera feed for AG BATTLE Fair-Play verification. I can tap <strong>Stop Recording</strong> anytime; AG BATTLE never records secretly.
+            </span>
+          </button>
+        ) : null}
+
+        {/* Dedicated Match / Room Association & Screen Sharing Controls */}
         <div className="rounded-xl border border-[#233c74] bg-[#0d1936] p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-extrabold text-white flex items-center gap-1.5">
               <Monitor className="w-3.5 h-3.5 text-[#38bdf8]" />
-              <span>Fair-Play Screen Sharing &amp; Recording</span>
+              <span>Gameplay Screen Sharing &amp; Recording</span>
             </p>
             {isScreenActive ? (
               <span className="px-2 py-0.5 rounded bg-red-600 text-[10px] font-black uppercase text-white inline-flex items-center gap-1">
@@ -224,7 +268,7 @@ export function CameraConsentModal({
                 Associate Match / Room (Optional)
               </label>
               <select
-                disabled={isScreenActive}
+                disabled={camera.streaming}
                 value={camera.selectedMatchId}
                 onChange={(e) => {
                   const id = e.target.value;
@@ -244,6 +288,33 @@ export function CameraConsentModal({
               </select>
             </div>
           ) : null}
+
+          {/* Audio Sync Toggle */}
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#1d315c] bg-[#081024] px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic className="w-3.5 h-3.5 text-[#38bdf8] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-slate-200">Include Synchronized Audio</p>
+                <p className="text-[10px] text-[#7d8db0]">Records audio when permitted by device</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={camera.includeAudio}
+              disabled={camera.streaming}
+              onClick={() => camera.setIncludeAudio(!camera.includeAudio)}
+              className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                camera.includeAudio ? 'bg-[#1ea1ff]' : 'bg-slate-600'
+              } ${camera.streaming ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  camera.includeAudio ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
 
           <input
             ref={fileInputRef}
@@ -267,8 +338,8 @@ export function CameraConsentModal({
                   {camera.isEmbedded
                     ? 'Screen sharing requires a standalone HTTPS browser tab outside preview frames.'
                     : camera.isAndroid
-                    ? 'Android browsers restrict live background screen capture while playing. Record your match with your phone’s built-in Screen Recorder and upload it below, or use Live Front/Back Camera Sharing.'
-                    : 'Live screen capture is unavailable in this browser. Upload a recorded match video below or use Live Camera Sharing.'}
+                    ? 'In mobile web browsers, upload your match screen recording below, use the official AG BATTLE Android APK for native live MediaProjection screen recording, or start Live Front/Back Camera Recording below.'
+                    : 'Live screen capture is unavailable in this browser. Upload a recorded match video below or use Live Camera Recording.'}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -277,7 +348,7 @@ export function CameraConsentModal({
                     href={window.location.href}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex-1 min-w-[160px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] px-3 text-[11.5px] font-extrabold text-white transition-colors"
+                    className="flex-1 min-w-[150px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] px-3 text-[11.5px] font-extrabold text-white transition-colors"
                   >
                     <Monitor className="w-3.5 h-3.5" />
                     <span>Open App in New Tab</span>
@@ -285,14 +356,14 @@ export function CameraConsentModal({
                 ) : null}
                 <button
                   type="button"
-                  disabled={camera.uploadingManualRecording || camera.busy}
+                  disabled={!explicitConsent || isUploading || camera.busy}
                   onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 min-w-[180px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] disabled:opacity-60 px-3 text-[11.5px] font-extrabold text-white transition-colors"
+                  className="flex-1 min-w-[180px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] disabled:opacity-50 px-3 text-[11.5px] font-extrabold text-white transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>
-                    {camera.uploadingManualRecording
-                      ? 'Uploading Video...'
+                    {isUploading
+                      ? `Uploading ${camera.uploadProgressPct}%...`
                       : 'Upload Match Screen Recording'}
                   </span>
                 </button>
@@ -303,7 +374,7 @@ export function CameraConsentModal({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  Browser security policy blocks screen sharing inside embedded preview frames. Open AG BATTLE in a standalone tab, then tap Start Screen Sharing.
+                  Browser security policy blocks screen sharing inside embedded preview frames. Open AG BATTLE in a standalone tab, then tap Start Screen Recording.
                 </span>
               </div>
               {typeof window !== 'undefined' ? (
@@ -326,55 +397,60 @@ export function CameraConsentModal({
               className="w-full h-11 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors"
             >
               <VideoOff className="w-4 h-4" />
-              <span>Stop Screen Sharing</span>
+              <span>Stop Screen Recording &amp; Save</span>
             </button>
           ) : (
             <button
               type="button"
-              disabled={camera.busy}
+              disabled={!explicitConsent || camera.busy}
               onClick={() => void camera.startScreenSharing()}
-              className="w-full h-11 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors"
+              className={`w-full h-11 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors ${
+                explicitConsent && !camera.busy
+                  ? 'bg-[#1ea1ff] hover:bg-[#0d8ce6]'
+                  : 'bg-[#18294f] text-slate-400 cursor-not-allowed'
+              }`}
             >
               <Monitor className="w-4 h-4" />
-              <span>{camera.busy ? 'Starting Screen Share...' : 'Start Screen Sharing'}</span>
+              <span>
+                {camera.busy
+                  ? 'Requesting Screen Permission...'
+                  : camera.nativeScreenSupported
+                  ? 'Start Android Gameplay Recording'
+                  : 'Start Screen Sharing & Recording'}
+              </span>
             </button>
           )}
 
-          {camera.recordingStatus === 'Uploading' ? (
-            <p className="text-[11px] text-amber-200 flex items-center gap-1.5">
-              <UploadCloud className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>Saving recorded footage securely to cloud vault...</span>
-            </p>
+          {/* Chunked Upload Progress Bar */}
+          {isUploading ? (
+            <div className="rounded-lg border border-amber-500/35 bg-amber-950/25 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-amber-200">
+                <span className="flex items-center gap-1.5 font-bold">
+                  <UploadCloud className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Uploading securely in chunks...</span>
+                </span>
+                <span className="font-mono font-bold">
+                  {camera.uploadProgressPct}%
+                  {camera.uploadChunksInfo
+                    ? ` (${camera.uploadChunksInfo.uploaded}/${camera.uploadChunksInfo.total})`
+                    : ''}
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-[#1ea1ff] transition-all duration-300"
+                  style={{ width: `${Math.max(4, camera.uploadProgressPct)}%` }}
+                />
+              </div>
+            </div>
           ) : camera.recordingStatus === 'Saved' ? (
             <p className="text-[11px] text-emerald-300">
-              Latest screen recording saved securely for authorized Admin review.
+              Latest recording saved securely to Admin User Monitoring Storage.
             </p>
           ) : null}
         </div>
 
-        {/* How to Enable Screen Sharing Protocol & Fair-Play Policy */}
-        <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3.5 space-y-2 text-xs text-[#cbd5e1]">
-          <div className="flex items-center gap-2 font-bold text-emerald-300">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>How to Complete Fair-Play Verification</span>
-          </div>
-          <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#94a3b8] leading-relaxed">
-            {camera.screenSupported ? (
-              <>
-                <li>Open AG BATTLE over HTTPS in a standalone browser tab.</li>
-                <li>Tap <strong className="text-slate-200">Start Screen Sharing</strong> and approve the OS/browser Screen Cast dialog.</li>
-                <li>Keep sharing on while playing; tap <strong className="text-slate-200">Stop Screen Sharing</strong> when finished to save footage for Admin review.</li>
-              </>
-            ) : (
-              <>
-                <li><strong className="text-slate-200">Screen Recording Upload:</strong> Record your match using your phone&apos;s built-in Screen Recorder, then tap <strong className="text-slate-200">Upload Match Screen Recording</strong> above.</li>
-                <li><strong className="text-slate-200">Live Camera Hand-Cam:</strong> Turn ON Optional Camera Sharing below, pick <strong className="text-slate-200">Front Cam</strong> or <strong className="text-slate-200">Back Cam</strong>, and tap <strong className="text-slate-200">Start Camera Sharing</strong>.</li>
-              </>
-            )}
-          </ol>
-        </div>
-
-        {/* Optional Camera Sharing Controls */}
+        {/* Live Front & Back Camera Preview + Recording Controls */}
         <div className="rounded-xl border border-[#1d315c] bg-[#0e1938] p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -383,8 +459,8 @@ export function CameraConsentModal({
               </p>
               <p className="text-[11px] text-[#94a3b8] mt-0.5">
                 {camera.sharingEnabled
-                  ? 'Enabled. Requests permission without auto-starting stream.'
-                  : 'Requests android.permission.CAMERA only if you choose camera mode.'}
+                  ? 'Camera permission ready. Choose Front or Back Camera below.'
+                  : 'Requests android.permission.CAMERA only when you enable it.'}
               </p>
             </div>
             <button
@@ -405,14 +481,42 @@ export function CameraConsentModal({
             </button>
           </div>
 
+          {/* Record Camera Session Toggle */}
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-[#1d315c] bg-[#081024] px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-[11.5px] font-bold text-slate-100">
+                Record &amp; Save Front/Back Camera Feed
+              </p>
+              <p className="text-[10px] text-[#7d8db0]">
+                Saves full authorized camera session to secure User Monitoring Storage
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={camera.recordCameraSession}
+              disabled={camera.streaming}
+              onClick={() => camera.setRecordCameraSession(!camera.recordCameraSession)}
+              className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                camera.recordCameraSession ? 'bg-emerald-500' : 'bg-slate-600'
+              } ${camera.streaming ? 'opacity-50 cursor-not-allowed' : ''}`}
+            >
+              <span
+                className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  camera.recordCameraSession ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
           <div className="flex items-center justify-between">
             <p className="text-xs font-bold text-[#cbd5e1] flex items-center gap-1.5">
               <Smartphone className="w-3.5 h-3.5 text-[#38bdf8]" />
-              <span>Sharing Source</span>
+              <span>Select Camera / Source</span>
             </p>
             <span className="text-[10.5px] font-semibold text-[#94a3b8]">
               {camera.cameraType === 'screen'
-                ? 'Screen Share / Upload'
+                ? 'Gameplay Screen'
                 : camera.cameraType === 'front'
                 ? 'Front Camera'
                 : 'Back Camera'}
@@ -426,13 +530,7 @@ export function CameraConsentModal({
                   key={lens}
                   type="button"
                   disabled={camera.busy}
-                  onClick={() => {
-                    if (lens === 'screen' && !camera.screenSupported && !camera.streaming) {
-                      void camera.switchCameraType('screen');
-                      return;
-                    }
-                    void camera.switchCameraType(lens);
-                  }}
+                  onClick={() => void camera.switchCameraType(lens)}
                   className={`h-9 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition-colors px-1.5 ${
                     selected
                       ? 'border-[#1ea1ff] bg-[#1ea1ff]/20 text-white'
@@ -453,6 +551,17 @@ export function CameraConsentModal({
           </div>
         </div>
 
+        {/* Fair-Play Privacy Notice */}
+        <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3 space-y-1.5 text-[11px] text-[#94a3b8]">
+          <div className="flex items-center gap-2 font-bold text-emerald-300 text-xs">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>Privacy &amp; Permission Guarantees</span>
+          </div>
+          <p className="leading-relaxed">
+            Android OS permissions are always respected. Recording only runs while visibly indicated, uploads securely in resumable chunks, and can only be reviewed by authorized AG BATTLE administrators.
+          </p>
+        </div>
+
         {/* Error Alert */}
         {camera.errorMsg || camera.lastRecordingError ? (
           <div className="rounded-xl border border-red-500/40 bg-red-950/40 p-3 flex items-start gap-2 text-xs text-red-200">
@@ -461,14 +570,18 @@ export function CameraConsentModal({
           </div>
         ) : null}
 
-        {/* Active Camera / Screen Footer Controls */}
-        {camera.streaming && camera.cameraType !== 'screen' ? (
+        {/* Active Camera Footer Controls */}
+        {isCameraActive ? (
           <div className="space-y-3">
-            <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/25 p-3 space-y-1.5">
+            <div className="rounded-xl border border-emerald-500/50 bg-emerald-950/25 p-3 space-y-1">
               <p className="text-xs text-emerald-100 leading-relaxed flex items-start gap-2">
                 <Eye className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                 <span>
-                  Camera sharing active for authorized AG BATTLE admins only.
+                  {camera.cameraType === 'back' ? 'Back Camera' : 'Front Camera'} live preview
+                  {isRecordingActive
+                    ? ` & recording (${formatDurationClock(camera.recordingDurationSec)})`
+                    : ''}{' '}
+                  active for authorized AG BATTLE admins.
                 </span>
               </p>
             </div>
@@ -479,7 +592,7 @@ export function CameraConsentModal({
                 onClick={onClose}
                 className="flex-1 h-11 rounded-xl border border-[#243966] bg-[#101c3d] text-xs font-bold text-slate-200"
               >
-                Close
+                Minimize
               </button>
               <button
                 type="button"
@@ -488,7 +601,7 @@ export function CameraConsentModal({
                 className="flex-1 h-11 rounded-xl bg-red-600 hover:bg-red-500 text-xs font-extrabold text-white flex items-center justify-center gap-2"
               >
                 <VideoOff className="w-4 h-4" />
-                <span>Stop Camera Sharing</span>
+                <span>Stop Recording</span>
               </button>
             </div>
           </div>
@@ -503,16 +616,27 @@ export function CameraConsentModal({
             </button>
             <button
               type="button"
-              disabled={!camera.sharingEnabled || camera.busy || !camera.supported}
+              disabled={
+                !camera.sharingEnabled ||
+                !explicitConsent ||
+                camera.busy ||
+                !camera.supported
+              }
               onClick={() => void camera.startCameraPreview()}
               className={`flex-1 h-11 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors ${
-                camera.sharingEnabled && camera.supported
+                camera.sharingEnabled && explicitConsent && camera.supported
                   ? 'bg-[#1ea1ff] hover:bg-[#0d8ce6]'
                   : 'bg-[#18294f] text-slate-400 cursor-not-allowed'
               }`}
             >
               <Video className="w-4 h-4" />
-              <span>{camera.busy ? 'Starting...' : 'Start Camera Sharing'}</span>
+              <span>
+                {camera.busy
+                  ? 'Starting...'
+                  : camera.recordCameraSession
+                  ? 'Start Camera Recording'
+                  : 'Start Live Camera'}
+              </span>
             </button>
           </div>
         ) : (
@@ -535,59 +659,71 @@ interface FloatingCameraPreviewBarProps {
 }
 
 /**
- * Displays a clear recording indicator strictly when Screen Sharing / Recording is active.
- * Camera-only sharing remains popup-free without any floating mini-screen.
+ * Displays a clear, unmistakable visible recording indicator whenever ANY authorized
+ * Screen, Front Camera, or Back Camera recording or chunked upload is active.
  */
 export function FloatingCameraPreviewBar({
   camera,
   onOpenControls,
 }: FloatingCameraPreviewBarProps) {
-  const showScreenIndicator =
-    camera.cameraType === 'screen' &&
-    (camera.streaming ||
-      camera.recordingStatus === 'Recording' ||
-      camera.recordingStatus === 'Uploading');
+  const showIndicator =
+    camera.recordingStatus === 'Recording' ||
+    camera.recordingStatus === 'Uploading' ||
+    camera.uploadingManualRecording ||
+    (camera.streaming && camera.cameraType === 'screen');
 
-  if (!showScreenIndicator) return null;
+  if (!showIndicator) return null;
+
+  const isUploading = camera.recordingStatus === 'Uploading' || camera.uploadingManualRecording;
+  const modeLabel = getActiveModeLabel(camera);
 
   return (
-    <div className="fixed bottom-20 right-3 z-40 w-[238px] rounded-2xl border border-red-500/60 bg-[#091229]/95 backdrop-blur-md p-2.5 shadow-2xl space-y-2">
+    <div className="fixed bottom-20 right-3 z-40 w-[250px] rounded-2xl border border-red-500/65 bg-[#091229]/95 backdrop-blur-md p-2.5 shadow-2xl space-y-2">
       <button
         type="button"
         onClick={onOpenControls}
         className="w-full flex items-center justify-between gap-2 text-left"
-        title="Open Fair-Play Screen Sharing controls"
+        title="Open Fair-Play Recording controls"
       >
         <span className="px-2 py-0.5 rounded bg-red-600/95 text-[9.5px] font-black uppercase tracking-wider text-white inline-flex items-center gap-1.5">
           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
           <span>
-            {camera.recordingStatus === 'Uploading'
-              ? 'Uploading Rec...'
+            {isUploading
+              ? `Uploading ${camera.uploadProgressPct}%`
               : `REC ${formatDurationClock(camera.recordingDurationSec)}`}
           </span>
         </span>
-        <span className="text-[10px] font-bold text-emerald-300">
-          Screen Share On
-        </span>
+        <span className="text-[10px] font-bold text-emerald-300 truncate">{modeLabel}</span>
       </button>
-      {camera.selectedMatchTitle ? (
+      {isUploading ? (
+        <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div
+            className="h-full bg-[#1ea1ff] transition-all duration-300"
+            style={{ width: `${Math.max(6, camera.uploadProgressPct)}%` }}
+          />
+        </div>
+      ) : camera.selectedMatchTitle ? (
         <p className="text-[10.5px] leading-snug text-slate-200 px-0.5 truncate">
           Match: {camera.selectedMatchTitle}
         </p>
       ) : (
         <p className="text-[10.5px] leading-snug text-emerald-200 px-0.5">
-          Fair-Play recording active · Admin review only
+          Authorized recording active · Admin vault only
         </p>
       )}
       {camera.streaming ? (
         <button
           type="button"
           disabled={camera.busy}
-          onClick={() => void camera.stopScreenSharing()}
+          onClick={() =>
+            void (camera.cameraType === 'screen'
+              ? camera.stopScreenSharing()
+              : camera.stopCameraSharing('stopped'))
+          }
           className="w-full h-8 rounded-lg bg-red-600 hover:bg-red-500 text-[11px] font-extrabold text-white flex items-center justify-center gap-1.5"
         >
           <VideoOff className="w-3.5 h-3.5" />
-          <span>Stop Screen Sharing</span>
+          <span>Stop Recording</span>
         </button>
       ) : null}
     </div>

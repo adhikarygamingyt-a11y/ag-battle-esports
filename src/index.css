@@ -29,6 +29,8 @@
 
   html {
     color-scheme: dark;
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
@@ -36,8 +38,10 @@
     color: var(--text);
     font-family: var(--font-sans);
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: clip;
-    padding-bottom: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     font-size: 14px;
     line-height: 1.45;
     margin: 0;
@@ -69,9 +73,12 @@
 
 @layer components {
   .ag-wrap {
+    width: 100%;
     max-width: 540px;
     margin: 0 auto;
-    padding: 16px;
+    padding: clamp(12px, 3.5vw, 16px);
+    padding-left: max(clamp(12px, 3.5vw, 16px), env(safe-area-inset-left, 0px));
+    padding-right: max(clamp(12px, 3.5vw, 16px), env(safe-area-inset-right, 0px));
     position: relative;
     z-index: 1;
   }
@@ -531,6 +538,21 @@
     text-transform: uppercase;
     color: var(--mute);
     font-weight: 600;
+  }
+
+  @media (max-width: 390px) {
+    .ag-slots {
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+
+    .ag-cols {
+      grid-template-columns: 1fr;
+    }
+
+    .ag-grid4 b {
+      font-size: 12px;
+    }
   }
 
   @media (min-width: 720px) {

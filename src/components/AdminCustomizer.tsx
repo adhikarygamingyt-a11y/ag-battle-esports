@@ -1620,10 +1620,10 @@ export function AdminCustomizer({
                 <div className="rounded-xl border border-sky-500/30 bg-[#07122a] p-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-white">
-                      Capacitor Quick-Connect ({apkPackageName || 'com.agbattle.app'})
+                      Capacitor Live Auto-Update Connected ({apkPackageName || 'com.agbattle.app'})
                     </div>
                     <div className="text-[11px] font-mono text-sky-200/90 mt-0.5 truncate">
-                      npm run build &amp;&amp; npx cap add android &amp;&amp; npx cap sync android
+                      npm run cap:apk-debug · Auto-updates every time you publish new features
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1635,12 +1635,26 @@ export function AdminCustomizer({
                             appId: apkPackageName.trim() || 'com.agbattle.app',
                             appName: setDraft.appName || 'AG BATTLE',
                             webDir: 'dist',
+                            backgroundColor: '#04060b',
                             server: {
                               url: window.location.origin,
+                              errorPath: 'offline.html',
                               androidScheme: 'https',
                               cleartext: false,
                             },
                             plugins: {
+                              SplashScreen: {
+                                launchShowDuration: 1800,
+                                launchAutoHide: true,
+                                backgroundColor: '#04060b',
+                                androidScaleType: 'CENTER_CROP',
+                                showSpinner: false,
+                              },
+                              StatusBar: {
+                                overlaysWebView: false,
+                                style: 'DARK',
+                                backgroundColor: '#04060b',
+                              },
                               PushNotifications: {
                                 presentationOptions: ['badge', 'sound', 'alert'],
                               },
@@ -1660,14 +1674,14 @@ export function AdminCustomizer({
                       type="button"
                       onClick={() =>
                         copyConnectorValue(
-                          'Capacitor CLI commands',
-                          `CAPACITOR_SERVER_URL=${window.location.origin} npm run cap:sync && npm run cap:open`
+                          'Capacitor APK Build Command',
+                          'npm run cap:apk-debug'
                         )
                       }
                       className="ag-btn sm ghost"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy CLI Sync</span>
+                      <span>Copy APK Command</span>
                     </button>
                   </div>
                 </div>

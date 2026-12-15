@@ -647,12 +647,14 @@
     },
     "ScreenRecording": {
       "title": "ScreenRecording",
-      "description": "Fair-play player screen recording metadata linked to encrypted cloud vault or Firebase Storage.",
+      "description": "Fair-play player gameplay screen and front/back camera recording metadata linked to secure cloud monitoring storage.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "username": { "type": "string", "minLength": 1, "maxLength": 60 },
         "userEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "recordingType": { "type": "string", "enum": ["screen", "front_camera", "back_camera"] },
+        "captureSource": { "type": "string", "enum": ["web_display", "android_mediaprojection", "web_camera", "manual_upload"] },
         "matchId": { "type": "string", "maxLength": 80 },
         "matchTitle": { "type": "string", "maxLength": 100 },
         "roomId": { "type": "string", "maxLength": 60 },
@@ -664,6 +666,8 @@
         "storagePath": { "type": "string", "maxLength": 300 },
         "mimeType": { "type": "string", "maxLength": 80 },
         "sizeBytes": { "type": "number" },
+        "chunksTotal": { "type": "number" },
+        "chunksUploaded": { "type": "number" },
         "errorNote": { "type": "string", "maxLength": 240 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

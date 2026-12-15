@@ -73,13 +73,22 @@ export function LoginSplashAnimation({
   }, [durationMs]);
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden bg-[#030816] text-white flex flex-col items-center justify-between px-5 py-8 select-none">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-[#030816] text-white flex flex-col items-center justify-between px-4 sm:px-5 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-[max(1.75rem,env(safe-area-inset-bottom,0px))] select-none">
+      {/* Generated Esports Arena Splash Backdrop */}
+      <img
+        src="/src/assets/images/ag_battle_splash_1797002754870.jpg"
+        alt=""
+        aria-hidden="true"
+        className="absolute inset-0 w-full h-full object-cover object-center opacity-55 pointer-events-none"
+        referrerPolicy="no-referrer"
+      />
+
       {/* Deep Stadium Radial Atmosphere */}
       <div
         className="absolute inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 50% 40%, rgba(14, 165, 233, 0.28) 0%, rgba(12, 34, 84, 0.42) 38%, rgba(3, 8, 22, 0.98) 78%)',
+            'radial-gradient(circle at 50% 40%, rgba(14, 165, 233, 0.24) 0%, rgba(12, 34, 84, 0.56) 42%, rgba(3, 8, 22, 0.94) 82%)',
         }}
       />
 

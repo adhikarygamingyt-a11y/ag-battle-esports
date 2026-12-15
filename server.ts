@@ -105,10 +105,17 @@ function ensureDataDir(): void {
   }
 }
 
+const RECORDING_CHUNKS_DIR = path.resolve(RECORDINGS_DIR, '_chunks');
+const MAX_RECORDING_BYTES = 512 * 1024 * 1024; // 512 MB max per recording
+const MAX_VAULT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB configured vault quota
+
 function ensureRecordingsDir(): void {
   ensureDataDir();
   if (!fs.existsSync(RECORDINGS_DIR)) {
     fs.mkdirSync(RECORDINGS_DIR, { recursive: true, mode: 0o700 });
+  }
+  if (!fs.existsSync(RECORDING_CHUNKS_DIR)) {
+    fs.mkdirSync(RECORDING_CHUNKS_DIR, { recursive: true, mode: 0o700 });
   }
 }
 
@@ -123,6 +130,61 @@ function resolveRecordingPaths(recordingId: string): { binPath: string; metaPath
     return null;
   }
   return { binPath, metaPath };
+}
+
+function resolveRecordingChunkSessionDir(
+  recordingId: string
+): { sessionDir: string; sessionMetaPath: string } | null {
+  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(recordingId)) {
+    return null;
+  }
+  const sessionDir = path.resolve(RECORDING_CHUNKS_DIR, recordingId);
+  const prefix = RECORDING_CHUNKS_DIR + path.sep;
+  if (!sessionDir.startsWith(prefix)) {
+    return null;
+  }
+  return {
+    sessionDir,
+    sessionMetaPath: path.resolve(sessionDir, 'session.json'),
+  };
+}
+
+function resolveChunkPartPath(sessionDir: string, index: number): string | null {
+  if (!Number.isInteger(index) || index < 0 || index >= 10000) {
+    return null;
+  }
+  const partPath = path.resolve(sessionDir, `chunk_${String(index).padStart(6, '0')}.part`);
+  if (!partPath.startsWith(sessionDir + path.sep)) {
+    return null;
+  }
+  return partPath;
+}
+
+function normalizeRecordingType(raw: unknown): 'screen' | 'front_camera' | 'back_camera' {
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (s === 'front_camera' || s === 'front') return 'front_camera';
+  if (s === 'back_camera' || s === 'back') return 'back_camera';
+  return 'screen';
+}
+
+function listUploadedChunkIndices(sessionDir: string): number[] {
+  if (!fs.existsSync(sessionDir)) return [];
+  try {
+    const entries = fs.readdirSync(sessionDir);
+    const indices: number[] = [];
+    for (const name of entries) {
+      const m = /^chunk_(\d{6})\.part$/.exec(name);
+      if (m) {
+        const idx = Number.parseInt(m[1], 10);
+        if (Number.isInteger(idx) && idx >= 0) {
+          indices.push(idx);
+        }
+      }
+    }
+    return indices.sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
 }
 
 type ApkConnectorType = 'twa' | 'webview' | 'capacitor' | 'external';
@@ -2182,6 +2244,333 @@ async function startServer(): Promise<void> {
     });
   });
 
+  app.post('/api/recordings/chunks/init', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      recordingId?: unknown;
+      mimeType?: unknown;
+      recordingType?: unknown;
+      totalChunks?: unknown;
+      totalBytes?: unknown;
+    };
+
+    const rawId = typeof body.recordingId === 'string' ? body.recordingId.trim() : '';
+    const recPaths = resolveRecordingPaths(rawId);
+    const chunkPaths = resolveRecordingChunkSessionDir(rawId);
+    if (!recPaths || !chunkPaths) {
+      res.status(400).json({ error: 'Invalid recording ID' });
+      return;
+    }
+
+    const totalChunks = Number(body.totalChunks);
+    const totalBytes = Number(body.totalBytes);
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 5000) {
+      res.status(400).json({ error: 'Invalid totalChunks count (1-5000 allowed)' });
+      return;
+    }
+    if (!Number.isFinite(totalBytes) || totalBytes <= 0 || totalBytes > MAX_RECORDING_BYTES) {
+      res.status(400).json({ error: 'Recording size exceeds the 512 MB secure upload limit' });
+      return;
+    }
+
+    const rawMime = typeof body.mimeType === 'string' ? body.mimeType.toLowerCase() : 'video/webm';
+    const baseMime = rawMime.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';
+    const recordingType = normalizeRecordingType(body.recordingType);
+
+    ensureRecordingsDir();
+
+    if (fs.existsSync(recPaths.metaPath)) {
+      try {
+        const existingRec = JSON.parse(fs.readFileSync(recPaths.metaPath, 'utf8')) as { uid?: string };
+        if (existingRec.uid && existingRec.uid !== authResult.decoded.uid) {
+          res.status(403).json({ error: 'Forbidden recording overwrite attempt' });
+          return;
+        }
+      } catch {
+        // Ignore corrupt meta
+      }
+    }
+
+    if (fs.existsSync(chunkPaths.sessionMetaPath)) {
+      try {
+        const existingSession = JSON.parse(fs.readFileSync(chunkPaths.sessionMetaPath, 'utf8')) as {
+          uid?: string;
+        };
+        if (existingSession.uid && existingSession.uid !== authResult.decoded.uid) {
+          res.status(403).json({ error: 'Forbidden chunk session access' });
+          return;
+        }
+      } catch {
+        // Re-initialize cleanly
+      }
+    }
+
+    if (!fs.existsSync(chunkPaths.sessionDir)) {
+      fs.mkdirSync(chunkPaths.sessionDir, { recursive: true, mode: 0o700 });
+    }
+
+    const sessionPayload = {
+      recordingId: rawId,
+      uid: authResult.decoded.uid,
+      recordingType,
+      mimeType: baseMime,
+      totalChunks,
+      totalBytes,
+      updatedAtMs: Date.now(),
+    };
+    const tmpMeta = `${chunkPaths.sessionMetaPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpMeta, JSON.stringify(sessionPayload), { mode: 0o600 });
+    fs.renameSync(tmpMeta, chunkPaths.sessionMetaPath);
+
+    const uploadedChunks = listUploadedChunkIndices(chunkPaths.sessionDir);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      recordingId: rawId,
+      totalChunks,
+      uploadedChunks,
+    });
+  });
+
+  app.get('/api/recordings/chunks/:id/status', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const rawId = String(req.params.id || '').trim();
+    const chunkPaths = resolveRecordingChunkSessionDir(rawId);
+    if (!chunkPaths) {
+      res.status(400).json({ error: 'Invalid recording ID' });
+      return;
+    }
+    if (!fs.existsSync(chunkPaths.sessionMetaPath)) {
+      res.json({ ok: true, recordingId: rawId, exists: false, uploadedChunks: [], totalChunks: 0 });
+      return;
+    }
+    try {
+      const session = JSON.parse(fs.readFileSync(chunkPaths.sessionMetaPath, 'utf8')) as {
+        uid?: string;
+        totalChunks?: number;
+      };
+      if (session.uid !== authResult.decoded.uid) {
+        res.status(403).json({ error: 'Forbidden chunk session access' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        recordingId: rawId,
+        exists: true,
+        totalChunks: session.totalChunks || 0,
+        uploadedChunks: listUploadedChunkIndices(chunkPaths.sessionDir),
+      });
+    } catch {
+      res.status(500).json({ error: 'Failed to inspect chunk session status' });
+    }
+  });
+
+  app.post(
+    '/api/recordings/chunks/:id/:index',
+    express.raw({ type: 'application/octet-stream', limit: '10mb' }),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyFirebaseUser(req);
+      if (!authResult) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
+
+      const rawId = String(req.params.id || '').trim();
+      const index = Number.parseInt(String(req.params.index || ''), 10);
+      const chunkPaths = resolveRecordingChunkSessionDir(rawId);
+      if (!chunkPaths || !fs.existsSync(chunkPaths.sessionMetaPath)) {
+        res.status(404).json({ error: 'Upload session not initialized' });
+        return;
+      }
+
+      let session: { uid?: string; totalChunks?: number };
+      try {
+        session = JSON.parse(fs.readFileSync(chunkPaths.sessionMetaPath, 'utf8')) as {
+          uid?: string;
+          totalChunks?: number;
+        };
+      } catch {
+        res.status(500).json({ error: 'Invalid upload session metadata' });
+        return;
+      }
+
+      if (session.uid !== authResult.decoded.uid) {
+        res.status(403).json({ error: 'Forbidden chunk upload attempt' });
+        return;
+      }
+
+      if (!Number.isInteger(index) || index < 0 || index >= (session.totalChunks || 0)) {
+        res.status(400).json({ error: 'Chunk index out of range' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Chunk payload is empty' });
+        return;
+      }
+
+      const partPath = resolveChunkPartPath(chunkPaths.sessionDir, index);
+      if (!partPath) {
+        res.status(400).json({ error: 'Invalid chunk path' });
+        return;
+      }
+
+      const tmpPart = `${partPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+      try {
+        fs.writeFileSync(tmpPart, req.body, { mode: 0o600 });
+        fs.renameSync(tmpPart, partPath);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, index, chunkSize: req.body.length });
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPart)) fs.unlinkSync(tmpPart);
+        } catch {
+          // Ignore cleanup error
+        }
+        console.error('Failed to persist recording chunk:', err);
+        res.status(500).json({ error: 'Failed to store recording chunk' });
+      }
+    }
+  );
+
+  app.post('/api/recordings/chunks/:id/complete', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const rawId = String(req.params.id || '').trim();
+    const recPaths = resolveRecordingPaths(rawId);
+    const chunkPaths = resolveRecordingChunkSessionDir(rawId);
+    if (!recPaths || !chunkPaths || !fs.existsSync(chunkPaths.sessionMetaPath)) {
+      res.status(404).json({ error: 'Upload session not found' });
+      return;
+    }
+
+    let session: {
+      uid?: string;
+      recordingType?: string;
+      mimeType?: string;
+      totalChunks?: number;
+    };
+    try {
+      session = JSON.parse(fs.readFileSync(chunkPaths.sessionMetaPath, 'utf8')) as {
+        uid?: string;
+        recordingType?: string;
+        mimeType?: string;
+        totalChunks?: number;
+      };
+    } catch {
+      res.status(500).json({ error: 'Corrupt upload session metadata' });
+      return;
+    }
+
+    if (session.uid !== authResult.decoded.uid) {
+      res.status(403).json({ error: 'Forbidden finalize attempt' });
+      return;
+    }
+
+    const totalChunks = session.totalChunks || 0;
+    if (totalChunks < 1) {
+      res.status(400).json({ error: 'No chunks expected for session' });
+      return;
+    }
+
+    const partPaths: string[] = [];
+    const missingChunks: number[] = [];
+    for (let i = 0; i < totalChunks; i += 1) {
+      const p = resolveChunkPartPath(chunkPaths.sessionDir, i);
+      if (!p || !fs.existsSync(p)) {
+        missingChunks.push(i);
+      } else {
+        partPaths.push(p);
+      }
+    }
+
+    if (missingChunks.length > 0) {
+      res.status(409).json({
+        error: `Missing ${missingChunks.length} chunk(s) before finalization`,
+        missingChunks: missingChunks.slice(0, 50),
+      });
+      return;
+    }
+
+    const suffix = crypto.randomBytes(6).toString('hex');
+    const tmpBin = `${recPaths.binPath}.${suffix}.tmp`;
+    const tmpMeta = `${recPaths.metaPath}.${suffix}.tmp`;
+    let assembledBytes = 0;
+
+    try {
+      const outFd = fs.openSync(tmpBin, 'w', 0o600);
+      try {
+        for (const p of partPaths) {
+          const buf = fs.readFileSync(p);
+          assembledBytes += buf.length;
+          if (assembledBytes > MAX_RECORDING_BYTES) {
+            throw new Error('Assembled recording exceeds 512 MB limit');
+          }
+          fs.writeSync(outFd, buf);
+        }
+      } finally {
+        fs.closeSync(outFd);
+      }
+
+      fs.renameSync(tmpBin, recPaths.binPath);
+      const baseMime = session.mimeType === 'video/mp4' ? 'video/mp4' : 'video/webm';
+      const recordingType = normalizeRecordingType(session.recordingType);
+      const metaPayload = {
+        recordingId: rawId,
+        uid: authResult.decoded.uid,
+        recordingType,
+        mimeType: baseMime,
+        sizeBytes: assembledBytes,
+        chunksCount: totalChunks,
+        updatedAtMs: Date.now(),
+      };
+      fs.writeFileSync(tmpMeta, JSON.stringify(metaPayload), { mode: 0o600 });
+      fs.renameSync(tmpMeta, recPaths.metaPath);
+
+      try {
+        fs.rmSync(chunkPaths.sessionDir, { recursive: true, force: true });
+      } catch {
+        // Non-fatal chunk dir cleanup
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        storagePath: `vault://${authResult.decoded.uid}/${rawId}`,
+        sizeBytes: assembledBytes,
+        mimeType: baseMime,
+        recordingType,
+      });
+    } catch (err) {
+      for (const tmp of [tmpBin, tmpMeta]) {
+        try {
+          if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        } catch {
+          // Ignore
+        }
+      }
+      console.error('Failed to assemble chunked recording:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to finalize recording upload',
+      });
+    }
+  });
+
   app.post(
     '/api/recordings/upload',
     express.raw({ type: 'application/octet-stream', limit: '150mb' }),
@@ -2206,6 +2595,7 @@ async function startServer(): Promise<void> {
 
       const rawMime = String(req.headers['x-recording-mime'] || 'video/webm').toLowerCase();
       const baseMime = rawMime.startsWith('video/mp4') ? 'video/mp4' : 'video/webm';
+      const recordingType = normalizeRecordingType(req.headers['x-recording-type']);
 
       ensureRecordingsDir();
 
@@ -2233,8 +2623,10 @@ async function startServer(): Promise<void> {
         const metaPayload = {
           recordingId: rawId,
           uid: authResult.decoded.uid,
+          recordingType,
           mimeType: baseMime,
           sizeBytes: req.body.length,
+          chunksCount: 1,
           updatedAtMs: Date.now(),
         };
         fs.writeFileSync(tmpMeta, JSON.stringify(metaPayload), { mode: 0o600 });
@@ -2246,6 +2638,7 @@ async function startServer(): Promise<void> {
           storagePath: `vault://${authResult.decoded.uid}/${rawId}`,
           sizeBytes: req.body.length,
           mimeType: baseMime,
+          recordingType,
         });
       } catch (err) {
         for (const tmp of [tmpBin, tmpMeta]) {
@@ -2261,10 +2654,82 @@ async function startServer(): Promise<void> {
     }
   );
 
+  app.get('/api/recordings/stats', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return;
+    }
+
+    ensureRecordingsDir();
+    const byType = {
+      screen: { count: 0, bytes: 0 },
+      front_camera: { count: 0, bytes: 0 },
+      back_camera: { count: 0, bytes: 0 },
+    };
+    let totalFiles = 0;
+    let totalBytes = 0;
+    let pendingChunkSessions = 0;
+
+    try {
+      const files = fs.readdirSync(RECORDINGS_DIR);
+      for (const file of files) {
+        if (!file.endsWith('.meta.json')) continue;
+        const metaFull = path.resolve(RECORDINGS_DIR, file);
+        if (!metaFull.startsWith(RECORDINGS_DIR + path.sep)) continue;
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaFull, 'utf8')) as {
+            recordingId?: string;
+            recordingType?: string;
+            sizeBytes?: number;
+          };
+          const recId = meta.recordingId || file.replace(/\.meta\.json$/, '');
+          const p = resolveRecordingPaths(recId);
+          let bytes = typeof meta.sizeBytes === 'number' ? meta.sizeBytes : 0;
+          if (p && fs.existsSync(p.binPath)) {
+            bytes = fs.statSync(p.binPath).size;
+          }
+          const rType = normalizeRecordingType(meta.recordingType);
+          byType[rType].count += 1;
+          byType[rType].bytes += bytes;
+          totalFiles += 1;
+          totalBytes += bytes;
+        } catch {
+          // Skip malformed meta file
+        }
+      }
+      if (fs.existsSync(RECORDING_CHUNKS_DIR)) {
+        pendingChunkSessions = fs.readdirSync(RECORDING_CHUNKS_DIR).length;
+      }
+    } catch {
+      // Return empty stats safely
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      totalFiles,
+      totalBytes,
+      maxQuotaBytes: MAX_VAULT_QUOTA_BYTES,
+      pendingChunkSessions,
+      byType,
+    });
+  });
+
   app.get('/api/recordings/:id/media', async (req: Request, res: Response) => {
     const authResult = await verifyFirebaseUser(req);
     if (!authResult) {
       res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Authorized administrator access required' });
       return;
     }
 
@@ -2291,18 +2756,42 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const isOwner = Boolean(meta.uid && meta.uid === authResult.decoded.uid);
-    const isAdmin = isOwner ? false : await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
-    if (!isOwner && !isAdmin) {
-      res.status(403).json({ error: 'Administrator or recording owner access required' });
+    const stat = fs.statSync(paths.binPath);
+    const fileSize = stat.size;
+    const contentType = meta.mimeType === 'video/mp4' ? 'video/mp4' : 'video/webm';
+    const rangeHeader = req.headers.range;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    if (rangeHeader && typeof rangeHeader === 'string' && rangeHeader.startsWith('bytes=')) {
+      const parts = rangeHeader.replace(/bytes=/, '').split('-');
+      const start = Number.parseInt(parts[0], 10);
+      const end = parts[1] ? Number.parseInt(parts[1], 10) : fileSize - 1;
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        end >= fileSize ||
+        start > end
+      ) {
+        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+        return;
+      }
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Content-Length': chunkSize,
+        'Content-Type': contentType,
+      });
+      fs.createReadStream(paths.binPath, { start, end }).pipe(res);
       return;
     }
 
-    const contentType = meta.mimeType === 'video/mp4' ? 'video/mp4' : 'video/webm';
-    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', contentType);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(paths.binPath);
+    res.setHeader('Content-Length', fileSize);
+    fs.createReadStream(paths.binPath).pipe(res);
   });
 
   app.delete('/api/recordings/:id', async (req: Request, res: Response) => {
@@ -2319,6 +2808,7 @@ async function startServer(): Promise<void> {
 
     const rawId = String(req.params.id || '').trim();
     const paths = resolveRecordingPaths(rawId);
+    const chunkPaths = resolveRecordingChunkSessionDir(rawId);
     if (!paths) {
       res.status(400).json({ error: 'Invalid recording ID' });
       return;
@@ -2331,6 +2821,13 @@ async function startServer(): Promise<void> {
         }
       } catch {
         // Ignore individual cleanup failure
+      }
+    }
+    if (chunkPaths && fs.existsSync(chunkPaths.sessionDir)) {
+      try {
+        fs.rmSync(chunkPaths.sessionDir, { recursive: true, force: true });
+      } catch {
+        // Ignore chunk dir cleanup failure
       }
     }
     res.json({ ok: true });
@@ -2375,6 +2872,38 @@ async function startServer(): Promise<void> {
     ]);
   });
 
+  const SERVER_BOOT_MS = Date.now();
+  const resolveLiveBuildId = (): string => {
+    try {
+      const distIndex = path.resolve(ROOT_DIR, 'dist', 'index.html');
+      if (fs.existsSync(distIndex)) {
+        const content = fs.readFileSync(distIndex, 'utf8');
+        return crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+      }
+    } catch {
+      // Fallback to boot timestamp
+    }
+    return `dev-${SERVER_BOOT_MS}`;
+  };
+
+  app.get('/api/app/version', (req: Request, res: Response) => {
+    const cfg = readStoredApkConfig();
+    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+    const host = req.get('x-forwarded-host') || req.get('host') || '';
+    const liveOrigin = host
+      ? `${proto}://${host}`
+      : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      buildId: resolveLiveBuildId(),
+      version: cfg.version || '2.4.0',
+      liveUrl: liveOrigin,
+      autoUpdate: true,
+      updatedAt: cfg.updatedAtMs || SERVER_BOOT_MS,
+    });
+  });
+
   app.get(['/capacitor.config.json', '/api/app/capacitor-config.json'], (req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
     const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
@@ -2389,10 +2918,35 @@ async function startServer(): Promise<void> {
       backgroundColor: '#04060b',
       server: {
         url: liveOrigin,
+        errorPath: 'offline.html',
         androidScheme: 'https',
         cleartext: false,
+        allowNavigation: [
+          '*.run.app',
+          '*.firebaseapp.com',
+          '*.google.com',
+          '*.googleusercontent.com',
+          'ag-battel.com',
+          'www.ag-battel.com',
+        ],
       },
       plugins: {
+        SplashScreen: {
+          launchShowDuration: 1800,
+          launchAutoHide: true,
+          launchFadeOutDuration: 350,
+          backgroundColor: '#04060b',
+          androidSplashResourceName: 'splash',
+          androidScaleType: 'CENTER_CROP',
+          showSpinner: false,
+          splashFullScreen: true,
+          splashImmersive: true,
+        },
+        StatusBar: {
+          overlaysWebView: false,
+          style: 'DARK',
+          backgroundColor: '#04060b',
+        },
         PushNotifications: {
           presentationOptions: ['badge', 'sound', 'alert'],
         },

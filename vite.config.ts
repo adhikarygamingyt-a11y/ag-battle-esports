@@ -20,6 +20,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
           'push-sw.js',
           'firebase-messaging-sw.js',
+          'offline.html',
         ],
         manifest: {
           id: '/',

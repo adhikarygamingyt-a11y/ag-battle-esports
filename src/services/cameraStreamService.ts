@@ -9,6 +9,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { CameraFacingType, CameraSharingStatus } from '../types/ag';
+import { isNativeAndroidScreenCaptureAvailable } from '../utils/nativeScreenCapture';
 
 export interface CameraSessionSummary {
   uid: string;
@@ -284,62 +285,96 @@ export function isDisplayCapturePolicyBlockedError(err: unknown): boolean {
 }
 
 export function isScreenShareSupported(): boolean {
+  if (isNativeAndroidScreenCaptureAvailable()) {
+    return true;
+  }
   return (
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function')
   );
 }
 
-export async function openScreenShareStream(): Promise<MediaStream> {
-  if (!isScreenShareSupported()) {
-    throw new Error('Screen sharing is not supported in this browser or WebView.');
+export async function openScreenShareStream(includeAudio = true): Promise<MediaStream> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices ||
+    typeof navigator.mediaDevices.getDisplayMedia !== 'function'
+  ) {
+    throw new Error('Browser display capture is not supported in this WebView.');
   }
   if (isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()) {
     throw new Error(
       'Screen sharing is blocked inside an embedded preview frame (Permissions-Policy: display-capture). Open this app in a standalone browser tab to share your screen.'
     );
   }
+  if (includeAudio) {
+    try {
+      return await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: 24, max: 30 },
+        },
+        audio: true,
+      });
+    } catch {
+      // Fallback cleanly to video-only display capture if system/tab audio isn't available
+    }
+  }
   return navigator.mediaDevices.getDisplayMedia({
     video: {
-      frameRate: { ideal: 15, max: 24 },
+      frameRate: { ideal: 24, max: 30 },
     },
     audio: false,
   });
 }
 
-export async function openCameraLocalStream(cameraType: CameraFacingType): Promise<MediaStream> {
+export async function openCameraLocalStream(
+  cameraType: CameraFacingType,
+  includeAudio = false
+): Promise<MediaStream> {
   if (cameraType === 'screen') {
-    return openScreenShareStream();
+    return openScreenShareStream(includeAudio);
   }
   if (!isCameraHardwareSupported()) {
     throw new Error('Camera hardware API is unavailable on this device.');
   }
   const preferredFacing = cameraType === 'back' ? 'environment' : 'user';
-  try {
-    return await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: preferredFacing },
-        width: { ideal: 640, max: 1280 },
-        height: { ideal: 480, max: 720 },
-        frameRate: { ideal: 24, max: 30 },
-      },
-      audio: false,
-    });
-  } catch (firstErr) {
-    if (
-      firstErr instanceof Error &&
-      (firstErr.name === 'OverconstrainedError' || firstErr.name === 'NotFoundError')
-    ) {
-      return navigator.mediaDevices.getUserMedia({
+  const tryOpen = async (audio: boolean): Promise<MediaStream> => {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 640 },
-          height: { ideal: 480 },
+          facingMode: { ideal: preferredFacing },
+          width: { ideal: 1280, max: 1280 },
+          height: { ideal: 720, max: 720 },
+          frameRate: { ideal: 24, max: 30 },
         },
-        audio: false,
+        audio,
       });
+    } catch (firstErr) {
+      if (
+        firstErr instanceof Error &&
+        (firstErr.name === 'OverconstrainedError' || firstErr.name === 'NotFoundError')
+      ) {
+        return navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
+          audio,
+        });
+      }
+      throw firstErr;
     }
-    throw firstErr;
+  };
+
+  if (includeAudio) {
+    try {
+      return await tryOpen(true);
+    } catch {
+      // Fall back cleanly to video-only camera stream if mic is unavailable/declined
+      return tryOpen(false);
+    }
   }
+  return tryOpen(false);
 }
 
 export async function fetchAdminCameraSessions(

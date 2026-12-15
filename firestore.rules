@@ -770,14 +770,18 @@ service cloud.firestore {
     function isValidScreenRecording(data) {
       return data.keys().hasAll(['userId', 'username', 'userEmail', 'startedAtMs', 'status', 'createdAt', 'updatedAt'])
       && data.keys().hasOnly([
-        'userId', 'username', 'userEmail', 'matchId', 'matchTitle', 'roomId',
+        'userId', 'username', 'userEmail', 'recordingType', 'captureSource',
+        'matchId', 'matchTitle', 'roomId',
         'startedAtMs', 'endedAtMs', 'durationSec', 'status',
-        'storageProvider', 'storagePath', 'mimeType', 'sizeBytes', 'errorNote',
+        'storageProvider', 'storagePath', 'mimeType', 'sizeBytes',
+        'chunksTotal', 'chunksUploaded', 'errorNote',
         'createdAt', 'updatedAt'
       ])
       && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
       && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
       && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 120
+      && (!('recordingType' in data) || (data.recordingType in ['screen', 'front_camera', 'back_camera']))
+      && (!('captureSource' in data) || (data.captureSource in ['web_display', 'android_mediaprojection', 'web_camera', 'manual_upload']))
       && (!('matchId' in data) || (data.matchId is string && data.matchId.size() <= 80))
       && (!('matchTitle' in data) || (data.matchTitle is string && data.matchTitle.size() <= 100))
       && (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 60))
@@ -789,6 +793,8 @@ service cloud.firestore {
       && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
       && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80))
       && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1073741824))
+      && (!('chunksTotal' in data) || (data.chunksTotal is number && data.chunksTotal >= 0 && data.chunksTotal <= 10000))
+      && (!('chunksUploaded' in data) || (data.chunksUploaded is number && data.chunksUploaded >= 0 && data.chunksUploaded <= 10000))
       && (!('errorNote' in data) || (data.errorNote is string && data.errorNote.size() <= 240))
       && data.createdAt is timestamp
       && data.updatedAt == request.time;
@@ -1388,8 +1394,8 @@ service cloud.firestore {
     }
 
     match /screenRecordings/{recId} {
-      allow get: if isValidId(recId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(recId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(recId) && isSignedIn() && isValidScreenRecording(incoming())
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time;
@@ -1401,8 +1407,9 @@ service cloud.firestore {
           isAdmin() ||
           (existing().userId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'matchId', 'matchTitle', 'roomId', 'endedAtMs', 'durationSec',
-              'status', 'storageProvider', 'storagePath', 'mimeType', 'sizeBytes',
+              'recordingType', 'captureSource', 'matchId', 'matchTitle', 'roomId',
+              'endedAtMs', 'durationSec', 'status', 'storageProvider', 'storagePath',
+              'mimeType', 'sizeBytes', 'chunksTotal', 'chunksUploaded',
               'errorNote', 'updatedAt'
             ]))
         );

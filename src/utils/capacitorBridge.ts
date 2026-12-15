@@ -2,6 +2,8 @@ import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { PushNotifications } from '@capacitor/push-notifications';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
 
 const DEFAULT_LIVE_ORIGIN =
   'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
@@ -68,6 +70,11 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
 
   const setup = async () => {
     try {
+      await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+      await StatusBar.setBackgroundColor({ color: '#04060b' }).catch(() => {});
+      await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+      await SplashScreen.hide({ fadeOutDuration: 300 }).catch(() => {});
+
       handles.push(
         await App.addListener('appUrlOpen', (event) => {
           try {
@@ -147,6 +154,45 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
             destination: data.destination,
             category: data.category,
           });
+        })
+      );
+
+      let currentBuildId: string | null = null;
+      const checkForPublishedUpdate = async (reloadOnChange: boolean) => {
+        try {
+          const resp = await fetch(resolveApiUrl(`/api/app/version?t=${Date.now()}`), {
+            cache: 'no-store',
+          });
+          if (!resp.ok) return;
+          const data = (await resp.json()) as { buildId?: string };
+          const latestBuildId = typeof data?.buildId === 'string' ? data.buildId : '';
+          if (!latestBuildId) return;
+          if (!currentBuildId) {
+            currentBuildId = latestBuildId;
+            return;
+          }
+          if (reloadOnChange && latestBuildId !== currentBuildId) {
+            currentBuildId = latestBuildId;
+            if (typeof window !== 'undefined') {
+              if ('caches' in window) {
+                const keys = await window.caches.keys().catch(() => []);
+                await Promise.all(keys.map((k) => window.caches.delete(k).catch(() => false)));
+              }
+              window.location.reload();
+            }
+          }
+        } catch {
+          // Ignore offline update checks
+        }
+      };
+
+      void checkForPublishedUpdate(false);
+
+      handles.push(
+        await App.addListener('appStateChange', ({ isActive }) => {
+          if (isActive && !disposed) {
+            void checkForPublishedUpdate(true);
+          }
         })
       );
 

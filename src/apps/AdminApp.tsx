@@ -1474,7 +1474,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     },
     {
       id: 'recordings',
-      label: 'Screen Recording History',
+      label: 'User Monitoring Storage',
       icon: <Film className="w-4 h-4 shrink-0" />,
       badge: activeRecordingsCount || screenRecordings.length,
       perm: 'recordings_view',
@@ -2731,12 +2731,14 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           />
         )}
 
-        {/* SCREEN RECORDING HISTORY TAB */}
+        {/* USER MONITORING STORAGE TAB */}
         {atab === 'recordings' && (
           <AdminScreenRecordingsPanel
             recordings={screenRecordings}
+            players={players}
             canDelete={hasAdminPermission(adminGrant, 'recordings_delete')}
             actor={actorMeta}
+            onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'overview' })}
             requestReauth={requestReauth}
             showToast={showToast}
           />

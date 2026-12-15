@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
-import { db, DEFAULT_LOGO_URL } from '../firebase';
+import { db } from '../firebase';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import {
   DEFAULT_PUBLIC_SETTINGS,
@@ -333,7 +333,7 @@ export function ApkDownloadPage() {
   }, [activeScreenIdx]);
 
   const appName = (pubSet.appName || 'AG BATTLE').trim();
-  const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
+  const logoSrc = '/assets/aistudio/pwa-maskable-512x512_0957547c.png';
   const telegramHandle = (pubSet.telegramHandle || DEFAULT_TELEGRAM_HANDLE).trim();
   const telegramUrl = (pubSet.telegramUrl || DEFAULT_TELEGRAM_URL).trim();
   const whatsappUrl = (pubSet.whatsappUrl || '').trim();
@@ -390,7 +390,7 @@ export function ApkDownloadPage() {
   const activeScreen = activeScreenIdx !== null ? PREVIEW_SCREENS[activeScreenIdx] : null;
 
   return (
-    <div className="min-h-screen bg-[#040711] text-[#f1f5f9] selection:bg-[#1e90ff]/30">
+    <div className="min-h-screen min-h-dvh bg-[#040711] text-[#f1f5f9] selection:bg-[#1e90ff]/30">
       {/* Subtle Top Atmospheric Field */}
       <div
         className="fixed inset-x-0 top-0 h-[560px] pointer-events-none"
@@ -402,7 +402,7 @@ export function ApkDownloadPage() {
       />
 
       {/* Sticky Top Header (Single-Row 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 border-b border-[#112246]/90 bg-[#040814]/92 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-[#112246]/90 bg-[#040814]/92 backdrop-blur-md pt-[env(safe-area-inset-top,0px)]">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
           <a
             href="/"
@@ -521,7 +521,7 @@ export function ApkDownloadPage() {
           {/* Framed Emblem Card */}
           <div className="mt-9 max-w-[330px] mx-auto">
             <div className="rounded-3xl border border-[#1a3466] bg-gradient-to-b from-[#0b1836] to-[#060d1f] p-6 shadow-[0_24px_60px_rgba(10,72,180,0.22)]">
-              <div className="relative mx-auto w-44 h-44 sm:w-48 sm:h-48 rounded-2xl bg-[#040a18] border border-[#1c3970] p-3 flex items-center justify-center overflow-hidden">
+              <div className="relative mx-auto w-44 h-44 sm:w-48 sm:h-48 rounded-2xl bg-[#040a18] border border-[#1c3970] p-2 flex items-center justify-center overflow-hidden">
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
@@ -531,7 +531,7 @@ export function ApkDownloadPage() {
                 />
                 <img
                   src={logoSrc}
-                  alt={`${appName} emblem`}
+                  alt={`${appName} Android app icon`}
                   className="relative w-full h-full rounded-xl object-cover"
                   referrerPolicy="no-referrer"
                 />
