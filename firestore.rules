@@ -45,9 +45,24 @@ service cloud.firestore {
       return isProtectedOwnerEmail(data) || ('role' in data && data.role == 'owner');
     }
 
+    function isAdminDataActive(adminData) {
+      return !('active' in adminData) || adminData.active == true;
+    }
+
     function isAdminDataInRoles(adminData, roles) {
-      return (!('active' in adminData) || adminData.active == true)
+      return isAdminDataActive(adminData)
         && (('role' in adminData && adminData.role in roles) || (!('role' in adminData) && 'admin' in roles));
+    }
+
+    function isAdminDataPermitted(adminData, roles, perm) {
+      return isAdminDataActive(adminData) && (
+        ('role' in adminData && adminData.role in ['owner', 'super_admin']) ||
+        (
+          ('customPermissions' in adminData && adminData.customPermissions is list && adminData.customPermissions.size() > 0)
+            ? (perm != '' && perm in adminData.customPermissions)
+            : (('role' in adminData && adminData.role in roles) || (!('role' in adminData) && 'admin' in roles))
+        )
+      );
     }
 
     function hasAnyAdminRole(roles) {
@@ -58,8 +73,16 @@ service cloud.firestore {
       );
     }
 
+    function hasAdminAccess(roles, perm) {
+      return isCallerOwner() || (
+        isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        && isAdminDataPermitted(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data, roles, perm)
+      );
+    }
+
     function isAdmin() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']);
+      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager', 'junior_moderator']);
     }
 
     function isSuperAdmin() {
@@ -67,23 +90,23 @@ service cloud.firestore {
     }
 
     function canManageUsers() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'support_manager']);
+      return hasAdminAccess(['owner', 'super_admin', 'admin', 'support_manager'], 'users_moderate');
     }
 
     function canManageFinance() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'finance_manager']);
+      return hasAdminAccess(['owner', 'super_admin', 'admin', 'finance_manager'], 'finance');
     }
 
     function canManageTournaments() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'tournament_manager']);
+      return hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager'], 'tournaments');
     }
 
     function canManageSupport() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin', 'support_manager']);
+      return hasAdminAccess(['owner', 'super_admin', 'admin', 'support_manager', 'junior_moderator'], 'support');
     }
 
     function canManageSettings() {
-      return hasAnyAdminRole(['owner', 'super_admin', 'admin']);
+      return hasAdminAccess(['owner', 'super_admin', 'admin'], 'settings');
     }
 
     function isAllowedMode(mode) {
@@ -414,12 +437,13 @@ service cloud.firestore {
 
     function isValidAdminGrant(data) {
       return data.keys().hasAll(['email', 'createdAt'])
-      && data.keys().hasOnly(['email', 'role', 'displayName', 'active', 'customPermissions', 'addedBy', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['email', 'role', 'displayName', 'active', 'customPermissions', 'restrictedViews', 'addedBy', 'createdAt', 'updatedAt'])
       && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
-      && (!('role' in data) || (data.role in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']))
+      && (!('role' in data) || (data.role in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager', 'junior_moderator']))
       && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
       && (!('active' in data) || (data.active is bool))
       && (!('customPermissions' in data) || (data.customPermissions is list && data.customPermissions.size() <= 30 && (data.customPermissions.size() == 0 || data.customPermissions[0] is string)))
+      && (!('restrictedViews' in data) || (data.restrictedViews is list && data.restrictedViews.size() <= 30 && (data.restrictedViews.size() == 0 || data.restrictedViews[0] is string)))
       && (!('addedBy' in data) || (data.addedBy is string && data.addedBy.size() <= 120))
       && data.createdAt is timestamp
       && (!('updatedAt' in data) || data.updatedAt is timestamp);
@@ -648,7 +672,7 @@ service cloud.firestore {
       && data.details is string && data.details.size() >= 1 && data.details.size() <= 600
       && data.adminId is string && data.adminId == request.auth.uid && data.adminId.size() <= 128
       && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 120
-      && data.adminRole in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager']
+      && data.adminRole in ['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager', 'finance_manager', 'junior_moderator']
       && data.createdAt == request.time;
     }
 
@@ -778,14 +802,14 @@ service cloud.firestore {
     }
 
     function checkAdminUserUpdate(adminData, inc, prev) {
-      return (!('active' in adminData) || adminData.active == true) && (
-        (isAdminDataInRoles(adminData, ['owner', 'super_admin', 'admin', 'support_manager']) && inc.diff(prev).affectedKeys().hasOnly([
+      return isAdminDataActive(adminData) && (
+        (isAdminDataPermitted(adminData, ['owner', 'super_admin', 'admin', 'support_manager'], 'users_moderate') && inc.diff(prev).affectedKeys().hasOnly([
           'banned', 'accountStatus', 'verified', 'banReason', 'banUntilMs', 'bannedBy',
           'deactivatedAtMs', 'deletedAtMs', 'sessionStatus', 'sessionRevokedAtMs',
           'forcePasswordReset', 'passwordResetRequestedAtMs', 'loginCount',
           'suspiciousFlag', 'suspiciousReason', 'username', 'name', 'ign', 'ffuid', 'updatedAt'
         ])) ||
-        (isAdminDataInRoles(adminData, ['owner', 'super_admin', 'admin', 'finance_manager', 'tournament_manager']) && inc.diff(prev).affectedKeys().hasOnly([
+        (isAdminDataPermitted(adminData, ['owner', 'super_admin', 'admin', 'finance_manager', 'tournament_manager'], 'coins') && inc.diff(prev).affectedKeys().hasOnly([
           'coins', 'winningCoins', 'watchCoins', 'coinClaimedAtMs', 'coinExpiresAtMs',
           'totalCoinsEarned', 'totalCoinsSpent', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'updatedAt'
         ]))
@@ -1105,8 +1129,8 @@ service cloud.firestore {
     }
 
     match /payments/{paymentId} {
-      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(paymentId) && (canManageFinance() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageFinance() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(paymentId) && isSignedIn() && isValidPayment(incoming())
         && incoming().userId == request.auth.uid
         && 'screenshotUrl' in incoming()
@@ -1129,8 +1153,8 @@ service cloud.firestore {
     }
 
     match /withdrawals/{withdrawalId} {
-      allow get: if isValidId(withdrawalId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(withdrawalId) && (canManageFinance() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageFinance() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(withdrawalId) && isSignedIn() && isValidWithdrawal(incoming())
         && incoming().userId == request.auth.uid
         && incoming().status == 'pending'
@@ -1160,11 +1184,14 @@ service cloud.firestore {
     match /announcements/{announcementId} {
       allow get: if isValidId(announcementId) && isSignedIn();
       allow list: if isAdmin() || (isSignedIn() && resource.data.active == true);
-      allow create: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming())
+      allow create: if hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'announcements')
+        && isValidId(announcementId) && isValidAnnouncement(incoming())
         && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming())
+      allow update: if hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'announcements')
+        && isValidId(announcementId) && isValidAnnouncement(incoming())
         && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidId(announcementId);
+      allow delete: if hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'announcements')
+        && isValidId(announcementId);
     }
 
     match /admins/{adminId} {
@@ -1216,7 +1243,7 @@ service cloud.firestore {
       allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(txId) && isSignedIn() && isValidCoinTransaction(incoming()) && (
-        hasAnyAdminRole(['owner', 'super_admin', 'admin', 'finance_manager', 'tournament_manager']) ||
+        hasAdminAccess(['owner', 'super_admin', 'admin', 'finance_manager', 'tournament_manager'], 'coins') ||
         (
           incoming().userId == request.auth.uid
           && incoming().adminId == request.auth.uid
@@ -1267,9 +1294,9 @@ service cloud.firestore {
         (isSignedIn() && (existing().targetType in ['all', 'group'] || existing().targetUserId == request.auth.uid))
       );
       allow list: if isAdmin() || (isSignedIn() && (resource.data.targetType in ['all', 'group'] || resource.data.targetUserId == request.auth.uid));
-      allow create: if isValidId(notifId) && isAdmin() && isValidNotification(incoming());
-      allow update: if isValidId(notifId) && isAdmin() && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(notifId) && hasAnyAdminRole(['owner', 'super_admin', 'admin', 'support_manager']);
+      allow create: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications') && isValidNotification(incoming());
+      allow update: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications') && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'support_manager'], 'notifications');
     }
 
     match /pushSubscriptions/{subId} {
@@ -1287,8 +1314,8 @@ service cloud.firestore {
     }
 
     match /screenRecordings/{recId} {
-      allow get: if isValidId(recId) && isAdmin();
-      allow list: if isAdmin();
+      allow get: if isValidId(recId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'recordings_view');
+      allow list: if hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'recordings_view');
       allow create: if isValidId(recId) && isSignedIn() && isValidScreenRecording(incoming())
         && incoming().userId == request.auth.uid
         && incoming().createdAt == request.time;
@@ -1297,7 +1324,7 @@ service cloud.firestore {
         && incoming().startedAtMs == existing().startedAtMs
         && incoming().createdAt == existing().createdAt
         && (
-          isAdmin() ||
+          hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'recordings_view') ||
           (existing().userId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'recordingType', 'captureSource', 'matchId', 'matchTitle', 'roomId',
@@ -1306,7 +1333,7 @@ service cloud.firestore {
               'errorNote', 'updatedAt'
             ]))
         );
-      allow delete: if isValidId(recId) && canManageSettings();
+      allow delete: if isValidId(recId) && hasAdminAccess(['owner', 'super_admin', 'admin'], 'recordings_delete');
     }
 
     match /cameraSignals/{userId} {

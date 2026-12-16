@@ -79,12 +79,12 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "index.html",
-    "revision": "0.9p7l2qoeu78"
+    "revision": "0.bf86mpfsef8"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//, /^\/admin\.html/, /^\/push-sw\.js$/, /^\/firebase-messaging-sw\.js$/]
+    denylist: [/^\/api\//, /^\/admin(?:\/.*)?$/, /^\/admin\.html/, /^\/download(?:\/.*)?$/, /^\/ag-battle-apk-download(?:\/.*)?$/, /^\/apk(?:\/.*)?$/, /^\/download-apk(?:\/.*)?$/, /^\/get-app(?:\/.*)?$/, /^\/privacy(?:-policy)?(?:\/.*)?$/, /^\/terms(?:-and-conditions)?(?:\/.*)?$/, /^\/about(?:-us)?(?:\/.*)?$/, /^\/faqs?(?:\/.*)?$/, /^\/push-sw\.js$/, /^\/firebase-messaging-sw\.js$/, /^\/\.well-known\//, /^\/manifest\.webmanifest$/, /^\/capacitor\.config\.json$/]
   }));
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",

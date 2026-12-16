@@ -62,7 +62,8 @@ export type AdminRole =
   | 'admin'
   | 'tournament_manager'
   | 'support_manager'
-  | 'finance_manager';
+  | 'finance_manager'
+  | 'junior_moderator';
 
 export type RewardLogType =
   | 'daily_login'
@@ -411,6 +412,7 @@ export interface AdminGrant {
   role: AdminRole;
   displayName?: string;
   customPermissions?: string[];
+  restrictedViews?: string[];
   active: boolean;
   addedBy?: string;
   createdAt?: Timestamp;

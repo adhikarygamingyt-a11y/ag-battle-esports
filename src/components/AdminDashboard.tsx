@@ -4,18 +4,26 @@ import {
   CheckCircle2,
   Clock,
   Coins,
+  Cpu,
+  Database,
   Gamepad2,
+  HardDrive,
   Image as ImageIcon,
   Radio,
+  RefreshCw,
+  Server,
   ShieldAlert,
   TrendingUp,
   Trophy,
   UserPlus,
   Users,
+  Video,
+  Wifi,
   X,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -27,6 +35,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { auth, db } from '../firebase';
 import { getTodayKey } from '../services/agBattleService';
 import {
   AdminSafeUser,
@@ -34,7 +43,9 @@ import {
   LoginActivityLog,
   PaymentRequest,
   PublicSettings,
+  ScreenRecordingRecord,
   Tournament,
+  UserSessionRecord,
   WithdrawalRequest,
 } from '../types/ag';
 import { formatFirestoreTime } from '../utils/imageUtils';
@@ -62,6 +73,41 @@ export type AdminTab =
 
 type ActivityFilter = 'all' | 'users' | 'payments' | 'matches';
 
+interface SystemHealthSnapshot {
+  ok: boolean;
+  status: 'healthy' | 'degraded' | 'offline';
+  timestampMs: number;
+  uptimeSec: number;
+  nodeVersion: string;
+  apiLatencyMs: number;
+  firestore: {
+    ok: boolean;
+    latencyMs: number;
+  };
+  memory: {
+    rssMb: number;
+    heapUsedMb: number;
+    heapTotalMb: number;
+  };
+  realtime: {
+    cameraPublishersCount: number;
+    cameraViewersCount: number;
+    wsClientsCount: number;
+  };
+  push: {
+    subscriptionsCount: number;
+    uniqueUsersCount: number;
+    scheduledJobsCount: number;
+  };
+  storage: {
+    recordingFiles: number;
+    recordingBytes: number;
+    maxQuotaBytes: number;
+    usedPct: number;
+    pendingChunkSessions: number;
+  };
+}
+
 interface AdminDashboardProps {
   pubSet: PublicSettings;
   players: AdminSafeUser[];
@@ -72,21 +118,52 @@ interface AdminDashboardProps {
   withdrawals?: WithdrawalRequest[];
   coinTransactions?: CoinTransaction[];
   loginLogs?: LoginActivityLog[];
+  userSessions?: UserSessionRecord[];
+  screenRecordings?: ScreenRecordingRecord[];
   pendingSupportCount?: number;
   totalRevenue: number;
   coinsInCirc: number;
   totalSlotsBooked: number;
+  canLiveMetrics?: boolean;
+  canAccessTab?: (tab: AdminTab) => boolean;
   onPaymentAction: (p: PaymentRequest, ok: boolean) => void;
   onNavigateTab?: (tab: AdminTab) => void;
 }
 
 const ONLINE_WINDOW_MS = 120_000;
+const IDLE_WINDOW_MS = 600_000;
+const REFRESH_INTERVAL_OPTIONS = [
+  { label: '5s', ms: 5_000 },
+  { label: '10s', ms: 10_000 },
+  { label: '30s', ms: 30_000 },
+  { label: '60s', ms: 60_000 },
+  { label: 'Paused', ms: 0 },
+] as const;
 
 function toDayKey(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function formatUptimeDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${s % 60}s`;
+}
+
+function formatRelativeSeconds(fromMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - fromMs) / 1000));
+  if (diffSec < 15) return 'Just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  return `${Math.floor(mins / 60)}h ago`;
 }
 
 export function AdminDashboard({
@@ -98,10 +175,14 @@ export function AdminDashboard({
   withdrawals = [],
   coinTransactions = [],
   loginLogs = [],
+  userSessions = [],
+  screenRecordings = [],
   pendingSupportCount = 0,
   totalRevenue,
   coinsInCirc,
   totalSlotsBooked,
+  canLiveMetrics = true,
+  canAccessTab,
   onPaymentAction,
   onNavigateTab,
 }: AdminDashboardProps) {
@@ -110,11 +191,146 @@ export function AdminDashboard({
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [previewProof, setPreviewProof] = useState<PaymentRequest | null>(null);
 
+  const allowTab = (tab: AdminTab): boolean => (canAccessTab ? canAccessTab(tab) : true);
+  const navigateIfAllowed = (tab: AdminTab) => {
+    if (allowTab(tab)) {
+      onNavigateTab?.(tab);
+    }
+  };
+
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [refreshIntervalMs, setRefreshIntervalMs] = useState<number>(10_000);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [lastRefreshedMs, setLastRefreshedMs] = useState<number>(() => Date.now());
+  const [countdownSec, setCountdownSec] = useState<number>(10);
+  const [healthSnap, setHealthSnap] = useState<SystemHealthSnapshot | null>(null);
+  const [healthError, setHealthError] = useState<string>('');
+  const probeInFlightRef = useRef(false);
+
+  const runLiveHealthProbe = useCallback(async () => {
+    if (!canLiveMetrics || probeInFlightRef.current) return;
+    probeInFlightRef.current = true;
+    setHealthLoading(true);
+    const tickStart = Date.now();
+    setNowMs(tickStart);
+
+    try {
+      const token = await auth.currentUser?.getIdToken().catch(() => null);
+      const fsPromise = (async () => {
+        const fsT0 = performance.now();
+        try {
+          await getDocFromServer(doc(db, 'settings', 'public'));
+          return { ok: true, latencyMs: Math.max(1, Math.round(performance.now() - fsT0)) };
+        } catch {
+          return { ok: false, latencyMs: Math.max(1, Math.round(performance.now() - fsT0)) };
+        }
+      })();
+
+      const apiPromise = (async () => {
+        if (!token) {
+          return { ok: false, latencyMs: 0, payload: null as SystemHealthSnapshot | null, err: 'Not signed in' };
+        }
+        const apiT0 = performance.now();
+        try {
+          const res = await fetch('/api/admin/system-health', {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+          const latencyMs = Math.max(1, Math.round(performance.now() - apiT0));
+          if (!res.ok) {
+            return { ok: false, latencyMs, payload: null as SystemHealthSnapshot | null, err: `HTTP ${res.status}` };
+          }
+          const data = (await res.json()) as Omit<SystemHealthSnapshot, 'apiLatencyMs'>;
+          return {
+            ok: true,
+            latencyMs,
+            payload: { ...data, apiLatencyMs: latencyMs },
+            err: '',
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            latencyMs: Math.max(1, Math.round(performance.now() - apiT0)),
+            payload: null as SystemHealthSnapshot | null,
+            err: err instanceof Error ? err.message : 'Network error',
+          };
+        }
+      })();
+
+      const [fsRes, apiRes] = await Promise.all([fsPromise, apiPromise]);
+      const completedMs = Date.now();
+      setNowMs(completedMs);
+      setLastRefreshedMs(completedMs);
+
+      if (apiRes.ok && apiRes.payload) {
+        const effectiveFirestoreOk = fsRes.ok && apiRes.payload.firestore.ok;
+        const effectiveFirestoreLatency = fsRes.ok
+          ? fsRes.latencyMs
+          : apiRes.payload.firestore.latencyMs;
+        const isDegraded =
+          !effectiveFirestoreOk ||
+          apiRes.payload.status === 'degraded' ||
+          apiRes.payload.apiLatencyMs > 2500;
+        setHealthSnap({
+          ...apiRes.payload,
+          status: isDegraded ? 'degraded' : 'healthy',
+          firestore: {
+            ok: effectiveFirestoreOk,
+            latencyMs: effectiveFirestoreLatency,
+          },
+        });
+        setHealthError('');
+      } else {
+        setHealthError(apiRes.err || 'System health endpoint unreachable');
+        setHealthSnap((prev) => ({
+          ok: false,
+          status: 'offline',
+          timestampMs: completedMs,
+          uptimeSec: prev?.uptimeSec || 0,
+          nodeVersion: prev?.nodeVersion || '-',
+          apiLatencyMs: apiRes.latencyMs,
+          firestore: fsRes,
+          memory: prev?.memory || { rssMb: 0, heapUsedMb: 0, heapTotalMb: 0 },
+          realtime: prev?.realtime || { cameraPublishersCount: 0, cameraViewersCount: 0, wsClientsCount: 0 },
+          push: prev?.push || { subscriptionsCount: 0, uniqueUsersCount: 0, scheduledJobsCount: 0 },
+          storage: prev?.storage || {
+            recordingFiles: 0,
+            recordingBytes: 0,
+            maxQuotaBytes: 0,
+            usedPct: 0,
+            pendingChunkSessions: 0,
+          },
+        }));
+      }
+    } finally {
+      probeInFlightRef.current = false;
+      setHealthLoading(false);
+    }
+  }, [canLiveMetrics]);
+
   useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(t);
-  }, []);
+    if (!canLiveMetrics) {
+      const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
+      return () => window.clearInterval(t);
+    }
+    void runLiveHealthProbe();
+    if (refreshIntervalMs <= 0) {
+      setCountdownSec(0);
+      return;
+    }
+    let remaining = Math.round(refreshIntervalMs / 1000);
+    setCountdownSec(remaining);
+    const ticker = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        remaining = Math.round(refreshIntervalMs / 1000);
+        void runLiveHealthProbe();
+      }
+      setCountdownSec(remaining);
+    }, 1000);
+    return () => window.clearInterval(ticker);
+  }, [canLiveMetrics, refreshIntervalMs, runLiveHealthProbe]);
 
   const totalUsersCount = nonAdminPlayers.length;
 
@@ -227,6 +443,84 @@ export function AdminDashboard({
     () => withdrawals.filter((w) => w.status === 'pending').length,
     [withdrawals]
   );
+
+  const idleUsersCount = useMemo(
+    () =>
+      nonAdminPlayers.filter(
+        (p) =>
+          !p.banned &&
+          p.accountStatus !== 'deactivated' &&
+          p.accountStatus !== 'deleted' &&
+          p.lastSeenMs &&
+          nowMs - p.lastSeenMs > ONLINE_WINDOW_MS &&
+          nowMs - p.lastSeenMs <= IDLE_WINDOW_MS
+      ).length,
+    [nonAdminPlayers, nowMs]
+  );
+
+  const liveStreamingPlayersCount = useMemo(
+    () =>
+      nonAdminPlayers.filter(
+        (p) =>
+          Boolean(p.cameraSessionActive) ||
+          p.cameraSharingStatus === 'Sharing Active'
+      ).length,
+    [nonAdminPlayers]
+  );
+
+  const activeUploadsCount = useMemo(
+    () =>
+      screenRecordings.filter(
+        (r) => r.status === 'Recording' || r.status === 'Uploading'
+      ).length,
+    [screenRecordings]
+  );
+
+  const liveActiveSessionsList = useMemo(() => {
+    const sessionRows = userSessions
+      .filter(
+        (s) =>
+          (s.status === 'online' || s.status === 'idle') &&
+          nowMs - (s.lastHeartbeatMs || s.startedAtMs || 0) <= IDLE_WINDOW_MS
+      )
+      .sort((a, b) => (b.lastHeartbeatMs || 0) - (a.lastHeartbeatMs || 0))
+      .slice(0, 4)
+      .map((s) => ({
+        id: s.id,
+        label: s.username || s.email.split('@')[0],
+        meta: `${s.deviceType || 'Device'} · ${s.osName || 'OS'}`,
+        online: nowMs - (s.lastHeartbeatMs || 0) <= ONLINE_WINDOW_MS && s.status === 'online',
+        seenMs: s.lastHeartbeatMs || s.startedAtMs || nowMs,
+      }));
+    if (sessionRows.length > 0) return sessionRows;
+
+    return nonAdminPlayers
+      .filter((p) => p.lastSeenMs && nowMs - p.lastSeenMs <= IDLE_WINDOW_MS && !p.banned)
+      .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0))
+      .slice(0, 4)
+      .map((p) => ({
+        id: p.uid,
+        label: p.ign || p.name || p.email.split('@')[0],
+        meta: `${p.deviceType || p.authMethod || 'Player'} · ${p.osName || 'App'}`,
+        online: Boolean(p.lastSeenMs && nowMs - p.lastSeenMs <= ONLINE_WINDOW_MS),
+        seenMs: p.lastSeenMs || nowMs,
+      }));
+  }, [userSessions, nonAdminPlayers, nowMs]);
+
+  const recentMatchesFeed = useMemo(() => {
+    return [...tournaments]
+      .filter((t) => t.status !== 'cancelled')
+      .sort((a, b) => {
+        const rank = (s: string) =>
+          s === 'ongoing' ? 4 : s === 'open' ? 3 : s === 'upcoming' ? 2 : 1;
+        const rDiff = rank(b.status) - rank(a.status);
+        if (rDiff !== 0) return rDiff;
+        const bMs = b.updatedAt?.toMillis() || b.createdAt?.toMillis() || 0;
+        const aMs = a.updatedAt?.toMillis() || a.createdAt?.toMillis() || 0;
+        return bMs - aMs;
+      })
+      .slice(0, 4);
+  }, [tournaments]);
 
   // 7-day trend across signups, deposits, login activity, and coin transactions
   const sevenDayStats = useMemo(() => {
@@ -376,29 +670,385 @@ export function AdminDashboard({
     });
 
     const merged = [
-      ...userLogs,
-      ...paymentLogs,
-      ...withdrawalLogs,
-      ...payoutLogs,
-      ...createdMatchLogs,
+      ...(allowTab('users') ? userLogs : []),
+      ...(allowTab('pay') ? [...paymentLogs, ...withdrawalLogs] : []),
+      ...(allowTab('tour') || allowTab('results') ? [...payoutLogs, ...createdMatchLogs] : []),
     ].sort((a, b) => b.ms - a.ms);
 
     return merged
       .filter((item) => activityFilter === 'all' || item.category === activityFilter)
       .slice(0, 12);
-  }, [nonAdminPlayers, payments, withdrawals, tournaments, activityFilter]);
+  }, [nonAdminPlayers, payments, withdrawals, tournaments, activityFilter, canAccessTab]);
 
   const occupancyPct =
     totalSlotCapacity > 0 ? Math.round((totalSlotsBooked / totalSlotCapacity) * 100) : 0;
 
   return (
     <main className="space-y-5">
+      {/* Real-Time Operations & System Health Section */}
+      {canLiveMetrics ? (
+        <section
+          aria-label="Real-time metrics and system health"
+          className="rounded-2xl border border-[#1d315c] bg-[#0b142b] p-4 sm:p-5 space-y-4 shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  healthSnap?.status === 'offline'
+                    ? 'bg-red-500/15 text-red-400'
+                    : healthSnap?.status === 'degraded'
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : 'bg-emerald-500/15 text-emerald-400'
+                }`}
+              >
+                <Activity className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-sm sm:text-base font-extrabold text-white tracking-tight">
+                    Real-Time Operations &amp; System Health
+                  </h2>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md border ${
+                      refreshIntervalMs > 0
+                        ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                        : 'bg-amber-500/10 border-amber-500/35 text-amber-300'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        refreshIntervalMs > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+                      }`}
+                    />
+                    {refreshIntervalMs > 0 ? 'AUTO-REFRESH' : 'PAUSED'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#94a3b8] mt-0.5 tabular-nums">
+                  Last synced {new Date(lastRefreshedMs).toLocaleTimeString('en-IN')}
+                  {refreshIntervalMs > 0 ? ` · Next update in ${countdownSec}s` : ' · Manual refresh active'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-[#94a3b8] bg-[#081024] border border-[#1d315c] rounded-lg px-2.5 py-1.5">
+                <span>Interval</span>
+                <select
+                  aria-label="Auto-refresh interval"
+                  value={refreshIntervalMs}
+                  onChange={(e) => setRefreshIntervalMs(Number(e.target.value))}
+                  className="bg-transparent text-white font-bold focus:outline-none cursor-pointer"
+                >
+                  {REFRESH_INTERVAL_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.ms} className="bg-[#0b142b] text-white">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => void runLiveHealthProbe()}
+                disabled={healthLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#22396e] bg-[#111f42] hover:border-[#38bdf8] text-xs font-bold text-white transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#38bdf8] ${healthLoading ? 'animate-spin' : ''}`} />
+                Refresh Now
+              </button>
+            </div>
+          </div>
+
+          {healthError ? (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+              <span>Backend health probe warning: {healthError}</span>
+              <span className="font-mono text-[11px] tabular-nums">
+                Firestore: {healthSnap?.firestore.ok ? `${healthSnap.firestore.latencyMs} ms` : 'Unavailable'}
+              </span>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-3.5">
+            {/* Column 1: Active User Counts & Live Sessions */}
+            <div className="rounded-xl border border-[#1a2b52] bg-[#0d1730] p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-200">
+                      Active Users
+                    </h3>
+                  </div>
+                  {allowTab('monitor') ? (
+                    <button
+                      type="button"
+                      onClick={() => navigateIfAllowed('monitor')}
+                      className="text-[11px] font-bold text-[#38bdf8] hover:underline"
+                    >
+                      Sessions
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Online</p>
+                    <p className="text-lg font-black text-emerald-400 font-mono tabular-nums mt-0.5">
+                      {onlineUsersCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Idle</p>
+                    <p className="text-lg font-black text-amber-300 font-mono tabular-nums mt-0.5">
+                      {idleUsersCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Today</p>
+                    <p className="text-lg font-black text-sky-300 font-mono tabular-nums mt-0.5">
+                      {activeTodayCount}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-[#94a3b8] px-0.5 tabular-nums">
+                  <span>
+                    <strong className="text-slate-200">{totalUsersCount}</strong> total ·{' '}
+                    <strong className="text-rose-400">{bannedOrSuspendedCount}</strong> banned
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-cyan-300 font-semibold">
+                    <Video className="w-3.5 h-3.5" />
+                    {liveStreamingPlayersCount + (healthSnap?.realtime.cameraPublishersCount || 0)} live cams
+                    {activeUploadsCount > 0 ? ` · ${activeUploadsCount} rec` : ''}
+                  </span>
+                </div>
+              </div>
+
+              <div className="border-t border-[#18274a] pt-2.5 space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Live Heartbeats
+                </p>
+                {liveActiveSessionsList.length > 0 ? (
+                  liveActiveSessionsList.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-[#081024]"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            s.online ? 'bg-emerald-400' : 'bg-amber-400'
+                          }`}
+                        />
+                        <span className="font-semibold text-white truncate">{s.label}</span>
+                        <span className="text-[10.5px] text-[#7d8db0] truncate hidden sm:inline">
+                          {s.meta}
+                        </span>
+                      </div>
+                      <span className="text-[10.5px] font-mono text-[#94a3b8] shrink-0 tabular-nums">
+                        {formatRelativeSeconds(s.seenMs, nowMs)}
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-[11px] text-[#7d8db0] py-2">
+                    No active player heartbeats in the last 10 minutes.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Column 2: Recent Match Activity */}
+            <div className="rounded-xl border border-[#1a2b52] bg-[#0d1730] p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Gamepad2 className="w-4 h-4 text-[#38bdf8]" />
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-200">
+                      Recent Match Activity
+                    </h3>
+                  </div>
+                  {allowTab('tour') ? (
+                    <button
+                      type="button"
+                      onClick={() => navigateIfAllowed('tour')}
+                      className="text-[11px] font-bold text-[#38bdf8] hover:underline"
+                    >
+                      Tournaments
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Ongoing</p>
+                    <p className="text-lg font-black text-emerald-400 font-mono tabular-nums mt-0.5">
+                      {ongoingTournamentsCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Open/Next</p>
+                    <p className="text-lg font-black text-[#38bdf8] font-mono tabular-nums mt-0.5">
+                      {upcomingTournamentsCount}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-[#081024] border border-[#18274a] p-2.5">
+                    <p className="text-[10px] font-bold uppercase text-[#94a3b8]">Fill Rate</p>
+                    <p className="text-lg font-black text-[#f5b727] font-mono tabular-nums mt-0.5">
+                      {occupancyPct}%
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#18274a] pt-2.5 space-y-1.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Active &amp; Recent Matches
+                </p>
+                {recentMatchesFeed.length > 0 ? (
+                  recentMatchesFeed.map((t) => {
+                    const fillRatio = t.slots > 0 ? Math.min(100, Math.round((t.filledSlots / t.slots) * 100)) : 0;
+                    const targetTab: AdminTab = t.status === 'done' ? 'results' : 'tour';
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        disabled={!allowTab(targetTab)}
+                        onClick={() => navigateIfAllowed(targetTab)}
+                        className="w-full text-left rounded-lg bg-[#081024] hover:bg-[#0f1c3a] disabled:hover:bg-[#081024] px-2.5 py-1.5 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-white truncate">{t.title}</span>
+                          <span
+                            className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                              t.status === 'ongoing'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : t.status === 'open'
+                                ? 'bg-sky-500/15 text-sky-300'
+                                : t.status === 'done'
+                                ? 'bg-purple-500/15 text-purple-300'
+                                : 'bg-amber-500/15 text-amber-300'
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px] text-[#94a3b8]">
+                          <span className="truncate">
+                            {t.mode} · {t.winnerIgn ? `Winner: ${t.winnerIgn}` : t.time}
+                          </span>
+                          <span className="font-mono tabular-nums shrink-0">
+                            {t.filledSlots}/{t.slots} ({fillRatio}%)
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="text-[11px] text-[#7d8db0] py-2">No tournaments created yet.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Column 3: System Health Indicators */}
+            <div className="rounded-xl border border-[#1a2b52] bg-[#0d1730] p-3.5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Server className="w-4 h-4 text-sky-300" />
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-200">
+                    System Health
+                  </h3>
+                </div>
+                <span
+                  className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md ${
+                    healthSnap?.status === 'offline'
+                      ? 'bg-red-500/15 text-red-300'
+                      : healthSnap?.status === 'degraded'
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {healthSnap ? healthSnap.status.toUpperCase() : 'PROBING'}
+                </span>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between rounded-lg bg-[#081024] px-2.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#94a3b8]">
+                    <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                    Backend API
+                  </span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {healthSnap ? `${healthSnap.apiLatencyMs} ms · Up ${formatUptimeDuration(healthSnap.uptimeSec)}` : '...'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-[#081024] px-2.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#94a3b8]">
+                    <Database className="w-3.5 h-3.5 text-[#38bdf8]" />
+                    Cloud Firestore
+                  </span>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      healthSnap?.firestore.ok === false ? 'text-red-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {healthSnap
+                      ? healthSnap.firestore.ok
+                        ? `OK · ${healthSnap.firestore.latencyMs} ms`
+                        : 'Error'
+                      : '...'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-[#081024] px-2.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#94a3b8]">
+                    <Cpu className="w-3.5 h-3.5 text-indigo-300" />
+                    Node Memory
+                  </span>
+                  <span className="font-mono font-bold text-slate-200 tabular-nums">
+                    {healthSnap
+                      ? `${healthSnap.memory.heapUsedMb} / ${healthSnap.memory.rssMb} MB`
+                      : '...'}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg bg-[#081024] px-2.5 py-2">
+                  <span className="inline-flex items-center gap-1.5 text-[#94a3b8]">
+                    <HardDrive className="w-3.5 h-3.5 text-amber-300" />
+                    Vault &amp; Realtime
+                  </span>
+                  <span className="font-mono font-bold text-slate-200 tabular-nums">
+                    {healthSnap
+                      ? `${healthSnap.storage.recordingFiles} clips (${healthSnap.storage.usedPct}%) · ${healthSnap.realtime.wsClientsCount} WS · ${healthSnap.push.subscriptionsCount} push`
+                      : '...'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#18274a] pt-2 text-[11px]">
+                <span className={pubSet.maintenance ? 'text-amber-300 font-bold' : 'text-emerald-400 font-semibold'}>
+                  Maintenance: {pubSet.maintenance ? 'ON' : 'OFF'}
+                </span>
+                <span className={pubSet.registration ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-bold'}>
+                  Signup: {pubSet.registration ? 'OPEN' : 'PAUSED'}
+                </span>
+                <span className={pubSet.admobEnabled ? 'text-sky-300 font-semibold' : 'text-[#7d8db0]'}>
+                  AdMob: {pubSet.admobEnabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {/* Comprehensive KPI Summary Grid */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <button
           type="button"
-          onClick={() => onNavigateTab?.('users')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#38bdf8]/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('users')}
+          disabled={!allowTab('users')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#38bdf8]/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -425,8 +1075,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('logins')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-emerald-400/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('logins')}
+          disabled={!allowTab('logins')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-emerald-400/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -453,8 +1104,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('coins')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#f5b727]/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('coins')}
+          disabled={!allowTab('coins')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#f5b727]/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -481,8 +1133,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('coins')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-sky-400/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('coins')}
+          disabled={!allowTab('coins')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-sky-400/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -507,8 +1160,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('tour')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#38bdf8]/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('tour')}
+          disabled={!allowTab('tour')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-[#38bdf8]/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -535,8 +1189,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('tour')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-cyan-400/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('tour')}
+          disabled={!allowTab('tour')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-cyan-400/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -563,8 +1218,9 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.('pay')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-emerald-400/60 p-4 transition-colors shadow-sm"
+          onClick={() => navigateIfAllowed('pay')}
+          disabled={!allowTab('pay')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-emerald-400/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -581,7 +1237,7 @@ export function AdminDashboard({
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl font-black text-white font-mono tabular-nums">
-              Rs. {totalRevenue.toLocaleString('en-IN')}
+              {allowTab('pay') ? `Rs. ${totalRevenue.toLocaleString('en-IN')}` : 'Restricted'}
             </span>
             <span className="text-[11px] text-[#94a3b8]">Approved deposits</span>
           </div>
@@ -589,8 +1245,11 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => onNavigateTab?.(pendingPayments.length > 0 ? 'pay' : 'support')}
-          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-amber-400/60 p-4 transition-colors shadow-sm"
+          onClick={() =>
+            navigateIfAllowed(pendingPayments.length > 0 && allowTab('pay') ? 'pay' : 'support')
+          }
+          disabled={!allowTab('pay') && !allowTab('support')}
+          className="text-left rounded-2xl border border-[#1d315c] bg-[#0d1730] hover:border-amber-400/60 disabled:cursor-default disabled:hover:border-[#1d315c] p-4 transition-colors shadow-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -702,13 +1361,15 @@ export function AdminDashboard({
                 Normal logins vs multi-device/suspicious alerts
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab?.('logins')}
-              className="text-[11px] font-bold text-[#38bdf8] hover:underline"
-            >
-              View Logs
-            </button>
+            {allowTab('logins') ? (
+              <button
+                type="button"
+                onClick={() => navigateIfAllowed('logins')}
+                className="text-[11px] font-bold text-[#38bdf8] hover:underline"
+              >
+                View Logs
+              </button>
+            ) : null}
           </div>
           <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -748,13 +1409,15 @@ export function AdminDashboard({
                 Coins distributed vs deducted in ledger
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab?.('coins')}
-              className="text-[11px] font-bold text-[#38bdf8] hover:underline"
-            >
-              Coin Ledger
-            </button>
+            {allowTab('coins') ? (
+              <button
+                type="button"
+                onClick={() => navigateIfAllowed('coins')}
+                className="text-[11px] font-bold text-[#38bdf8] hover:underline"
+              >
+                Coin Ledger
+              </button>
+            ) : null}
           </div>
           <div className="h-52 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -786,13 +1449,15 @@ export function AdminDashboard({
               </h2>
               <p className="text-xs text-[#7d8db0]">Booked vs open slots across game modes</p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab?.('tour')}
-              className="text-[11px] font-bold text-[#38bdf8] hover:underline"
-            >
-              Manage Matches
-            </button>
+            {allowTab('tour') ? (
+              <button
+                type="button"
+                onClick={() => navigateIfAllowed('tour')}
+                className="text-[11px] font-bold text-[#38bdf8] hover:underline"
+              >
+                Manage Matches
+              </button>
+            ) : null}
           </div>
           <div className="h-52 w-full">
             {modeChartData.length > 0 ? (
@@ -823,73 +1488,75 @@ export function AdminDashboard({
         </div>
       </div>
 
-      {/* Pending Payments Queue */}
-      <div>
-        <h2 className="ag-h2">Pending payments ({pendingPayments.length})</h2>
-        <div className="ag-cols">
-          {pendingPayments.length > 0 ? (
-            pendingPayments.map((p) => (
-              <div key={p.id} className="ag-card">
-                <div className="flex items-center justify-between gap-2">
-                  <b className="font-mono text-base tabular-nums">Rs. {p.amount}</b>
-                  <span className="text-[11px] uppercase font-bold tracking-wider text-[#f59e0b]">
-                    {p.status}
-                  </span>
+      {/* Pending Payments Queue (Finance Permission Required) */}
+      {allowTab('pay') ? (
+        <div>
+          <h2 className="ag-h2">Pending payments ({pendingPayments.length})</h2>
+          <div className="ag-cols">
+            {pendingPayments.length > 0 ? (
+              pendingPayments.map((p) => (
+                <div key={p.id} className="ag-card">
+                  <div className="flex items-center justify-between gap-2">
+                    <b className="font-mono text-base tabular-nums">Rs. {p.amount}</b>
+                    <span className="text-[11px] uppercase font-bold tracking-wider text-[#f59e0b]">
+                      {p.status}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[#7d8db0] mt-1">
+                    {p.userIgn} · {p.userEmail}
+                    <br />
+                    <span className="font-mono">
+                      Tx: {p.id.slice(0, 8)} · UTR: {p.utr} · {formatFirestoreTime(p.createdAt)}
+                    </span>
+                  </div>
+                  {p.screenshotUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewProof(p)}
+                      className="mt-2.5 w-full rounded-xl overflow-hidden border border-[#22396e] bg-[#060c1d] hover:border-[#38bdf8] transition-colors text-left"
+                    >
+                      <img
+                        src={p.screenshotUrl}
+                        alt={`Payment proof for ${p.utr}`}
+                        className="w-full h-36 object-cover"
+                      />
+                      <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-bold text-[#38bdf8] bg-[#091229]">
+                        <span className="inline-flex items-center gap-1">
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          Payment Screenshot
+                        </span>
+                        <span>Tap to zoom</span>
+                      </div>
+                    </button>
+                  ) : (
+                    <p className="text-[11px] text-[#64748b] italic mt-2">
+                      No screenshot attached
+                    </p>
+                  )}
+                  <div className="flex gap-2 mt-3">
+                    <button
+                      type="button"
+                      className="ag-btn sm ok"
+                      onClick={() => onPaymentAction(p, true)}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      className="ag-btn sm bad"
+                      onClick={() => onPaymentAction(p, false)}
+                    >
+                      Reject
+                    </button>
+                  </div>
                 </div>
-                <div className="text-[12.5px] text-[#7d8db0] mt-1">
-                  {p.userIgn} · {p.userEmail}
-                  <br />
-                  <span className="font-mono">
-                    Tx: {p.id.slice(0, 8)} · UTR: {p.utr} · {formatFirestoreTime(p.createdAt)}
-                  </span>
-                </div>
-                {p.screenshotUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewProof(p)}
-                    className="mt-2.5 w-full rounded-xl overflow-hidden border border-[#22396e] bg-[#060c1d] hover:border-[#38bdf8] transition-colors text-left"
-                  >
-                    <img
-                      src={p.screenshotUrl}
-                      alt={`Payment proof for ${p.utr}`}
-                      className="w-full h-36 object-cover"
-                    />
-                    <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-bold text-[#38bdf8] bg-[#091229]">
-                      <span className="inline-flex items-center gap-1">
-                        <ImageIcon className="w-3.5 h-3.5" />
-                        Payment Screenshot
-                      </span>
-                      <span>Tap to zoom</span>
-                    </div>
-                  </button>
-                ) : (
-                  <p className="text-[11px] text-[#64748b] italic mt-2">
-                    No screenshot attached
-                  </p>
-                )}
-                <div className="flex gap-2 mt-3">
-                  <button
-                    type="button"
-                    className="ag-btn sm ok"
-                    onClick={() => onPaymentAction(p, true)}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    type="button"
-                    className="ag-btn sm bad"
-                    onClick={() => onPaymentAction(p, false)}
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
-            ))
-          ) : (
-            <p className="text-[13px] text-[#7d8db0]">Nothing to approve right now.</p>
-          )}
+              ))
+            ) : (
+              <p className="text-[13px] text-[#7d8db0]">Nothing to approve right now.</p>
+            )}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Recent Activity Logs */}
       <section className="space-y-3">

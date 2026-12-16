@@ -110,19 +110,22 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
   tournament_manager: 'Tournament Manager',
   support_manager: 'Support Manager',
   finance_manager: 'Finance Manager',
+  junior_moderator: 'Junior Moderator',
 };
 
 export const ROLE_DESCRIPTIONS: Record<AdminRole, string> = {
   owner: 'Exclusive Owner account with complete customization authority and permanent protection from all admin blocks.',
-  super_admin: 'High-level system authority including RBAC admin management & security operations.',
+  super_admin: 'High-level system authority including RBAC admin management, junior moderator view restrictions & security operations.',
   admin: 'Full operational access across users, tournaments, payments, support & app settings.',
   tournament_manager: 'Create/edit tournaments, manage slots, room IDs & distribute match prizes.',
   support_manager: 'Manage support tickets, cheat reports, bans/suspensions & player alerts.',
   finance_manager: 'Verify UPI deposits, approve/reject withdrawals, process refunds & coin ledger.',
+  junior_moderator: 'Scoped moderation role with restricted admin views and granular permissions assigned by Super Admins.',
 };
 
 export type AdminPermission =
   | 'dashboard'
+  | 'live_metrics'
   | 'users_view'
   | 'users_moderate'
   | 'logins_view'
@@ -130,17 +133,21 @@ export type AdminPermission =
   | 'screen_share_view'
   | 'recordings_view'
   | 'recordings_delete'
+  | 'tournaments_view'
   | 'tournaments'
   | 'finance'
   | 'coins'
   | 'support'
   | 'notifications'
+  | 'announcements'
+  | 'admob'
   | 'settings'
   | 'rbac'
   | 'logs';
 
 export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'dashboard',
+  'live_metrics',
   'users_view',
   'users_moderate',
   'logins_view',
@@ -148,40 +155,89 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'screen_share_view',
   'recordings_view',
   'recordings_delete',
+  'tournaments_view',
   'tournaments',
   'finance',
   'coins',
   'support',
   'notifications',
+  'announcements',
+  'admob',
   'settings',
   'rbac',
   'logs',
 ];
 
 export const ADMIN_PERMISSION_LABELS: Record<AdminPermission, string> = {
-  dashboard: 'Dashboard Analytics',
-  users_view: 'View Users & Stats',
+  dashboard: 'Dashboard Overview',
+  live_metrics: 'Real-Time Metrics & System Health',
+  users_view: 'View Users & Profiles',
   users_moderate: 'Ban / Moderate Users',
   logins_view: 'View Login History & Counts',
-  sessions_view: 'View Active Sessions',
+  sessions_view: 'View Active User Sessions',
   screen_share_view: 'View Live Screen / Camera',
-  recordings_view: 'View & Play Screen Recordings',
-  recordings_delete: 'Delete Screen Recordings',
-  tournaments: 'Manage Tournaments',
-  finance: 'Manage Payments & Payouts',
-  coins: 'Adjust Coin Wallet',
+  recordings_view: 'View & Play Recordings',
+  recordings_delete: 'Delete Recordings',
+  tournaments_view: 'View Tournaments & Results',
+  tournaments: 'Create/Edit Tournaments & Payouts',
+  finance: 'Manage Payments & Withdrawals',
+  coins: 'Adjust Coin Wallet & Ledger',
   support: 'Manage Support Tickets',
   notifications: 'Send Push Notifications',
+  announcements: 'Manage Announcements',
+  admob: 'Google AdMob Controls',
   settings: 'A-Z App Customization',
-  rbac: 'Manage Admin Roles',
+  rbac: 'Manage Admin Roles & Views',
   logs: 'View Admin Audit Logs',
 };
+
+export const ADMIN_PERMISSION_GROUPS: {
+  label: string;
+  permissions: AdminPermission[];
+}[] = [
+  { label: 'Overview & Health', permissions: ['dashboard', 'live_metrics', 'logs'] },
+  { label: 'Players & Security', permissions: ['users_view', 'users_moderate', 'logins_view', 'sessions_view'] },
+  { label: 'Monitoring & Storage', permissions: ['screen_share_view', 'recordings_view', 'recordings_delete'] },
+  { label: 'Matches & Results', permissions: ['tournaments_view', 'tournaments'] },
+  { label: 'Finance & Coins', permissions: ['finance', 'coins'] },
+  { label: 'Support & Comms', permissions: ['support', 'notifications', 'announcements'] },
+  { label: 'Platform & RBAC', permissions: ['admob', 'settings', 'rbac'] },
+];
+
+export const ADMIN_VIEW_OPTIONS: {
+  id: string;
+  label: string;
+  requiredPerm: AdminPermission;
+  sensitive?: boolean;
+}[] = [
+  { id: 'dash', label: 'Dashboard & Live Metrics', requiredPerm: 'dashboard' },
+  { id: 'users', label: 'User Management', requiredPerm: 'users_view' },
+  { id: 'monitor', label: 'User Monitoring', requiredPerm: 'sessions_view' },
+  { id: 'logins', label: 'Login Activity', requiredPerm: 'logins_view' },
+  { id: 'camera', label: 'Camera & Screen', requiredPerm: 'screen_share_view' },
+  { id: 'recordings', label: 'Monitoring Storage', requiredPerm: 'recordings_view' },
+  { id: 'coins', label: 'Coin Ledger', requiredPerm: 'coins', sensitive: true },
+  { id: 'tour', label: 'Tournaments', requiredPerm: 'tournaments_view' },
+  { id: 'results', label: 'Match Results', requiredPerm: 'tournaments_view' },
+  { id: 'pay', label: 'Payments & Payouts', requiredPerm: 'finance', sensitive: true },
+  { id: 'support', label: 'Support & Reports', requiredPerm: 'support' },
+  { id: 'push', label: 'Push Alerts', requiredPerm: 'notifications' },
+  { id: 'ann', label: 'Announcements', requiredPerm: 'announcements' },
+  { id: 'ban', label: 'Banners & Images', requiredPerm: 'tournaments' },
+  { id: 'rbac', label: 'Admin Roles', requiredPerm: 'rbac', sensitive: true },
+  { id: 'logs', label: 'Activity Logs', requiredPerm: 'logs' },
+  { id: 'admob', label: 'Google AdMob', requiredPerm: 'admob', sensitive: true },
+  { id: 'set', label: 'A-Z Customize', requiredPerm: 'settings', sensitive: true },
+];
+
+export const ALL_ADMIN_VIEW_IDS = ADMIN_VIEW_OPTIONS.map((v) => v.id);
 
 export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
   owner: ALL_ADMIN_PERMISSIONS,
   super_admin: ALL_ADMIN_PERMISSIONS,
   admin: [
     'dashboard',
+    'live_metrics',
     'users_view',
     'users_moderate',
     'logins_view',
@@ -189,26 +245,33 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'screen_share_view',
     'recordings_view',
     'recordings_delete',
+    'tournaments_view',
     'tournaments',
     'finance',
     'coins',
     'support',
     'notifications',
+    'announcements',
+    'admob',
     'settings',
     'logs',
   ],
   tournament_manager: [
     'dashboard',
+    'live_metrics',
     'users_view',
     'logins_view',
     'screen_share_view',
     'recordings_view',
+    'tournaments_view',
     'tournaments',
     'notifications',
+    'announcements',
     'logs',
   ],
   support_manager: [
     'dashboard',
+    'live_metrics',
     'users_view',
     'users_moderate',
     'logins_view',
@@ -219,8 +282,31 @@ export const ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     'notifications',
     'logs',
   ],
-  finance_manager: ['dashboard', 'users_view', 'logins_view', 'finance', 'coins', 'logs'],
+  finance_manager: ['dashboard', 'live_metrics', 'users_view', 'logins_view', 'finance', 'coins', 'logs'],
+  junior_moderator: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'tournaments_view',
+    'support',
+    'logs',
+  ],
 };
+
+export const JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS: string[] = [
+  'pay',
+  'coins',
+  'rbac',
+  'admob',
+  'set',
+  'push',
+  'ann',
+  'ban',
+  'camera',
+  'recordings',
+  'monitor',
+  'logins',
+];
 
 function assertCanModifyTargetUser(targetUser: AdminSafeUser, actor: AdminActorMeta): void {
   if (isOwnerEmail(targetUser.email) && !isOwnerEmail(actor.email)) {
@@ -236,16 +322,42 @@ export function hasAdminPermission(
 ): boolean {
   if (!grantOrRole) return false;
   if (typeof grantOrRole === 'string') {
+    if (perm === 'tournaments_view' && ROLE_PERMISSIONS[grantOrRole]?.includes('tournaments')) {
+      return true;
+    }
     return ROLE_PERMISSIONS[grantOrRole]?.includes(perm) ?? false;
   }
   if (grantOrRole.active === false) return false;
   if (grantOrRole.role === 'owner' || isOwnerEmail(grantOrRole.email)) {
     return true;
   }
-  if (Array.isArray(grantOrRole.customPermissions) && grantOrRole.customPermissions.length > 0) {
-    return grantOrRole.customPermissions.includes(perm);
+  const hasExplicitCustom =
+    Array.isArray(grantOrRole.customPermissions) && grantOrRole.customPermissions.length > 0;
+  const list = hasExplicitCustom
+    ? grantOrRole.customPermissions!
+    : ROLE_PERMISSIONS[grantOrRole.role || 'admin'] || [];
+
+  if (list.includes(perm)) return true;
+  // Backward-compatible implication checks for legacy custom permission grants
+  if (perm === 'live_metrics' && !hasExplicitCustom && list.includes('dashboard')) return true;
+  if (perm === 'tournaments_view' && list.includes('tournaments')) return true;
+  if (perm === 'announcements' && list.includes('notifications')) return true;
+  if (perm === 'admob' && list.includes('settings')) return true;
+  return false;
+}
+
+export function canAccessAdminTab(
+  grant: AdminGrant | null | undefined,
+  tabId: string
+): boolean {
+  if (!grant || grant.active === false) return false;
+  if (grant.role === 'owner' || isOwnerEmail(grant.email)) return true;
+  if (Array.isArray(grant.restrictedViews) && grant.restrictedViews.includes(tabId)) {
+    return false;
   }
-  return ROLE_PERMISSIONS[grantOrRole.role || 'admin']?.includes(perm) ?? false;
+  const viewSpec = ADMIN_VIEW_OPTIONS.find((v) => v.id === tabId);
+  if (!viewSpec) return true;
+  return hasAdminPermission(grant, viewSpec.requiredPerm);
 }
 
 export async function loadMyAdminGrant(
@@ -275,6 +387,9 @@ export async function loadMyAdminGrant(
       customPermissions: Array.isArray(data.customPermissions)
         ? data.customPermissions.filter((p): p is string => typeof p === 'string')
         : undefined,
+      restrictedViews: Array.isArray(data.restrictedViews)
+        ? data.restrictedViews.filter((v): v is string => typeof v === 'string')
+        : undefined,
       addedBy: data.addedBy,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,
@@ -292,6 +407,7 @@ export async function upsertAdminGrant(
     displayName?: string;
     active?: boolean;
     customPermissions?: string[];
+    restrictedViews?: string[];
   },
   actor: AdminActorMeta
 ): Promise<void> {
@@ -330,12 +446,23 @@ export async function upsertAdminGrant(
         )
       : [];
 
+    const cleanRestrictedViews = Array.isArray(input.restrictedViews)
+      ? Array.from(
+          new Set(
+            input.restrictedViews.filter(
+              (v): v is string => typeof v === 'string' && ALL_ADMIN_VIEW_IDS.includes(v)
+            )
+          )
+        )
+      : [];
+
     await setDoc(ref, {
       email: cleanEmail.slice(0, 120),
       role: input.role,
       displayName: (input.displayName || cleanEmail.split('@')[0]).trim().slice(0, 80),
       active: input.active !== false,
       ...(cleanCustomPerms.length > 0 ? { customPermissions: cleanCustomPerms } : {}),
+      ...(cleanRestrictedViews.length > 0 ? { restrictedViews: cleanRestrictedViews } : {}),
       addedBy: actor.email.slice(0, 120),
       createdAt: existing.exists() ? existing.data().createdAt || serverTimestamp() : serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -349,7 +476,7 @@ export async function upsertAdminGrant(
         targetLabel: cleanEmail,
         details: `Assigned role ${ROLE_LABELS[input.role]} (active: ${input.active !== false})${
           cleanCustomPerms.length > 0 ? ` · ${cleanCustomPerms.length} custom permissions` : ''
-        }`,
+        }${cleanRestrictedViews.length > 0 ? ` · ${cleanRestrictedViews.length} restricted views` : ''}`,
       },
       actor
     );

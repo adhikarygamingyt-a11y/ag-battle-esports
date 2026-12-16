@@ -11,6 +11,8 @@ import {
   Clock,
   Coins,
   Download,
+  Edit3,
+  EyeOff,
   FileText,
   Headphones,
   Lock,
@@ -25,7 +27,9 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { auth, DEFAULT_LOGO_URL, googleProvider, isOwnerEmail } from '../firebase';
 import {
+  ADMIN_PERMISSION_GROUPS,
   ADMIN_PERMISSION_LABELS,
+  ADMIN_VIEW_OPTIONS,
   AdminActorMeta,
   AdminPermission,
   ALL_ADMIN_PERMISSIONS,
@@ -36,6 +40,7 @@ import {
   exportAdminLogsCsv,
   exportCoinLedgerCsv,
   fetchTicketInternalNotes,
+  JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS,
   removeAdminGrant,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
@@ -1399,11 +1404,36 @@ export function AdminRolesView({
   const [uidInput, setUidInput] = useState('');
   const [emailInput, setEmailInput] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [role, setRole] = useState<AdminRole>('tournament_manager');
-  const [useCustomPerms, setUseCustomPerms] = useState(false);
+  const [role, setRole] = useState<AdminRole>('junior_moderator');
+  const [useCustomPerms, setUseCustomPerms] = useState(true);
   const [selectedPerms, setSelectedPerms] = useState<AdminPermission[]>(
-    ROLE_PERMISSIONS.tournament_manager
+    ROLE_PERMISSIONS.junior_moderator
   );
+  const [restrictedViews, setRestrictedViews] = useState<string[]>(
+    JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS
+  );
+
+  const loadGrantIntoForm = (grant: AdminGrant) => {
+    const r = grant.role || 'admin';
+    setUidInput(grant.id);
+    setEmailInput(grant.email);
+    setDisplayName(grant.displayName || '');
+    setRole(r);
+    if (Array.isArray(grant.customPermissions) && grant.customPermissions.length > 0) {
+      setUseCustomPerms(true);
+      setSelectedPerms(grant.customPermissions as AdminPermission[]);
+    } else {
+      setUseCustomPerms(false);
+      setSelectedPerms(ROLE_PERMISSIONS[r] || []);
+    }
+    setRestrictedViews(
+      Array.isArray(grant.restrictedViews)
+        ? grant.restrictedViews
+        : r === 'junior_moderator'
+        ? JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS
+        : []
+    );
+  };
 
   const handlePickPlayer = (uid: string) => {
     setUidInput(uid);
@@ -1414,15 +1444,7 @@ export function AdminRolesView({
     }
     const existingAdmin = admins.find((a) => a.id === uid);
     if (existingAdmin) {
-      const r = existingAdmin.role || 'admin';
-      setRole(r);
-      if (Array.isArray(existingAdmin.customPermissions) && existingAdmin.customPermissions.length > 0) {
-        setUseCustomPerms(true);
-        setSelectedPerms(existingAdmin.customPermissions as AdminPermission[]);
-      } else {
-        setUseCustomPerms(false);
-        setSelectedPerms(ROLE_PERMISSIONS[r] || []);
-      }
+      loadGrantIntoForm(existingAdmin);
     }
   };
 
@@ -1430,6 +1452,56 @@ export function AdminRolesView({
     setSelectedPerms((prev) =>
       prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]
     );
+  };
+
+  const toggleRestrictedView = (viewId: string) => {
+    setRestrictedViews((prev) =>
+      prev.includes(viewId) ? prev.filter((v) => v !== viewId) : [...prev, viewId]
+    );
+  };
+
+  const applyJuniorPreset = (preset: 'support_mod' | 'match_observer' | 'default_junior') => {
+    setRole('junior_moderator');
+    setUseCustomPerms(true);
+    if (preset === 'support_mod') {
+      setSelectedPerms(['dashboard', 'live_metrics', 'users_view', 'support', 'logs']);
+      setRestrictedViews([
+        'tour',
+        'results',
+        'pay',
+        'coins',
+        'camera',
+        'recordings',
+        'monitor',
+        'logins',
+        'push',
+        'ann',
+        'ban',
+        'rbac',
+        'admob',
+        'set',
+      ]);
+    } else if (preset === 'match_observer') {
+      setSelectedPerms(['dashboard', 'live_metrics', 'users_view', 'tournaments_view', 'logs']);
+      setRestrictedViews([
+        'pay',
+        'coins',
+        'support',
+        'camera',
+        'recordings',
+        'monitor',
+        'logins',
+        'push',
+        'ann',
+        'ban',
+        'rbac',
+        'admob',
+        'set',
+      ]);
+    } else {
+      setSelectedPerms(ROLE_PERMISSIONS.junior_moderator);
+      setRestrictedViews(JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS);
+    }
   };
 
   const handleSaveAdmin = (e: React.FormEvent) => {
@@ -1446,14 +1518,18 @@ export function AdminRolesView({
           displayName,
           active: true,
           customPermissions: useCustomPerms ? selectedPerms : undefined,
+          restrictedViews: role === 'owner' ? [] : restrictedViews,
         },
         actor
       );
       setUidInput('');
       setEmailInput('');
       setDisplayName('');
-      setUseCustomPerms(false);
-      showToast('Administrator role updated');
+      setRole('junior_moderator');
+      setUseCustomPerms(true);
+      setSelectedPerms(ROLE_PERMISSIONS.junior_moderator);
+      setRestrictedViews(JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS);
+      showToast('Administrator role & restricted views updated');
     });
   };
 
@@ -1464,10 +1540,10 @@ export function AdminRolesView({
           <Shield className="w-5 h-5 text-[#f5b727]" />
           <div>
             <h2 className="text-base font-extrabold text-white">
-              Admin Roles &amp; Permissions (RBAC)
+              Admin Roles, Permissions &amp; Restricted Views (RBAC)
             </h2>
             <p className="text-xs text-[#94a3b8]">
-              Owner &amp; Super Admin controls. Appointed admins must sign in with a verified email address.
+              Owner &amp; Super Admin controls. Assign scoped roles, granular permissions, and explicit view restrictions for junior moderators.
             </p>
           </div>
         </div>
@@ -1482,11 +1558,37 @@ export function AdminRolesView({
         </div>
       </div>
 
-      <form onSubmit={handleSaveAdmin} className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <UserPlus className="w-4 h-4 text-[#38bdf8]" />
-          <h3 className="text-sm font-extrabold text-white">Grant or Update Admin Access</h3>
+      <form onSubmit={handleSaveAdmin} className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <UserPlus className="w-4 h-4 text-[#38bdf8]" />
+            <h3 className="text-sm font-extrabold text-white">Grant or Update Admin / Junior Moderator</h3>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyJuniorPreset('default_junior')}
+              className="px-2.5 py-1 rounded-lg border border-[#22396e] bg-[#070e22] hover:border-[#38bdf8] text-[11px] font-bold text-sky-300"
+            >
+              Junior Mod Default
+            </button>
+            <button
+              type="button"
+              onClick={() => applyJuniorPreset('support_mod')}
+              className="px-2.5 py-1 rounded-lg border border-[#22396e] bg-[#070e22] hover:border-[#38bdf8] text-[11px] font-bold text-emerald-300"
+            >
+              Support Ticket Mod
+            </button>
+            <button
+              type="button"
+              onClick={() => applyJuniorPreset('match_observer')}
+              className="px-2.5 py-1 rounded-lg border border-[#22396e] bg-[#070e22] hover:border-[#38bdf8] text-[11px] font-bold text-amber-300"
+            >
+              Match Observer (Read-Only)
+            </button>
+          </div>
         </div>
+
         <div>
           <span className="ag-lbl" style={{ marginTop: 0 }}>
             Quick Fill from Registered Accounts (optional)
@@ -1504,6 +1606,7 @@ export function AdminRolesView({
             ))}
           </select>
         </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <span className="ag-lbl" style={{ marginTop: 0 }}>
@@ -1549,8 +1652,17 @@ export function AdminRolesView({
               onChange={(e) => {
                 const nextRole = e.target.value as AdminRole;
                 setRole(nextRole);
-                if (!useCustomPerms) {
-                  setSelectedPerms(ROLE_PERMISSIONS[nextRole] || []);
+                setSelectedPerms(ROLE_PERMISSIONS[nextRole] || []);
+                if (nextRole === 'junior_moderator') {
+                  setUseCustomPerms(true);
+                  setRestrictedViews((prev) =>
+                    prev.length > 0 ? prev : JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS
+                  );
+                } else if (nextRole === 'owner' || nextRole === 'super_admin') {
+                  setUseCustomPerms(false);
+                  setRestrictedViews([]);
+                } else {
+                  setUseCustomPerms(false);
                 }
               }}
             >
@@ -1564,99 +1676,239 @@ export function AdminRolesView({
             </select>
           </div>
         </div>
-        <div className="rounded-xl border border-[#1a2b54] bg-[#070e22] p-3 space-y-2">
-          <label className="flex items-center gap-2 text-xs font-bold text-[#cbd5e1] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={useCustomPerms}
-              onChange={(e) => {
-                const enabled = e.target.checked;
-                setUseCustomPerms(enabled);
-                if (enabled && selectedPerms.length === 0) {
-                  setSelectedPerms(ROLE_PERMISSIONS[role] || []);
-                }
-              }}
-              className="accent-[#38bdf8]"
-            />
-            <span>Customize granular panel permissions (overrides default role preset)</span>
-          </label>
-          {useCustomPerms ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-              {ALL_ADMIN_PERMISSIONS.filter((perm) => perm !== 'rbac' || actor.role === 'owner' || role === 'super_admin').map((perm) => (
-                <label
-                  key={perm}
-                  className="flex items-center gap-2 rounded-lg border border-[#1d315c] bg-[#0b1530] px-2.5 py-1.5 text-[11px] text-slate-200 cursor-pointer"
+
+        {/* Grouped Granular Permissions */}
+        <div className="rounded-xl border border-[#1a2b54] bg-[#070e22] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-bold text-[#cbd5e1] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={useCustomPerms}
+                disabled={role === 'owner'}
+                onChange={(e) => {
+                  const enabled = e.target.checked;
+                  setUseCustomPerms(enabled);
+                  if (enabled && selectedPerms.length === 0) {
+                    setSelectedPerms(ROLE_PERMISSIONS[role] || []);
+                  }
+                }}
+                className="accent-[#38bdf8]"
+              />
+              <span>Customize granular permissions ({selectedPerms.length} selected)</span>
+            </label>
+            {useCustomPerms && role !== 'owner' ? (
+              <div className="flex gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedPerms(ROLE_PERMISSIONS[role] || [])}
+                  className="text-sky-300 font-bold hover:underline"
                 >
-                  <input
-                    type="checkbox"
-                    checked={selectedPerms.includes(perm)}
-                    onChange={() => togglePerm(perm)}
-                    className="accent-[#38bdf8]"
-                  />
-                  <span>{ADMIN_PERMISSION_LABELS[perm]}</span>
-                </label>
-              ))}
+                  Reset to Role Default
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          {useCustomPerms && role !== 'owner' ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              {ADMIN_PERMISSION_GROUPS.map((group) => {
+                const visiblePerms = group.permissions.filter(
+                  (perm) => perm !== 'rbac' || actor.role === 'owner' || role === 'super_admin'
+                );
+                if (visiblePerms.length === 0) return null;
+                return (
+                  <div
+                    key={group.label}
+                    className="rounded-lg border border-[#1a2b54] bg-[#0b1530] p-2.5 space-y-1.5"
+                  >
+                    <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#38bdf8]">
+                      {group.label}
+                    </p>
+                    <div className="space-y-1">
+                      {visiblePerms.map((perm) => (
+                        <label
+                          key={perm}
+                          className="flex items-center gap-2 text-[11px] text-slate-200 cursor-pointer py-0.5"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedPerms.includes(perm)}
+                            onChange={() => togglePerm(perm)}
+                            className="accent-[#38bdf8]"
+                          />
+                          <span>{ADMIN_PERMISSION_LABELS[perm]}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </div>
+
+        {/* Restricted Views (Blocked Admin Tabs) */}
+        {role !== 'owner' ? (
+          <div className="rounded-xl border border-rose-500/25 bg-[#070e22] p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <EyeOff className="w-4 h-4 text-rose-400" />
+                <div>
+                  <p className="text-xs font-extrabold text-white">
+                    Restricted Views ({restrictedViews.length} blocked)
+                  </p>
+                  <p className="text-[11px] text-[#94a3b8]">
+                    Checked views are completely hidden and blocked from navigation &amp; dashboard widgets for this user.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setRestrictedViews(JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS)}
+                  className="text-amber-300 font-bold hover:underline"
+                >
+                  Block Sensitive Defaults
+                </button>
+                <span className="text-[#475569]">·</span>
+                <button
+                  type="button"
+                  onClick={() => setRestrictedViews([])}
+                  className="text-sky-300 font-bold hover:underline"
+                >
+                  Clear All
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {ADMIN_VIEW_OPTIONS.map((v) => {
+                const blocked = restrictedViews.includes(v.id);
+                return (
+                  <label
+                    key={v.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] cursor-pointer transition-colors ${
+                      blocked
+                        ? 'border-rose-500/45 bg-rose-500/10 text-rose-200'
+                        : 'border-[#1d315c] bg-[#0b1530] text-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={blocked}
+                        onChange={() => toggleRestrictedView(v.id)}
+                        className="accent-rose-500"
+                      />
+                      <span className="truncate">{v.label}</span>
+                    </span>
+                    {v.sensitive ? (
+                      <span className="text-[9px] font-extrabold uppercase text-amber-300 shrink-0">
+                        Sens.
+                      </span>
+                    ) : null}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         <button type="submit" className="ag-btn sm">
-          Save Administrator Role
+          Save Role &amp; View Restrictions
         </button>
       </form>
 
       <div className="space-y-2.5">
-        {admins.map((a) => (
-          <div
-            key={a.id}
-            className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm font-extrabold text-white">
-                  {a.displayName || a.email}
-                </span>
-                <span className="px-2 py-0.5 rounded bg-sky-500/15 text-[#38bdf8] text-[10px] font-extrabold uppercase">
-                  {ROLE_LABELS[a.role || 'admin']}
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    a.active !== false
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-red-500/15 text-red-300'
-                  }`}
-                >
-                  {a.active !== false ? 'Active' : 'Disabled'}
-                </span>
+        {admins.map((a) => {
+          const isProtectedOwner = a.role === 'owner' || isOwnerEmail(a.email);
+          const canManageThisAdmin =
+            a.id !== actor.uid &&
+            !isProtectedOwner &&
+            (actor.role === 'owner' || a.role !== 'super_admin');
+          const restrictedList = Array.isArray(a.restrictedViews) ? a.restrictedViews : [];
+          const customList = Array.isArray(a.customPermissions) ? a.customPermissions : [];
+
+          return (
+            <div
+              key={a.id}
+              className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-extrabold text-white">
+                    {a.displayName || a.email}
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-sky-500/15 text-[#38bdf8] text-[10px] font-extrabold uppercase">
+                    {ROLE_LABELS[a.role || 'admin']}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      a.active !== false
+                        ? 'bg-emerald-500/15 text-emerald-300'
+                        : 'bg-red-500/15 text-red-300'
+                    }`}
+                  >
+                    {a.active !== false ? 'Active' : 'Disabled'}
+                  </span>
+                  {customList.length > 0 ? (
+                    <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                      {customList.length} custom perms
+                    </span>
+                  ) : null}
+                  {restrictedList.length > 0 ? (
+                    <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
+                      {restrictedList.length} restricted views
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-xs text-[#94a3b8] font-mono">
+                  {a.email} · UID: {a.id}
+                </p>
+                {restrictedList.length > 0 ? (
+                  <p className="text-[11px] text-rose-300/90">
+                    Hidden tabs:{' '}
+                    {restrictedList
+                      .map((id) => ADMIN_VIEW_OPTIONS.find((v) => v.id === id)?.label || id)
+                      .join(', ')}
+                  </p>
+                ) : null}
               </div>
-              <p className="text-xs text-[#94a3b8] font-mono mt-0.5">
-                {a.email} · UID: {a.id}
-              </p>
+
+              {canManageThisAdmin ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      loadGrantIntoForm(a);
+                      showToast(`Loaded ${a.displayName || a.email} into role & view editor`);
+                    }}
+                    className="ag-btn sm inline-flex items-center gap-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit Access
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestReauth(`Remove admin ${a.email}`, async () => {
+                        await removeAdminGrant(a, actor);
+                        showToast('Administrator access revoked');
+                      })
+                    }
+                    className="ag-btn sm bad"
+                  >
+                    Revoke Access
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] font-bold text-[#f5b727]">
+                  {isProtectedOwner ? 'Owner · Protected' : 'Protected'}
+                </span>
+              )}
             </div>
-            {a.id !== actor.uid &&
-            a.role !== 'owner' &&
-            !isOwnerEmail(a.email) &&
-            (actor.role === 'owner' || a.role !== 'super_admin') ? (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    requestReauth(`Remove admin ${a.email}`, async () => {
-                      await removeAdminGrant(a, actor);
-                      showToast('Administrator access revoked');
-                    })
-                  }
-                  className="ag-btn sm bad"
-                >
-                  Revoke Access
-                </button>
-              </div>
-            ) : (
-              <span className="text-[11px] font-bold text-[#f5b727]">
-                {a.role === 'owner' || isOwnerEmail(a.email) ? 'Owner · Protected' : 'Protected'}
-              </span>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </main>
   );

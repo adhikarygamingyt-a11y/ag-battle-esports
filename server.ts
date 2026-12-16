@@ -88,7 +88,113 @@ const ALLOWED_ADMIN_ROLES = new Set([
   'tournament_manager',
   'support_manager',
   'finance_manager',
+  'junior_moderator',
 ]);
+
+const SERVER_ROLE_PERMISSIONS: Record<string, string[]> = {
+  owner: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'users_moderate',
+    'logins_view',
+    'sessions_view',
+    'screen_share_view',
+    'recordings_view',
+    'recordings_delete',
+    'tournaments_view',
+    'tournaments',
+    'finance',
+    'coins',
+    'support',
+    'notifications',
+    'announcements',
+    'admob',
+    'settings',
+    'rbac',
+    'logs',
+  ],
+  super_admin: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'users_moderate',
+    'logins_view',
+    'sessions_view',
+    'screen_share_view',
+    'recordings_view',
+    'recordings_delete',
+    'tournaments_view',
+    'tournaments',
+    'finance',
+    'coins',
+    'support',
+    'notifications',
+    'announcements',
+    'admob',
+    'settings',
+    'rbac',
+    'logs',
+  ],
+  admin: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'users_moderate',
+    'logins_view',
+    'sessions_view',
+    'screen_share_view',
+    'recordings_view',
+    'recordings_delete',
+    'tournaments_view',
+    'tournaments',
+    'finance',
+    'coins',
+    'support',
+    'notifications',
+    'announcements',
+    'admob',
+    'settings',
+    'logs',
+  ],
+  tournament_manager: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'logins_view',
+    'screen_share_view',
+    'recordings_view',
+    'tournaments_view',
+    'tournaments',
+    'notifications',
+    'announcements',
+    'logs',
+  ],
+  support_manager: [
+    'dashboard',
+    'live_metrics',
+    'users_view',
+    'users_moderate',
+    'logins_view',
+    'sessions_view',
+    'screen_share_view',
+    'recordings_view',
+    'support',
+    'notifications',
+    'logs',
+  ],
+  finance_manager: ['dashboard', 'live_metrics', 'users_view', 'logins_view', 'finance', 'coins', 'logs'],
+  junior_moderator: ['dashboard', 'live_metrics', 'users_view', 'tournaments_view', 'support', 'logs'],
+};
+
+interface ResolvedAdminCaller {
+  authorized: boolean;
+  uid: string;
+  email: string;
+  role: string;
+  customPermissions: string[];
+  restrictedViews: string[];
+}
 
 function readFirebaseConfig(): FirebaseAppletConfig {
   const cfgPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
@@ -924,19 +1030,45 @@ async function verifyFirebaseUser(req: Request): Promise<{ token: string; decode
   }
 }
 
-async function isAuthorizedAdminCaller(
+function extractFirestoreStringArray(field?: {
+  arrayValue?: { values?: Array<{ stringValue?: string }> };
+}): string[] {
+  const vals = field?.arrayValue?.values;
+  if (!Array.isArray(vals)) return [];
+  return vals
+    .map((v) => (typeof v?.stringValue === 'string' ? v.stringValue.trim() : ''))
+    .filter(Boolean);
+}
+
+async function resolveAuthorizedAdminCaller(
   token: string,
   decoded: DecodedIdToken
-): Promise<boolean> {
-  if (decoded.uid === SUPER_ADMIN_UID) {
-    return true;
+): Promise<ResolvedAdminCaller | null> {
+  const uid = decoded.uid;
+  const email = (decoded.email || '').toLowerCase();
+  if (uid === SUPER_ADMIN_UID) {
+    return {
+      authorized: true,
+      uid,
+      email: email || SUPER_ADMIN_EMAIL,
+      role: 'owner',
+      customPermissions: [],
+      restrictedViews: [],
+    };
   }
-  if (!decoded.email_verified) return false;
-  if (decoded.email && decoded.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
-    return true;
+  if (!decoded.email_verified) return null;
+  if (email === SUPER_ADMIN_EMAIL) {
+    return {
+      authorized: true,
+      uid,
+      email,
+      role: 'owner',
+      customPermissions: [],
+      restrictedViews: [],
+    };
   }
-  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(decoded.uid)) {
-    return false;
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    return null;
   }
   const dbId =
     firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId.trim()
@@ -944,27 +1076,73 @@ async function isAuthorizedAdminCaller(
       : '(default)';
   const docUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseConfig.projectId
-  )}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(decoded.uid)}`;
+  )}/databases/${encodeURIComponent(dbId)}/documents/admins/${encodeURIComponent(uid)}`;
 
   try {
     const res = await fetch(docUrl, {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!res.ok) return false;
+    if (!res.ok) return null;
     const json = (await res.json()) as {
       fields?: {
         active?: { booleanValue?: boolean };
         role?: { stringValue?: string };
+        customPermissions?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
+        restrictedViews?: { arrayValue?: { values?: Array<{ stringValue?: string }> } };
       };
     };
     const active = json.fields?.active?.booleanValue;
-    if (active === false) return false;
+    if (active === false) return null;
     const role = json.fields?.role?.stringValue || 'admin';
-    return ALLOWED_ADMIN_ROLES.has(role);
+    if (!ALLOWED_ADMIN_ROLES.has(role)) return null;
+    return {
+      authorized: true,
+      uid,
+      email,
+      role,
+      customPermissions: extractFirestoreStringArray(json.fields?.customPermissions),
+      restrictedViews: extractFirestoreStringArray(json.fields?.restrictedViews),
+    };
   } catch {
+    return null;
+  }
+}
+
+function hasServerAdminPermission(
+  caller: ResolvedAdminCaller | null,
+  permission: string,
+  restrictedTab?: string
+): boolean {
+  if (!caller || !caller.authorized) return false;
+  if (caller.role === 'owner' || caller.email === SUPER_ADMIN_EMAIL || caller.uid === SUPER_ADMIN_UID) {
+    return true;
+  }
+  if (restrictedTab && caller.restrictedViews.includes(restrictedTab)) {
     return false;
   }
+  const hasCustom = caller.customPermissions.length > 0;
+  const list = hasCustom
+    ? caller.customPermissions
+    : SERVER_ROLE_PERMISSIONS[caller.role] || [];
+  if (list.includes(permission)) return true;
+  if (permission === 'live_metrics' && !hasCustom && list.includes('dashboard')) return true;
+  if (permission === 'tournaments_view' && list.includes('tournaments')) return true;
+  if (permission === 'announcements' && list.includes('notifications')) return true;
+  if (permission === 'admob' && list.includes('settings')) return true;
+  return false;
+}
+
+async function isAuthorizedAdminCaller(
+  token: string,
+  decoded: DecodedIdToken,
+  requiredPermission?: string,
+  restrictedTab?: string
+): Promise<boolean> {
+  const caller = await resolveAuthorizedAdminCaller(token, decoded);
+  if (!caller) return false;
+  if (!requiredPermission) return true;
+  return hasServerAdminPermission(caller, requiredPermission, restrictedTab);
 }
 
 function matchesPushTarget(sub: StoredPushSubscription, job: PushJob): boolean {
@@ -1260,9 +1438,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'notifications', 'push');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Administrator permission required for push notifications' });
       return;
     }
     const remoteSubs = await fetchFirestorePushSubscriptions(authResult.token);
@@ -1438,9 +1616,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'notifications', 'push');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Administrator permission required to send push notifications' });
       return;
     }
 
@@ -1864,9 +2042,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'screen_share_view', 'camera');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Camera & screen monitoring permission required' });
       return;
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -2078,9 +2256,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'screen_share_view', 'camera');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator access required' });
+      res.status(403).json({ error: 'Camera & screen monitoring permission required' });
       return;
     }
     const viewerId = `adm_http_${authResult.decoded.uid}_${crypto.randomBytes(5).toString('hex')}`;
@@ -2109,9 +2287,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'screen_share_view', 'camera');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator access required' });
+      res.status(403).json({ error: 'Camera & screen monitoring permission required' });
       return;
     }
     const viewerId = typeof req.query.viewerId === 'string' ? req.query.viewerId.trim() : '';
@@ -2176,9 +2354,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'screen_share_view', 'camera');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator access required' });
+      res.status(403).json({ error: 'Camera & screen monitoring permission required' });
       return;
     }
     const body = (req.body || {}) as Record<string, unknown>;
@@ -2422,9 +2600,9 @@ async function startServer(): Promise<void> {
               return;
             }
             if (role === 'viewer') {
-              const allowedAdmin = await isAuthorizedAdminCaller(token, decoded);
+              const allowedAdmin = await isAuthorizedAdminCaller(token, decoded, 'screen_share_view', 'camera');
               if (!allowedAdmin) {
-                ws.close(4003, 'Administrator access required');
+                ws.close(4003, 'Camera monitoring permission required');
                 return;
               }
               clearTimeout(authTimeout);
@@ -3043,9 +3221,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'recordings_view', 'recordings');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Monitoring recordings permission required' });
       return;
     }
 
@@ -3110,9 +3288,9 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'recordings_view', 'recordings');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Authorized administrator access required' });
+      res.status(403).json({ error: 'Monitoring recordings permission required' });
       return;
     }
 
@@ -3183,9 +3361,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'recordings_delete', 'recordings');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Recording deletion permission required' });
       return;
     }
 
@@ -3529,9 +3707,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'set');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Settings permission required to update APK config' });
       return;
     }
 
@@ -3620,9 +3798,9 @@ async function startServer(): Promise<void> {
         res.status(401).json({ error: 'Authentication required' });
         return;
       }
-      const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+      const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'set');
       if (!isAdmin) {
-        res.status(403).json({ error: 'Administrator privileges required' });
+        res.status(403).json({ error: 'Settings permission required to upload APK' });
         return;
       }
 
@@ -3692,9 +3870,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'set');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'Settings permission required to delete APK binary' });
       return;
     }
 
@@ -3940,9 +4118,9 @@ async function startServer(): Promise<void> {
       res.status(401).json({ error: 'Authentication required' });
       return;
     }
-    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'admob', 'admob');
     if (!isAdmin) {
-      res.status(403).json({ error: 'Administrator privileges required' });
+      res.status(403).json({ error: 'AdMob management permission required' });
       return;
     }
 
@@ -4062,6 +4240,135 @@ async function startServer(): Promise<void> {
     res.json({
       tracked: metrics,
       admobReport,
+    });
+  });
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      status: 'healthy',
+      uptimeSec: Math.round(process.uptime()),
+      timestampMs: Date.now(),
+    });
+  });
+
+  app.get('/api/admin/system-health', async (req: Request, res: Response) => {
+    const startedMs = Date.now();
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const caller = await resolveAuthorizedAdminCaller(authResult.token, authResult.decoded);
+    if (
+      !caller ||
+      (!hasServerAdminPermission(caller, 'live_metrics', 'dash') &&
+        !hasServerAdminPermission(caller, 'dashboard', 'dash'))
+    ) {
+      res.status(403).json({ error: 'Live metrics permission required' });
+      return;
+    }
+
+    const mem = process.memoryUsage();
+    const rssMb = Math.round((mem.rss / (1024 * 1024)) * 10) / 10;
+    const heapUsedMb = Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10;
+    const heapTotalMb = Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10;
+
+    // Live recording vault storage check
+    ensureRecordingsDir();
+    let recordingFiles = 0;
+    let recordingBytes = 0;
+    let pendingChunkSessions = 0;
+    try {
+      const files = fs.readdirSync(RECORDINGS_DIR);
+      for (const file of files) {
+        if (!file.endsWith('.meta.json')) continue;
+        const metaFull = path.resolve(RECORDINGS_DIR, file);
+        if (!metaFull.startsWith(RECORDINGS_DIR + path.sep)) continue;
+        try {
+          const meta = JSON.parse(fs.readFileSync(metaFull, 'utf8')) as {
+            recordingId?: string;
+            sizeBytes?: number;
+          };
+          const recId = meta.recordingId || file.replace(/\.meta\.json$/, '');
+          const p = resolveRecordingPaths(recId);
+          let bytes = typeof meta.sizeBytes === 'number' ? meta.sizeBytes : 0;
+          if (p && fs.existsSync(p.binPath)) {
+            bytes = fs.statSync(p.binPath).size;
+          }
+          recordingFiles += 1;
+          recordingBytes += bytes;
+        } catch {
+          // Skip malformed metadata
+        }
+      }
+      if (fs.existsSync(RECORDING_CHUNKS_DIR)) {
+        pendingChunkSessions = fs.readdirSync(RECORDING_CHUNKS_DIR).length;
+      }
+    } catch {
+      // Safe fallback
+    }
+
+    // Live Firestore REST probe latency
+    let firestoreOk = false;
+    let firestoreLatencyMs = 0;
+    const fsStart = Date.now();
+    try {
+      const probeRes = await fetch(`${getFirestoreRestDocsBase()}/settings/public`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${authResult.token}` },
+      });
+      firestoreOk = probeRes.ok;
+      firestoreLatencyMs = Date.now() - fsStart;
+    } catch {
+      firestoreOk = false;
+      firestoreLatencyMs = Date.now() - fsStart;
+    }
+
+    const activeCameraPublishers = Array.from(cameraPublishers.values()).filter((p) => p.isAlive).length;
+    const activeCameraViewers = Array.from(cameraViewers.values()).filter((v) => v.isAlive).length;
+    const wsClientsCount = cameraWss.clients.size;
+    const storageUsedPct =
+      MAX_VAULT_QUOTA_BYTES > 0
+        ? Math.min(100, Math.round((recordingBytes / MAX_VAULT_QUOTA_BYTES) * 1000) / 10)
+        : 0;
+    const degraded = !firestoreOk || storageUsedPct >= 90;
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      status: degraded ? 'degraded' : 'healthy',
+      timestampMs: Date.now(),
+      serverProbeMs: Date.now() - startedMs,
+      uptimeSec: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      memory: {
+        rssMb,
+        heapUsedMb,
+        heapTotalMb,
+      },
+      firestore: {
+        ok: firestoreOk,
+        latencyMs: firestoreLatencyMs,
+      },
+      realtime: {
+        cameraPublishersCount: activeCameraPublishers,
+        cameraViewersCount: activeCameraViewers,
+        wsClientsCount,
+      },
+      push: {
+        subscriptionsCount: subscriptions.length,
+        uniqueUsersCount: new Set(subscriptions.map((s) => s.uid)).size,
+        scheduledJobsCount: scheduledJobs.length,
+      },
+      storage: {
+        recordingFiles,
+        recordingBytes,
+        maxQuotaBytes: MAX_VAULT_QUOTA_BYTES,
+        usedPct: storageUsedPct,
+        pendingChunkSessions,
+      },
     });
   });
 

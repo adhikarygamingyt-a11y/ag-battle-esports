@@ -82,6 +82,7 @@ import {
   adminToggleUserVerified,
   adminUpdateSlotApproval,
   adminUpdateSuspiciousFlag,
+  canAccessAdminTab,
   dispatchAdminPushQuietly,
   exportTransactionsCsv,
   hasAdminPermission,
@@ -408,46 +409,55 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const canLogins = hasAdminPermission(adminGrant, 'logins_view');
     const canSessions = hasAdminPermission(adminGrant, 'sessions_view');
     const canCoins = hasAdminPermission(adminGrant, 'coins');
+    const canFinance = hasAdminPermission(adminGrant, 'finance');
+    const canTours = hasAdminPermission(adminGrant, 'tournaments_view');
     const canSupport = hasAdminPermission(adminGrant, 'support');
     const canNotifs = hasAdminPermission(adminGrant, 'notifications');
+    const canAnnouncements = hasAdminPermission(adminGrant, 'announcements');
     const canLogs = hasAdminPermission(adminGrant, 'logs');
     const canRbac = hasAdminPermission(adminGrant, 'rbac');
+    const canSettings = hasAdminPermission(adminGrant, 'settings');
     const canViewRecordings = hasAdminPermission(adminGrant, 'recordings_view');
 
-    const unsubPaySet = onSnapshot(
-      doc(db, 'settings', 'payment'),
-      (snap) => {
-        if (snap.exists()) {
-          const d = snap.data() as PaymentSettings;
-          setPaySet(d);
-          setUpiDraft(d.upi);
-        }
-      },
-      (error) => onListenerError('payment settings', error)
-    );
+    const unsubPaySet =
+      canFinance || canSettings
+        ? onSnapshot(
+            doc(db, 'settings', 'payment'),
+            (snap) => {
+              if (snap.exists()) {
+                const d = snap.data() as PaymentSettings;
+                setPaySet(d);
+                setUpiDraft(d.upi);
+              }
+            },
+            (error) => onListenerError('payment settings', error)
+          )
+        : () => {};
 
-    const unsubBanners = onSnapshot(
-      query(collection(db, 'modeBanners'), where('mode', 'in', [...TOURNAMENT_MODES])),
-      (snap) => {
-        const rawMap: Record<string, ModeBanner> = {};
-        const matchMap: Record<string, string> = {};
-        snap.docs.forEach((d) => {
-          const data = { id: d.id, ...(d.data() as Omit<ModeBanner, 'id'>) };
-          if (data.mode) {
-            rawMap[data.mode] = data;
-            rawMap[d.id] = data;
-            const mUrl = (data.match_banner_url ?? '').trim();
-            if (mUrl) {
-              matchMap[data.mode] = mUrl;
-              matchMap[d.id] = mUrl;
-            }
-          }
-        });
-        setModeBannersRaw(rawMap);
-        setModeMatchBanners(matchMap);
-      },
-      (error) => onListenerError('mode banners', error)
-    );
+    const unsubBanners = canTours
+      ? onSnapshot(
+          query(collection(db, 'modeBanners'), where('mode', 'in', [...TOURNAMENT_MODES])),
+          (snap) => {
+            const rawMap: Record<string, ModeBanner> = {};
+            const matchMap: Record<string, string> = {};
+            snap.docs.forEach((d) => {
+              const data = { id: d.id, ...(d.data() as Omit<ModeBanner, 'id'>) };
+              if (data.mode) {
+                rawMap[data.mode] = data;
+                rawMap[d.id] = data;
+                const mUrl = (data.match_banner_url ?? '').trim();
+                if (mUrl) {
+                  matchMap[data.mode] = mUrl;
+                  matchMap[d.id] = mUrl;
+                }
+              }
+            });
+            setModeBannersRaw(rawMap);
+            setModeMatchBanners(matchMap);
+          },
+          (error) => onListenerError('mode banners', error)
+        )
+      : () => {};
 
     const unsubUsers = canUsers
       ? onSnapshot(
@@ -462,52 +472,62 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )
       : () => {};
 
-    const unsubPayments = onSnapshot(
-      query(collection(db, 'payments'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setPayments(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequest, 'id'>) }))
-        );
-      },
-      (error) => onListenerError('payments', error)
-    );
+    const unsubPayments = canFinance
+      ? onSnapshot(
+          query(collection(db, 'payments'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setPayments(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequest, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('payments', error)
+        )
+      : () => {};
 
-    const unsubWithdrawals = onSnapshot(
-      query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setWithdrawals(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
-        );
-      },
-      (error) => onListenerError('withdrawals', error)
-    );
+    const unsubWithdrawals = canFinance
+      ? onSnapshot(
+          query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            setWithdrawals(
+              snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
+            );
+          },
+          (error) => onListenerError('withdrawals', error)
+        )
+      : () => {};
 
-    const unsubAnnouncements = onSnapshot(
-      query(collection(db, 'announcements'), orderBy('createdAt', 'desc')),
-      (snap) => {
-        setAnnouncements(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }))
-        );
-      },
-      (error) => onListenerError('announcements', error)
-    );
+    const unsubAnnouncements =
+      canAnnouncements || canNotifs
+        ? onSnapshot(
+            query(collection(db, 'announcements'), orderBy('createdAt', 'desc')),
+            (snap) => {
+              setAnnouncements(
+                snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }))
+              );
+            },
+            (error) => onListenerError('announcements', error)
+          )
+        : () => {};
 
-    const unsubTournaments = onSnapshot(
-      query(
-        collection(db, 'tournaments'),
-        where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled'])
-      ),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<Tournament, 'id'>),
-          }))
-          .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
-        setTournaments(list);
-      },
-      (error) => onListenerError('tournaments', error)
-    );
+    const unsubTournaments =
+      canTours || canFinance
+        ? onSnapshot(
+            query(
+              collection(db, 'tournaments'),
+              where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled'])
+            ),
+            (snap) => {
+              const list = snap.docs
+                .map((d) => ({
+                  id: d.id,
+                  ...(d.data() as Omit<Tournament, 'id'>),
+                }))
+                .sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+              setTournaments(list);
+            },
+            (error) => onListenerError('tournaments', error)
+          )
+        : () => {};
 
     const unsubLoginLogs = canLogins
       ? onSnapshot(
@@ -663,7 +683,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   // Listen to each tournament's slots & private credentials for admin management
   useEffect(() => {
     if (!authorizedAdmin || tournaments.length === 0) return undefined;
-
+    const canManageTours = hasAdminPermission(adminGrant, 'tournaments');
     const unsubs: (() => void)[] = [];
     tournaments.forEach((t) => {
       const u1 = onSnapshot(
@@ -679,26 +699,29 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         },
         (error) => console.warn(`Admin slots listener warning (${t.id}):`, error)
       );
-      const u2 = onSnapshot(
-        doc(db, 'tournaments', t.id, 'private', 'credentials'),
-        (snap) => {
-          if (snap.exists()) {
-            const c = snap.data() as TournamentCredentials;
-            setCredsByTournament((prev) => ({ ...prev, [t.id]: c }));
-            setRoomDrafts((prev) =>
-              prev[t.id] ? prev : { ...prev, [t.id]: { room: c.room, rpass: c.rpass } }
-            );
-          }
-        },
-        (error) => console.warn(`Admin credentials listener warning (${t.id}):`, error)
-      );
-      unsubs.push(u1, u2);
+      unsubs.push(u1);
+      if (canManageTours) {
+        const u2 = onSnapshot(
+          doc(db, 'tournaments', t.id, 'private', 'credentials'),
+          (snap) => {
+            if (snap.exists()) {
+              const c = snap.data() as TournamentCredentials;
+              setCredsByTournament((prev) => ({ ...prev, [t.id]: c }));
+              setRoomDrafts((prev) =>
+                prev[t.id] ? prev : { ...prev, [t.id]: { room: c.room, rpass: c.rpass } }
+              );
+            }
+          },
+          (error) => console.warn(`Admin credentials listener warning (${t.id}):`, error)
+        );
+        unsubs.push(u2);
+      }
     });
 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authorizedAdmin, tournaments]);
+  }, [authorizedAdmin, adminGrant, tournaments]);
 
   const handleGoogleSignIn = async () => {
     setAdminAuthError(null);
@@ -1481,13 +1504,13 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       perm: 'recordings_view',
     },
     { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
-    { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
+    { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments_view' },
     {
       id: 'results',
       label: 'Results',
       icon: <Award className="w-4 h-4 shrink-0" />,
       badge: completedTournaments.length,
-      perm: 'tournaments',
+      perm: 'tournaments_view',
     },
     {
       id: 'pay',
@@ -1504,16 +1527,26 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       perm: 'support',
     },
     { id: 'push', label: 'Push Alerts', icon: <Bell className="w-4 h-4 shrink-0" />, perm: 'notifications' },
-    { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'notifications' },
+    { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'announcements' },
     { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
     { id: 'rbac', label: 'Admin Roles', icon: <Shield className="w-4 h-4 shrink-0" />, perm: 'rbac' },
     { id: 'logs', label: 'Activity Logs', icon: <FileText className="w-4 h-4 shrink-0" />, perm: 'logs' },
-    { id: 'admob', label: 'Google AdMob', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'settings' },
+    { id: 'admob', label: 'Google AdMob', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'admob' },
     { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
   ];
 
-  const navItems = allNavItems.filter((item) => hasAdminPermission(adminGrant, item.perm));
-  const activeNavTitle = navItems.find((n) => n.id === atab)?.label || 'Dashboard';
+  const navItems = allNavItems.filter(
+    (item) => canAccessAdminTab(adminGrant, item.id) && hasAdminPermission(adminGrant, item.perm)
+  );
+  const canEditTournaments = hasAdminPermission(adminGrant, 'tournaments');
+  const activeNavTitle = navItems.find((n) => n.id === atab)?.label || 'Restricted Console';
+
+  useEffect(() => {
+    if (!authorizedAdmin || navItems.length === 0) return;
+    if (!canAccessAdminTab(adminGrant, atab) || !navItems.some((n) => n.id === atab)) {
+      setAtab(navItems[0].id);
+    }
+  }, [authorizedAdmin, adminGrant, atab, navItems]);
 
   return (
     <div className="min-h-screen bg-[#050914] text-[#e9eefb] relative z-10">
@@ -1610,13 +1643,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             );
           })}
 
-          <div className="pt-3 mt-3 border-t border-[#18274d] px-2.5 pb-1">
+          <div className="pt-3 mt-3 border-t border-[#18274d] px-2.5 pb-1 space-y-1">
             <p className="text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
               {ROLE_LABELS[actorMeta.role]}
             </p>
-            <p className="text-[11px] font-mono text-[#38bdf8] truncate mt-0.5">
+            <p className="text-[11px] font-mono text-[#38bdf8] truncate">
               {fbUser.email}
             </p>
+            {adminGrant?.restrictedViews?.length ? (
+              <p className="text-[10px] font-semibold text-amber-300">
+                Scoped Access · {adminGrant.restrictedViews.length} views restricted
+              </p>
+            ) : null}
           </div>
         </aside>
 
@@ -1639,8 +1677,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             ))}
           </div>
 
+          {navItems.length === 0 ? (
+            <div className="rounded-2xl border border-amber-500/35 bg-[#0b142b] p-6 text-center space-y-2">
+              <p className="text-base font-extrabold text-white">No Admin Views Permitted</p>
+              <p className="text-xs text-[#94a3b8]">
+                Your moderator role currently has all views restricted. Ask a Super Admin or the Owner to update your permissions.
+              </p>
+            </div>
+          ) : null}
+
           {/* DASHBOARD TAB */}
-        {atab === 'dash' && (
+        {atab === 'dash' && canAccessAdminTab(adminGrant, 'dash') && (
           <AdminDashboard
             pubSet={pubSet}
             players={players}
@@ -1651,18 +1698,29 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             withdrawals={withdrawals}
             coinTransactions={coinTransactions}
             loginLogs={loginLogs}
+            userSessions={userSessions}
+            screenRecordings={screenRecordings}
             pendingSupportCount={pendingSupportCount}
             totalRevenue={totalRevenue}
             coinsInCirc={coinsInCirc}
             totalSlotsBooked={totalSlotsBooked}
+            canLiveMetrics={hasAdminPermission(adminGrant, 'live_metrics')}
+            canAccessTab={(tab) => canAccessAdminTab(adminGrant, tab)}
             onPaymentAction={handlePaymentAction}
-            onNavigateTab={setAtab}
+            onNavigateTab={(tab) => {
+              if (canAccessAdminTab(adminGrant, tab)) setAtab(tab);
+            }}
           />
         )}
 
         {/* TOURNAMENTS TAB */}
-        {atab === 'tour' && (
+        {atab === 'tour' && canAccessAdminTab(adminGrant, 'tour') && (
           <main>
+            {!canEditTournaments ? (
+              <div className="mb-4 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs font-semibold text-sky-200">
+                Read-Only Tournament View: You can inspect active matches and participant rosters, while tournament creation, room credentials, and payouts require write permissions.
+              </div>
+            ) : (
             <form onSubmit={handleCreateTournament} className="ag-card max-w-[540px]">
               <h2 className="ag-h2">New tournament</h2>
               <input
@@ -1817,6 +1875,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                 Create tournament
               </button>
             </form>
+            )}
 
             <h2 className="ag-h2 mt-5">All tournaments</h2>
             <div className="ag-cols">
@@ -1869,102 +1928,104 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                         </p>
                       ) : null}
 
-                      <span className="ag-lbl">Room ID</span>
-                      <input
-                        className="ag-input font-mono"
-                        value={rDraft.room}
-                        onChange={(e) =>
-                          setRoomDrafts((prev) => ({
-                            ...prev,
-                            [t.id]: { ...rDraft, room: e.target.value },
-                          }))
-                        }
-                        placeholder="Enter Room ID"
-                      />
+                      {canEditTournaments ? (
+                        <>
+                          <span className="ag-lbl">Room ID</span>
+                          <input
+                            className="ag-input font-mono"
+                            value={rDraft.room}
+                            onChange={(e) =>
+                              setRoomDrafts((prev) => ({
+                                ...prev,
+                                [t.id]: { ...rDraft, room: e.target.value },
+                              }))
+                            }
+                            placeholder="Enter Room ID"
+                          />
 
-                      <span className="ag-lbl">Room password</span>
-                      <input
-                        className="ag-input font-mono"
-                        value={rDraft.rpass}
-                        onChange={(e) =>
-                          setRoomDrafts((prev) => ({
-                            ...prev,
-                            [t.id]: { ...rDraft, rpass: e.target.value },
-                          }))
-                        }
-                        placeholder="Enter Passkey"
-                      />
+                          <span className="ag-lbl">Room password</span>
+                          <input
+                            className="ag-input font-mono"
+                            value={rDraft.rpass}
+                            onChange={(e) =>
+                              setRoomDrafts((prev) => ({
+                                ...prev,
+                                [t.id]: { ...rDraft, rpass: e.target.value },
+                              }))
+                            }
+                            placeholder="Enter Passkey"
+                          />
 
-                      <div className="flex flex-wrap gap-2 mt-2.5">
-                        <button
-                          type="button"
-                          className="ag-btn sm"
-                          onClick={() => handlePublishRoom(t)}
-                        >
-                          Publish room
-                        </button>
-                        <button
-                          type="button"
-                          className="ag-btn sm ok"
-                          onClick={() => {
-                            setWinnerTarget(t);
-                            setWinnerEmailOrUid(slotsList[0]?.userId || '');
-                            setWinnerKills('0');
-                          }}
-                        >
-                          Pay winner
-                        </button>
-                        <button
-                          type="button"
-                          className="ag-btn sm ghost"
-                          onClick={() => {
-                            void sendTargetedNotification(
-                              {
-                                title: `${t.title} Update 🚨`,
-                                message: `${t.mode} (${t.time}) · Prize ${t.prize} 𝐀𝐆!\nOpen AG BATTLE & get ready for the match!`,
-                                category: 'tournament',
-                                targetType: 'all',
-                                url: '/?dest=contests',
-                              },
-                              actorMeta
-                            ).then((res) =>
-                              showToast(
-                                res.totalTargets
-                                  ? `Match alert sent (${res.sent ?? 0}/${res.totalTargets} device(s))`
-                                  : 'Match alert dispatched to players!'
-                              )
-                            );
-                          }}
-                        >
-                          <Send className="w-3 h-3" />
-                          Notify Players
-                        </button>
-                        {t.status !== 'cancelled' && t.status !== 'done' ? (
-                          <button
-                            type="button"
-                            className="ag-btn sm ghost"
-                            onClick={() => {
-                              setCancelTarget(t);
-                              setCancelReason('Cancelled by organizer');
-                            }}
-                          >
-                            <Ban className="w-3 h-3" />
-                            Cancel &amp; Refund
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="ag-btn sm bad"
-                          onClick={() => setDeleteTarget(t)}
-                        >
-                          Delete
-                        </button>
-                      </div>
+                          <div className="flex flex-wrap gap-2 mt-2.5">
+                            <button
+                              type="button"
+                              className="ag-btn sm"
+                              onClick={() => handlePublishRoom(t)}
+                            >
+                              Publish room
+                            </button>
+                            <button
+                              type="button"
+                              className="ag-btn sm ok"
+                              onClick={() => {
+                                setWinnerTarget(t);
+                                setWinnerEmailOrUid(slotsList[0]?.userId || '');
+                                setWinnerKills('0');
+                              }}
+                            >
+                              Pay winner
+                            </button>
+                            <button
+                              type="button"
+                              className="ag-btn sm ghost"
+                              onClick={() => {
+                                void sendTargetedNotification(
+                                  {
+                                    title: `${t.title} Update 🚨`,
+                                    message: `${t.mode} (${t.time}) · Prize ${t.prize} 𝐀𝐆!\nOpen AG BATTLE & get ready for the match!`,
+                                    category: 'tournament',
+                                    targetType: 'all',
+                                    url: '/?dest=contests',
+                                  },
+                                  actorMeta
+                                ).then((res) =>
+                                  showToast(
+                                    res.totalTargets
+                                      ? `Match alert sent (${res.sent ?? 0}/${res.totalTargets} device(s))`
+                                      : 'Match alert dispatched to players!'
+                                  )
+                                );
+                              }}
+                            >
+                              <Send className="w-3 h-3" />
+                              Notify Players
+                            </button>
+                            {t.status !== 'cancelled' && t.status !== 'done' ? (
+                              <button
+                                type="button"
+                                className="ag-btn sm ghost"
+                                onClick={() => {
+                                  setCancelTarget(t);
+                                  setCancelReason('Cancelled by organizer');
+                                }}
+                              >
+                                <Ban className="w-3 h-3" />
+                                Cancel &amp; Refund
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="ag-btn sm bad"
+                              onClick={() => setDeleteTarget(t)}
+                            >
+                              Delete
+                            </button>
+                          </div>
 
-                      <details className="mt-3">
-                        <summary className="cursor-pointer text-[11px] uppercase tracking-widest font-bold text-[#38bdf8]">
-                          Edit details
-                        </summary>
+                          <details className="mt-3">
+                            <summary className="cursor-pointer text-[11px] uppercase tracking-widest font-bold text-[#38bdf8]">
+                              Edit details
+                            </summary>
                         <div className="pt-2">
                           <span className="ag-lbl">Title</span>
                           <input
@@ -2206,6 +2267,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                           </button>
                         </div>
                       </details>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-[#7d8db0] mt-2">
+                          {t.map} · {t.time} · Prize Pool {t.prize} 𝐀𝐆
+                        </p>
+                      )}
 
                       <details className="mt-3">
                         <summary className="cursor-pointer text-[11px] uppercase tracking-widest font-bold text-[#38bdf8]">
@@ -2239,28 +2306,32 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                                   </td>
                                   <td className="py-1.5 px-1 font-mono">{s.ffuid}</td>
                                   <td className="py-1.5 px-1 text-right space-x-1">
-                                    {s.approvalStatus !== 'approved' ? (
-                                      <button
-                                        type="button"
-                                        className="ag-btn sm ok"
-                                        onClick={async () => {
-                                          await adminUpdateSlotApproval(t, s, 'approved', actorMeta);
-                                          showToast(`Approved slot #${s.slot} (${s.ign})`);
-                                        }}
-                                      >
-                                        Approve
-                                      </button>
+                                    {canEditTournaments ? (
+                                      <>
+                                        {s.approvalStatus !== 'approved' ? (
+                                          <button
+                                            type="button"
+                                            className="ag-btn sm ok"
+                                            onClick={async () => {
+                                              await adminUpdateSlotApproval(t, s, 'approved', actorMeta);
+                                              showToast(`Approved slot #${s.slot} (${s.ign})`);
+                                            }}
+                                          >
+                                            Approve
+                                          </button>
+                                        ) : null}
+                                        <button
+                                          type="button"
+                                          className="ag-btn sm bad"
+                                          onClick={async () => {
+                                            await adminUpdateSlotApproval(t, s, 'rejected', actorMeta);
+                                            showToast(`Rejected & refunded ${s.ign} (${s.feePaid} coins)`);
+                                          }}
+                                        >
+                                          Reject
+                                        </button>
+                                      </>
                                     ) : null}
-                                    <button
-                                      type="button"
-                                      className="ag-btn sm bad"
-                                      onClick={async () => {
-                                        await adminUpdateSlotApproval(t, s, 'rejected', actorMeta);
-                                        showToast(`Rejected & refunded ${s.ign} (${s.feePaid} coins)`);
-                                      }}
-                                    >
-                                      Reject
-                                    </button>
                                   </td>
                                 </tr>
                               ))
@@ -2283,7 +2354,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* COMPLETED TOURNAMENT RESULTS TAB */}
-        {atab === 'results' && (
+        {atab === 'results' && canAccessAdminTab(adminGrant, 'results') && (
           <main className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="ag-card">
@@ -2434,7 +2505,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* PAYMENTS & WITHDRAWALS TAB */}
-        {atab === 'pay' && (
+        {atab === 'pay' && canAccessAdminTab(adminGrant, 'pay') && (
           <main className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-2">
@@ -2684,7 +2755,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* COMPLETE USER MANAGEMENT TAB */}
-        {atab === 'users' && (
+        {atab === 'users' && canAccessAdminTab(adminGrant, 'users') && (
           <AdminUsersPanel
             players={players}
             joinedUserIds={joinedUserIds}
@@ -2699,7 +2770,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* REAL-TIME USER MONITORING & ACTIVITY TAB */}
-        {atab === 'monitor' && (
+        {atab === 'monitor' && canAccessAdminTab(adminGrant, 'monitor') && (
           <UserMonitoringView
             players={players}
             userSessions={userSessions}
@@ -2707,7 +2778,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             onInspectUser={(u) => setInspectedUserState({ uid: u.uid, tab: 'sessions' })}
             onRevokeSessions={handleRevokeSessions}
             onOpenCameraPreview={
-              hasAdminPermission(adminGrant, 'screen_share_view')
+              canAccessAdminTab(adminGrant, 'camera')
                 ? () => setAtab('camera')
                 : undefined
             }
@@ -2715,7 +2786,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* LOGIN & DEVICE ACTIVITY TAB */}
-        {atab === 'logins' && (
+        {atab === 'logins' && canAccessAdminTab(adminGrant, 'logins') && (
           <LoginActivityView
             loginLogs={loginLogs}
             onReconcileLoginCounts={() => reconcileUserLoginCounts(players, actorMeta)}
@@ -2724,7 +2795,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* VOLUNTARY LIVE CAMERA PREVIEW TAB */}
-        {atab === 'camera' && (
+        {atab === 'camera' && canAccessAdminTab(adminGrant, 'camera') && (
           <AdminCameraPreviewPanel
             fbUser={fbUser}
             players={players}
@@ -2734,7 +2805,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* USER MONITORING STORAGE TAB */}
-        {atab === 'recordings' && (
+        {atab === 'recordings' && canAccessAdminTab(adminGrant, 'recordings') && (
           <AdminScreenRecordingsPanel
             recordings={screenRecordings}
             players={players}
@@ -2747,7 +2818,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* COIN MANAGEMENT & LEDGER TAB */}
-        {atab === 'coins' && (
+        {atab === 'coins' && canAccessAdminTab(adminGrant, 'coins') && (
           <CoinLedgerView
             players={players}
             coinTransactions={coinTransactions}
@@ -2757,12 +2828,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* SUPPORT TICKETS & CHEAT REPORTS TAB */}
-        {atab === 'support' && (
+        {atab === 'support' && canAccessAdminTab(adminGrant, 'support') && (
           <SupportManagementView tickets={supportTickets} actor={actorMeta} showToast={showToast} />
         )}
 
         {/* TARGETED PUSH NOTIFICATIONS TAB */}
-        {atab === 'push' && (
+        {atab === 'push' && canAccessAdminTab(adminGrant, 'push') && (
           <NotificationsAdminView
             pubSet={pubSet}
             players={players}
@@ -2777,7 +2848,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* RBAC ADMIN ROLES TAB */}
-        {atab === 'rbac' && (
+        {atab === 'rbac' && canAccessAdminTab(adminGrant, 'rbac') && (
           <AdminRolesView
             admins={adminsList}
             players={players}
@@ -2788,10 +2859,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* IMMUTABLE ADMIN ACTIVITY LOGS TAB */}
-        {atab === 'logs' && <AdminActivityLogsView logs={adminLogs} showToast={showToast} />}
+        {atab === 'logs' && canAccessAdminTab(adminGrant, 'logs') && (
+          <AdminActivityLogsView logs={adminLogs} showToast={showToast} />
+        )}
 
         {/* ANNOUNCEMENTS TAB */}
-        {atab === 'ann' && (
+        {atab === 'ann' && canAccessAdminTab(adminGrant, 'ann') && (
           <main className="space-y-4">
             <form onSubmit={handleCreateAnnouncement} className="ag-card max-w-[600px]">
               <div className="flex items-center justify-between gap-2">
@@ -2871,7 +2944,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* BANNERS & TOURNAMENT IMAGES TAB */}
-        {atab === 'ban' && (
+        {atab === 'ban' && canAccessAdminTab(adminGrant, 'ban') && (
           <AdminBannerManager
             setDraft={setDraft}
             setSetDraft={setSetDraft}
@@ -2884,7 +2957,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* GOOGLE ADMOB ADVERTISING CONTROL TAB */}
-        {atab === 'admob' && (
+        {atab === 'admob' && canAccessAdminTab(adminGrant, 'admob') && (
           <main>
             <AdminAdMobPanel
               setDraft={setDraft}
@@ -2896,7 +2969,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         )}
 
         {/* SETTINGS / A-TO-Z CUSTOMIZER TAB */}
-        {atab === 'set' && (
+        {atab === 'set' && canAccessAdminTab(adminGrant, 'set') && (
           <main>
             <AdminCustomizer
               setDraft={setDraft}

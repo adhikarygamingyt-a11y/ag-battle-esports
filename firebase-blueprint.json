@@ -394,10 +394,11 @@
       "type": "object",
       "properties": {
         "email": { "type": "string", "minLength": 3, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
+        "role": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager", "junior_moderator"] },
         "displayName": { "type": "string", "maxLength": 80 },
         "active": { "type": "boolean" },
         "customPermissions": { "type": "array" },
+        "restrictedViews": { "type": "array" },
         "addedBy": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -639,7 +640,7 @@
         "details": { "type": "string", "minLength": 1, "maxLength": 600 },
         "adminId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "adminEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
-        "adminRole": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager"] },
+        "adminRole": { "type": "string", "enum": ["owner", "super_admin", "admin", "tournament_manager", "support_manager", "finance_manager", "junior_moderator"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["action", "category", "targetType", "targetId", "targetLabel", "details", "adminId", "adminEmail", "adminRole", "createdAt"]

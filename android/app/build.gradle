@@ -12,6 +12,11 @@ def hasReleaseSigning = agKeystoreFile != null && agKeystoreFile.exists() && agK
 android {
     namespace "com.agbattle.app"
     compileSdk rootProject.ext.compileSdkVersion
+    buildToolsVersion "35.0.0"
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
     defaultConfig {
         applicationId "com.agbattle.app"
         minSdkVersion rootProject.ext.minSdkVersion
