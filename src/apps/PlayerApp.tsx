@@ -10,6 +10,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -285,12 +286,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     };
   }, [pubSet.accentColor]);
 
-  // Listen to public settings
+  // Listen to public settings and reconcile against server to avoid stale offline maintenance cache
   useEffect(() => {
+    let cancelled = false;
+    const pubRef = doc(db, 'settings', 'public');
     const unsub = onSnapshot(
-      doc(db, 'settings', 'public'),
+      pubRef,
       (snap) => {
-        if (snap.exists()) {
+        if (!cancelled && snap.exists()) {
           setPubSet(resolvePublicSettings(snap.data() as PublicSettings));
         }
       },
@@ -298,7 +301,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         console.warn('Public settings listener:', err);
       }
     );
-    return () => unsub();
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      void getDocFromServer(pubRef)
+        .then((snap) => {
+          if (!cancelled && snap.exists()) {
+            setPubSet(resolvePublicSettings(snap.data() as PublicSettings));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
   const syncSignedInUser = useCallback(
@@ -2088,7 +2103,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           onLogout={handleLogout}
           onCheckStatus={async () => {
             try {
-              const snap = await getDoc(doc(db, 'settings', 'public'));
+              const pubRef = doc(db, 'settings', 'public');
+              const snap = await getDocFromServer(pubRef).catch(() => getDoc(pubRef));
               if (snap.exists()) {
                 const next = resolvePublicSettings(snap.data() as PublicSettings);
                 setPubSet(next);
