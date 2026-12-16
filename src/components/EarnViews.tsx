@@ -16,7 +16,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import { AgCoinIcon } from './AgCoinIcon';
 import { AdMobBannerSlot, AdMobNativeCard } from './AdMobPlacements';
@@ -127,6 +127,16 @@ export function EarnViews({
   const [adLoadingFormat, setAdLoadingFormat] = useState<'rewarded' | 'rewarded_interstitial' | null>(null);
   const [watchHistoryOpen, setWatchHistoryOpen] = useState(false);
   const [learnMoreOpen, setLearnMoreOpen] = useState(false);
+  const spinTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spinTimerRef.current !== null) {
+        window.clearTimeout(spinTimerRef.current);
+        spinTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleStartWatchAd = async (format: 'rewarded' | 'rewarded_interstitial' = 'rewarded') => {
     if (busyAction || adLoadingFormat) return;
@@ -264,7 +274,11 @@ export function EarnViews({
       const targetDeg = baseTurns + (360 - sliceCenter);
       setWheelRotation(targetDeg);
 
-      setTimeout(() => {
+      if (spinTimerRef.current !== null) {
+        window.clearTimeout(spinTimerRef.current);
+      }
+      spinTimerRef.current = window.setTimeout(() => {
+        spinTimerRef.current = null;
         setSpinning(false);
         setBusyAction(false);
         if (outcome.activatedDouble) {

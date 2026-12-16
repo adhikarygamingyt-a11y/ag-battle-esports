@@ -117,6 +117,87 @@ service cloud.firestore {
       ];
     }
 
+    function isValidPublicSettingsBranding(data) {
+      return (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 80))
+      && (!('accentColor' in data) || (data.accentColor is string && data.accentColor.size() <= 20))
+      && (!('upiLogoUrl' in data) || (data.upiLogoUrl is string && data.upiLogoUrl.size() <= 250000))
+      && (!('redeemLogoUrl' in data) || (data.redeemLogoUrl is string && data.redeemLogoUrl.size() <= 250000))
+      && (!('upiWithdrawTiers' in data) || (data.upiWithdrawTiers is string && data.upiWithdrawTiers.size() <= 240))
+      && (!('redeemWithdrawTiers' in data) || (data.redeemWithdrawTiers is string && data.redeemWithdrawTiers.size() <= 240))
+      && (!('upiPayoutEnabled' in data) || data.upiPayoutEnabled is bool)
+      && (!('redeemPayoutEnabled' in data) || data.redeemPayoutEnabled is bool)
+      && (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 5000))
+      && (!('supportEmail' in data) || (data.supportEmail is string && data.supportEmail.size() <= 120))
+      && (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 40))
+      && (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 300))
+      && (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 300))
+      && (!('whatsappUrl' in data) || (data.whatsappUrl is string && data.whatsappUrl.size() <= 300))
+      && (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 300))
+      && (!('telegramHandle' in data) || (data.telegramHandle is string && data.telegramHandle.size() <= 80))
+      && (!('telegramUrl' in data) || (data.telegramUrl is string && data.telegramUrl.size() <= 300));
+    }
+
+    function isValidPublicSettingsContent(data) {
+      return (!('contactText' in data) || (data.contactText is string && data.contactText.size() <= 15000))
+      && (!('aboutText' in data) || (data.aboutText is string && data.aboutText.size() <= 15000))
+      && (!('faqText' in data) || (data.faqText is string && data.faqText.size() <= 15000))
+      && (!('privacyText' in data) || (data.privacyText is string && data.privacyText.size() <= 15000))
+      && (!('termsText' in data) || (data.termsText is string && data.termsText.size() <= 15000))
+      && (!('promoTitle' in data) || (data.promoTitle is string && data.promoTitle.size() <= 100))
+      && (!('promoSubtitle' in data) || (data.promoSubtitle is string && data.promoSubtitle.size() <= 120))
+      && (!('playAdsEnabled' in data) || data.playAdsEnabled is bool)
+      && (!('customPlayAdTitle' in data) || (data.customPlayAdTitle is string && data.customPlayAdTitle.size() <= 80))
+      && (!('customPlayAdSubtitle' in data) || (data.customPlayAdSubtitle is string && data.customPlayAdSubtitle.size() <= 140))
+      && (!('customPlayAdUrl' in data) || (data.customPlayAdUrl is string && data.customPlayAdUrl.size() <= 300))
+      && (!('customPlayAdLogoUrl' in data) || (data.customPlayAdLogoUrl is string && data.customPlayAdLogoUrl.size() <= 250000))
+      && (!('earnEnabled' in data) || data.earnEnabled is bool)
+      && (!('dailyTasksEnabled' in data) || data.dailyTasksEnabled is bool)
+      && (!('spinEnabled' in data) || data.spinEnabled is bool)
+      && (!('watchAdsEnabled' in data) || data.watchAdsEnabled is bool)
+      && (!('leaderboardEnabled' in data) || data.leaderboardEnabled is bool)
+      && (!('referralEnabled' in data) || data.referralEnabled is bool)
+      && (!('rulesCardEnabled' in data) || data.rulesCardEnabled is bool)
+      && (!('myContestsEnabled' in data) || data.myContestsEnabled is bool)
+      && (!('spinSlicesCsv' in data) || (data.spinSlicesCsv is string && data.spinSlicesCsv.size() <= 120))
+      && (!('maintenanceMessage' in data) || (data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400))
+      && (!('promoBannerUrl' in data) || (data.promoBannerUrl is string && data.promoBannerUrl.size() <= 400000))
+      && (!('homeSectionTitle' in data) || (data.homeSectionTitle is string && data.homeSectionTitle.size() <= 60))
+      && (!('hiddenModesCsv' in data) || (data.hiddenModesCsv is string && data.hiddenModesCsv.size() <= 300))
+      && (!('quickTopupPresets' in data) || (data.quickTopupPresets is string && data.quickTopupPresets.size() <= 80))
+      && (!('withdrawNoticeText' in data) || (data.withdrawNoticeText is string && data.withdrawNoticeText.size() <= 600))
+      && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32))
+      && (!('minSupportedVersion' in data) || (data.minSupportedVersion is string && data.minSupportedVersion.size() <= 32))
+      && (!('updateNoticeText' in data) || (data.updateNoticeText is string && data.updateNoticeText.size() <= 300))
+      && (!('whatsappBannerUrl' in data) || (data.whatsappBannerUrl is string && data.whatsappBannerUrl.size() <= 500000))
+      && (!('whatsappBannerEnabled' in data) || data.whatsappBannerEnabled is bool)
+      && (!('instagramBannerUrl' in data) || (data.instagramBannerUrl is string && data.instagramBannerUrl.size() <= 500000))
+      && (!('instagramBannerEnabled' in data) || data.instagramBannerEnabled is bool)
+      && (!('youtubeBannerUrl' in data) || (data.youtubeBannerUrl is string && data.youtubeBannerUrl.size() <= 500000))
+      && (!('youtubeBannerEnabled' in data) || data.youtubeBannerEnabled is bool);
+    }
+
+    function isValidPublicSettingsAdMob(data) {
+      return (!('admobEnabled' in data) || data.admobEnabled is bool)
+      && (!('admobTestMode' in data) || data.admobTestMode is bool)
+      && (!('admobAppId' in data) || (data.admobAppId is string && data.admobAppId.size() <= 80))
+      && (!('admobBannerEnabled' in data) || data.admobBannerEnabled is bool)
+      && (!('admobInterstitialEnabled' in data) || data.admobInterstitialEnabled is bool)
+      && (!('admobRewardedEnabled' in data) || data.admobRewardedEnabled is bool)
+      && (!('admobRewardedInterstitialEnabled' in data) || data.admobRewardedInterstitialEnabled is bool)
+      && (!('admobNativeEnabled' in data) || data.admobNativeEnabled is bool)
+      && (!('admobAppPromoEnabled' in data) || data.admobAppPromoEnabled is bool)
+      && (!('admobBannerUnitId' in data) || (data.admobBannerUnitId is string && data.admobBannerUnitId.size() <= 80))
+      && (!('admobInterstitialUnitId' in data) || (data.admobInterstitialUnitId is string && data.admobInterstitialUnitId.size() <= 80))
+      && (!('admobRewardedUnitId' in data) || (data.admobRewardedUnitId is string && data.admobRewardedUnitId.size() <= 80))
+      && (!('admobRewardedInterstitialUnitId' in data) || (data.admobRewardedInterstitialUnitId is string && data.admobRewardedInterstitialUnitId.size() <= 80))
+      && (!('admobNativeUnitId' in data) || (data.admobNativeUnitId is string && data.admobNativeUnitId.size() <= 80))
+      && (!('admobAppPromoUnitId' in data) || (data.admobAppPromoUnitId is string && data.admobAppPromoUnitId.size() <= 80))
+      && (!('admobInterstitialFrequency' in data) || (data.admobInterstitialFrequency is number && data.admobInterstitialFrequency >= 1 && data.admobInterstitialFrequency <= 20))
+      && (!('admobBannerPositionsCsv' in data) || (data.admobBannerPositionsCsv is string && data.admobBannerPositionsCsv.size() <= 200))
+      && (!('admobRewardedCoins' in data) || (data.admobRewardedCoins is number && data.admobRewardedCoins >= 0 && data.admobRewardedCoins <= 500))
+      && (!('admobRewardedInterstitialCoins' in data) || (data.admobRewardedInterstitialCoins is number && data.admobRewardedInterstitialCoins >= 0 && data.admobRewardedInterstitialCoins <= 500));
+    }
+
     function isValidPublicSettings(data) {
       return data.keys().hasAll([
         'appName', 'coinRate', 'minTopup', 'refUser', 'refRef',
@@ -171,12 +252,9 @@ service cloud.firestore {
       && (!('spinsDailyLimit' in data) || (data.spinsDailyLimit is number && data.spinsDailyLimit >= 1 && data.spinsDailyLimit <= 50))
       && (!('adDurationSeconds' in data) || (data.adDurationSeconds is number && data.adDurationSeconds >= 3 && data.adDurationSeconds <= 30))
       && (!('adminIdleTimeoutMinutes' in data) || (data.adminIdleTimeoutMinutes is number && data.adminIdleTimeoutMinutes >= 5 && data.adminIdleTimeoutMinutes <= 240))
-      && (!('admobEnabled' in data) || data.admobEnabled is bool)
-      && (!('admobTestMode' in data) || data.admobTestMode is bool)
-      && (!('admobAppId' in data) || (data.admobAppId is string && data.admobAppId.size() <= 80))
-      && (!('admobInterstitialFrequency' in data) || (data.admobInterstitialFrequency is number && data.admobInterstitialFrequency >= 1 && data.admobInterstitialFrequency <= 20))
-      && (!('admobRewardedCoins' in data) || (data.admobRewardedCoins is number && data.admobRewardedCoins >= 0 && data.admobRewardedCoins <= 500))
-      && (!('admobRewardedInterstitialCoins' in data) || (data.admobRewardedInterstitialCoins is number && data.admobRewardedInterstitialCoins >= 0 && data.admobRewardedInterstitialCoins <= 500))
+      && isValidPublicSettingsBranding(data)
+      && isValidPublicSettingsContent(data)
+      && isValidPublicSettingsAdMob(data)
       && data.updatedAt == request.time;
     }
 
@@ -197,6 +275,58 @@ service cloud.firestore {
       && (!('card_image_url' in data) || (data.card_image_url is string && data.card_image_url.size() <= 500000))
       && (!('match_banner_url' in data) || (data.match_banner_url is string && data.match_banner_url.size() <= 500000))
       && data.updatedAt == request.time;
+    }
+
+    function isValidUserModAndTelemetryFields(data) {
+      return (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 40))
+      && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 40))
+      && (!('mobile' in data) || (data.mobile is string && data.mobile.size() <= 20))
+      && (!('registeredPhone' in data) || (data.registeredPhone is string && data.registeredPhone.size() <= 20))
+      && (!('banReason' in data) || (data.banReason is string && data.banReason.size() <= 300))
+      && (!('banUntilMs' in data) || (data.banUntilMs is number && data.banUntilMs >= 0 && data.banUntilMs <= 9999999999999))
+      && (!('bannedBy' in data) || (data.bannedBy is string && data.bannedBy.size() <= 120))
+      && (!('sessionRevokedAtMs' in data) || (data.sessionRevokedAtMs is number && data.sessionRevokedAtMs >= 0 && data.sessionRevokedAtMs <= 9999999999999))
+      && (!('forcePasswordReset' in data) || data.forcePasswordReset is bool)
+      && (!('passwordResetRequestedAtMs' in data) || (data.passwordResetRequestedAtMs is number && data.passwordResetRequestedAtMs >= 0 && data.passwordResetRequestedAtMs <= 9999999999999))
+      && (!('deactivatedAtMs' in data) || (data.deactivatedAtMs is number && data.deactivatedAtMs >= 0 && data.deactivatedAtMs <= 9999999999999))
+      && (!('deletedAtMs' in data) || (data.deletedAtMs is number && data.deletedAtMs >= 0 && data.deletedAtMs <= 9999999999999))
+      && (!('lastLoginAtMs' in data) || (data.lastLoginAtMs is number && data.lastLoginAtMs >= 0 && data.lastLoginAtMs <= 9999999999999))
+      && (!('lastLogoutAtMs' in data) || (data.lastLogoutAtMs is number && data.lastLogoutAtMs >= 0 && data.lastLogoutAtMs <= 9999999999999))
+      && (!('lastSeenMs' in data) || (data.lastSeenMs is number && data.lastSeenMs >= 0 && data.lastSeenMs <= 9999999999999))
+      && (!('lastActiveAtMs' in data) || (data.lastActiveAtMs is number && data.lastActiveAtMs >= 0 && data.lastActiveAtMs <= 9999999999999))
+      && (!('currentSessionId' in data) || (data.currentSessionId is string && data.currentSessionId.size() <= 128))
+      && (!('currentSessionStartMs' in data) || (data.currentSessionStartMs is number && data.currentSessionStartMs >= 0 && data.currentSessionStartMs <= 9999999999999))
+      && (!('deviceType' in data) || (data.deviceType is string && data.deviceType.size() <= 40))
+      && (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 60))
+      && (!('osName' in data) || (data.osName is string && data.osName.size() <= 40))
+      && (!('browserName' in data) || (data.browserName is string && data.browserName.size() <= 40))
+      && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 32))
+      && (!('approxRegion' in data) || (data.approxRegion is string && data.approxRegion.size() <= 80))
+      && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+      && (!('geoCountry' in data) || (data.geoCountry is string && data.geoCountry.size() <= 80))
+      && (!('geoState' in data) || (data.geoState is string && data.geoState.size() <= 80))
+      && (!('geoCity' in data) || (data.geoCity is string && data.geoCity.size() <= 80))
+      && (!('isp' in data) || (data.isp is string && data.isp.size() <= 120))
+      && (!('deviceSignature' in data) || (data.deviceSignature is string && data.deviceSignature.size() <= 80))
+      && (!('suspiciousFlag' in data) || data.suspiciousFlag is bool)
+      && (!('suspiciousReason' in data) || (data.suspiciousReason is string && data.suspiciousReason.size() <= 240));
+    }
+
+    function isValidUserRewardAndMediaFields(data) {
+      return (!('cameraConsentPurpose' in data) || (data.cameraConsentPurpose is string && data.cameraConsentPurpose.size() <= 100))
+      && (!('cameraLastActiveAtMs' in data) || (data.cameraLastActiveAtMs is number && data.cameraLastActiveAtMs >= 0 && data.cameraLastActiveAtMs <= 9999999999999))
+      && (!('cameraLastConnectedAtMs' in data) || (data.cameraLastConnectedAtMs is number && data.cameraLastConnectedAtMs >= 0 && data.cameraLastConnectedAtMs <= 9999999999999))
+      && (!('importanceNotice' in data) || data.importanceNotice is bool)
+      && (!('lastDailyLoginDate' in data) || (data.lastDailyLoginDate is string && data.lastDailyLoginDate.size() <= 16))
+      && (!('lastCheckInDate' in data) || (data.lastCheckInDate is string && data.lastCheckInDate.size() <= 16))
+      && (!('lastSpinDate' in data) || (data.lastSpinDate is string && data.lastSpinDate.size() <= 16))
+      && (!('spinDoubleActive' in data) || data.spinDoubleActive is bool)
+      && (!('lastAdDate' in data) || (data.lastAdDate is string && data.lastAdDate.size() <= 16))
+      && (!('adsBonusClaimDate' in data) || (data.adsBonusClaimDate is string && data.adsBonusClaimDate.size() <= 16))
+      && (!('joinTaskClaimDate' in data) || (data.joinTaskClaimDate is string && data.joinTaskClaimDate.size() <= 16))
+      && (!('playTaskClaimDate' in data) || (data.playTaskClaimDate is string && data.playTaskClaimDate.size() <= 16))
+      && (!('watchCoinsExpiresMs' in data) || (data.watchCoinsExpiresMs is number && data.watchCoinsExpiresMs >= 0 && data.watchCoinsExpiresMs <= 9999999999999))
+      && (!('lastLoginEventId' in data) || (data.lastLoginEventId is string && data.lastLoginEventId.size() <= 128));
     }
 
     function isValidUserOptionalFields(data) {
@@ -229,7 +359,9 @@ service cloud.firestore {
       && (!('coinClaimedAtMs' in data) || (data.coinClaimedAtMs is number && data.coinClaimedAtMs >= 0))
       && (!('coinExpiresAtMs' in data) || (data.coinExpiresAtMs is number && data.coinExpiresAtMs >= 0))
       && (!('lastRewardLogId' in data) || (data.lastRewardLogId is string && data.lastRewardLogId.size() <= 128))
-      && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128));
+      && (!('lastWithdrawalId' in data) || (data.lastWithdrawalId is string && data.lastWithdrawalId.size() <= 128))
+      && isValidUserModAndTelemetryFields(data)
+      && isValidUserRewardAndMediaFields(data);
     }
 
     function isValidUserCreate(data, userId) {

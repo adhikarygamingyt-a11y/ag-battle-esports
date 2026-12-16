@@ -531,7 +531,9 @@ function recordAdMobMetric(params: {
   }
   metrics.updatedAtMs = Date.now();
   ensureDataDir();
-  fs.writeFileSync(ADMOB_METRICS_FILE, JSON.stringify(metrics, null, 2), { mode: 0o600 });
+  const tmpMetrics = `${ADMOB_METRICS_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmpMetrics, JSON.stringify(metrics, null, 2), { mode: 0o600 });
+  fs.renameSync(tmpMetrics, ADMOB_METRICS_FILE);
 }
 
 async function getAdMobGoogleVerifierKeys(): Promise<Map<string, string>> {
@@ -3447,13 +3449,45 @@ async function startServer(): Promise<void> {
     return `dev-${SERVER_BOOT_MS}`;
   };
 
+  const DEFAULT_LIVE_ORIGIN =
+    'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+
+  const resolveSafeLiveOrigin = (req: Request): string => {
+    const rawProto = String(req.get('x-forwarded-proto') || req.protocol || 'https')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const safeProto = rawProto === 'http' || rawProto === 'https' ? rawProto : 'https';
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '')
+      .split(',')[0]
+      .trim();
+    if (/^[a-zA-Z0-9.-]{1,253}(:[0-9]{1,5})?$/.test(rawHost) && !rawHost.startsWith('.')) {
+      try {
+        const parsed = new URL(`${safeProto}://${rawHost}`);
+        if (parsed.origin && parsed.host === rawHost) {
+          return parsed.origin;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    const envAppUrl = (process.env.APP_URL || '').trim();
+    if (envAppUrl) {
+      try {
+        const parsedEnv = new URL(envAppUrl);
+        if (parsedEnv.protocol === 'https:' || parsedEnv.protocol === 'http:') {
+          return parsedEnv.origin;
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return DEFAULT_LIVE_ORIGIN;
+  };
+
   app.get('/api/app/version', (req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('x-forwarded-host') || req.get('host') || '';
-    const liveOrigin = host
-      ? `${proto}://${host}`
-      : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    const liveOrigin = resolveSafeLiveOrigin(req);
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
@@ -3467,9 +3501,7 @@ async function startServer(): Promise<void> {
 
   app.get(['/capacitor.config.json', '/api/app/capacitor-config.json'], (req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('x-forwarded-host') || req.get('host') || '';
-    const liveOrigin = host ? `${proto}://${host}` : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    const liveOrigin = resolveSafeLiveOrigin(req);
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -3517,9 +3549,7 @@ async function startServer(): Promise<void> {
 
   app.get(['/config.xml', '/api/app/cordova-config.xml'], (req: Request, res: Response) => {
     const cfg = readStoredApkConfig();
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('x-forwarded-host') || req.get('host') || '';
-    const liveOrigin = host ? `${proto}://${host}` : 'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+    const liveOrigin = resolveSafeLiveOrigin(req);
     const escXml = (v: string) =>
       v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
     const pkgId = escXml(cfg.packageName || 'com.agbattle.app');
@@ -3887,6 +3917,72 @@ async function startServer(): Promise<void> {
   });
 
   // Google AdMob Server-Side Verification (SSV), Anti-Replay Reward Validation & Reporting
+  interface PublicAdMobRewardCaps {
+    rewardedCoins: number;
+    rewardedInterstitialCoins: number;
+    dailyLimit: number;
+  }
+
+  let publicAdMobCapsCache: { fetchedAtMs: number; caps: PublicAdMobRewardCaps } | null = null;
+
+  const readFirestoreNumberField = (
+    fields: Record<string, Record<string, unknown>> | undefined,
+    key: string,
+    fallback: number,
+    min: number,
+    max: number
+  ): number => {
+    const raw = fields?.[key];
+    if (!raw || typeof raw !== 'object') return fallback;
+    const n = Number(
+      (raw as { integerValue?: string; doubleValue?: number }).integerValue ??
+        (raw as { doubleValue?: number }).doubleValue
+    );
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.floor(n)));
+  };
+
+  const getPublicAdMobRewardCaps = async (): Promise<PublicAdMobRewardCaps> => {
+    const now = Date.now();
+    if (publicAdMobCapsCache && now - publicAdMobCapsCache.fetchedAtMs < 60_000) {
+      return publicAdMobCapsCache.caps;
+    }
+    const defaults: PublicAdMobRewardCaps = {
+      rewardedCoins: 10,
+      rewardedInterstitialCoins: 15,
+      dailyLimit: 6,
+    };
+    try {
+      const resp = await fetch(`${getFirestoreRestDocsBase()}/settings/public`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      if (!resp.ok) return publicAdMobCapsCache?.caps || defaults;
+      const docJson = (await resp.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      const watchAdFallback = readFirestoreNumberField(f, 'watchAdCoins', 10, 0, 500);
+      const caps: PublicAdMobRewardCaps = {
+        rewardedCoins: readFirestoreNumberField(f, 'admobRewardedCoins', watchAdFallback, 0, 500),
+        rewardedInterstitialCoins: readFirestoreNumberField(
+          f,
+          'admobRewardedInterstitialCoins',
+          15,
+          0,
+          500
+        ),
+        dailyLimit: readFirestoreNumberField(f, 'watchAdsDailyLimit', 6, 1, 50),
+      };
+      publicAdMobCapsCache = { fetchedAtMs: now, caps };
+      return caps;
+    } catch {
+      return publicAdMobCapsCache?.caps || defaults;
+    }
+  };
+
+  const MIN_AD_WATCH_MS = 3_000;
+
   app.post('/api/admob/reward/session', async (req: Request, res: Response) => {
     const authResult = await verifyFirebaseUser(req);
     if (!authResult) {
@@ -3897,14 +3993,29 @@ async function startServer(): Promise<void> {
     const body = (req.body || {}) as { format?: unknown; expectedCoins?: unknown };
     const format =
       body.format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'rewarded';
-    const expectedCoins = Math.max(0, Math.min(500, Math.floor(Number(body.expectedCoins) || 10)));
     const uid = authResult.decoded.uid;
+
+    const caps = await getPublicAdMobRewardCaps();
+    const serverAllowedCoins =
+      format === 'rewarded_interstitial' ? caps.rewardedInterstitialCoins : caps.rewardedCoins;
+    const requestedCoins =
+      typeof body.expectedCoins === 'number' && Number.isFinite(body.expectedCoins)
+        ? Math.max(0, Math.min(500, Math.floor(body.expectedCoins)))
+        : serverAllowedCoins;
+    const expectedCoins = Math.min(requestedCoins, serverAllowedCoins);
 
     const state = readAdMobState();
     const now = Date.now();
+    const dayKey = new Date().toISOString().slice(0, 10);
     const cooldown = state.userCooldowns[uid];
     if (cooldown && now - cooldown.lastRewardedAtMs < 8_000) {
       res.status(429).json({ error: 'Please wait a few seconds before watching another rewarded ad.' });
+      return;
+    }
+    if (cooldown && cooldown.dayKey === dayKey && cooldown.claimsToday >= caps.dailyLimit) {
+      res.status(429).json({
+        error: `Daily limit of ${caps.dailyLimit} rewarded ads reached. Come back tomorrow!`,
+      });
       return;
     }
 
@@ -4014,6 +4125,7 @@ async function startServer(): Promise<void> {
     const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
     const signature = typeof body.signature === 'string' ? body.signature.trim() : '';
     const nativeRewarded = Boolean(body.nativeRewarded);
+    const isNativeAndroid = Boolean(body.isNativeAndroid);
     const uid = authResult.decoded.uid;
 
     if (!nonce || !signature) {
@@ -4026,6 +4138,10 @@ async function startServer(): Promise<void> {
     const now = Date.now();
     if (!session || session.uid !== uid) {
       res.status(403).json({ error: 'Invalid reward verification session.' });
+      return;
+    }
+    if (body.format !== undefined && body.format !== session.format) {
+      res.status(400).json({ error: 'Ad format mismatch for reward session.' });
       return;
     }
     if (session.consumed) {
@@ -4045,21 +4161,44 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    const caps = await getPublicAdMobRewardCaps();
+    const dayKey = new Date().toISOString().slice(0, 10);
     const cooldown = state.userCooldowns[uid];
     if (cooldown && now - cooldown.lastRewardedAtMs < 8_000) {
       res.status(429).json({ error: 'Reward verification cooldown active. Please wait a moment.' });
       return;
     }
-
-    if (!session.ssvVerified && !nativeRewarded) {
-      res.status(400).json({ error: 'Ad completion could not be verified. Open AG BATTLE Android app to watch Google AdMob rewarded ads.' });
+    const prevClaimsToday = cooldown && cooldown.dayKey === dayKey ? cooldown.claimsToday : 0;
+    if (prevClaimsToday >= caps.dailyLimit) {
+      res.status(429).json({
+        error: `Daily limit of ${caps.dailyLimit} rewarded ads reached. Come back tomorrow!`,
+      });
       return;
+    }
+
+    const requireSsvOnly = process.env.ADMOB_REQUIRE_SSV === 'true';
+    if (!session.ssvVerified) {
+      if (requireSsvOnly) {
+        res.status(403).json({ error: 'Google AdMob SSV verification callback required.' });
+        return;
+      }
+      if (!nativeRewarded || !isNativeAndroid) {
+        res.status(400).json({
+          error:
+            'Ad completion could not be verified. Open AG BATTLE Android app to watch Google AdMob rewarded ads.',
+        });
+        return;
+      }
+      if (now - session.createdAtMs < MIN_AD_WATCH_MS) {
+        res.status(400).json({
+          error: 'Please watch the complete rewarded video before claiming AG Coins.',
+        });
+        return;
+      }
     }
 
     session.consumed = true;
     session.consumedAtMs = now;
-    const dayKey = new Date().toISOString().slice(0, 10);
-    const prevClaimsToday = cooldown && cooldown.dayKey === dayKey ? cooldown.claimsToday : 0;
     state.userCooldowns[uid] = {
       lastRewardedAtMs: now,
       dayKey,

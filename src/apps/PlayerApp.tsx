@@ -12,6 +12,7 @@ import {
   getDoc,
   limit,
   onSnapshot,
+  orderBy,
   query,
   where,
 } from 'firebase/firestore';
@@ -565,7 +566,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const unsubTournaments = onSnapshot(
       query(
         collection(db, 'tournaments'),
-        where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled'])
+        where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled']),
+        limit(100)
       ),
       (snap) => {
         const list = snap.docs
@@ -580,7 +582,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubPayments = onSnapshot(
-      query(collection(db, 'payments'), where('userId', '==', fbUser.uid)),
+      query(collection(db, 'payments'), where('userId', '==', fbUser.uid), limit(50)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequest, 'id'>) }))
@@ -591,7 +593,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubClaims = onSnapshot(
-      query(collection(db, 'referralClaims'), where('ownerUid', '==', fbUser.uid)),
+      query(collection(db, 'referralClaims'), where('ownerUid', '==', fbUser.uid), limit(100)),
       (snap) => {
         setReferralClaims(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralClaim, 'id'>) }))
@@ -601,7 +603,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubRewardLogs = onSnapshot(
-      query(collection(db, 'users', fbUser.uid, 'rewardLogs'), where('userId', '==', fbUser.uid)),
+      query(collection(db, 'users', fbUser.uid, 'rewardLogs'), where('userId', '==', fbUser.uid), limit(100)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<RewardLog, 'id'>) }))
@@ -612,7 +614,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubLeaderboard = onSnapshot(
-      query(collection(db, 'leaderboard'), where('rewardsEarned', '>=', 0)),
+      query(
+        collection(db, 'leaderboard'),
+        where('rewardsEarned', '>=', 0),
+        orderBy('rewardsEarned', 'desc'),
+        limit(100)
+      ),
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as LeaderboardEntry)
@@ -629,7 +636,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubWithdrawals = onSnapshot(
-      query(collection(db, 'withdrawals'), where('userId', '==', fbUser.uid)),
+      query(collection(db, 'withdrawals'), where('userId', '==', fbUser.uid), limit(50)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
@@ -640,7 +647,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubAnnouncements = onSnapshot(
-      query(collection(db, 'announcements'), where('active', '==', true)),
+      query(collection(db, 'announcements'), where('active', '==', true), limit(50)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }))
@@ -651,7 +658,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubSharedNotifs = onSnapshot(
-      query(collection(db, 'notifications'), where('targetType', 'in', ['all', 'group'])),
+      query(collection(db, 'notifications'), where('targetType', 'in', ['all', 'group']), limit(100)),
       (snap) => {
         setSharedNotifications(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
@@ -661,7 +668,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubPersonalNotifs = onSnapshot(
-      query(collection(db, 'notifications'), where('targetUserId', '==', fbUser.uid)),
+      query(collection(db, 'notifications'), where('targetUserId', '==', fbUser.uid), limit(50)),
       (snap) => {
         setPersonalNotifications(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
@@ -671,7 +678,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     );
 
     const unsubSupportTickets = onSnapshot(
-      query(collection(db, 'supportTickets'), where('userId', '==', fbUser.uid)),
+      query(collection(db, 'supportTickets'), where('userId', '==', fbUser.uid), limit(50)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }))

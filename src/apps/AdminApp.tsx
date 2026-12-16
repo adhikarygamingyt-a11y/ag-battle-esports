@@ -461,7 +461,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubUsers = canUsers
       ? onSnapshot(
-          collection(db, 'users'),
+          query(collection(db, 'users'), limit(500)),
           (snap) => {
             const list = snap.docs
               .map((d) => sanitizeUserForAdmin(d.data() as UserProfile))
@@ -474,7 +474,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubPayments = canFinance
       ? onSnapshot(
-          query(collection(db, 'payments'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'payments'), orderBy('createdAt', 'desc'), limit(300)),
           (snap) => {
             setPayments(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentRequest, 'id'>) }))
@@ -486,7 +486,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubWithdrawals = canFinance
       ? onSnapshot(
-          query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc'), limit(300)),
           (snap) => {
             setWithdrawals(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) }))
@@ -499,7 +499,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubAnnouncements =
       canAnnouncements || canNotifs
         ? onSnapshot(
-            query(collection(db, 'announcements'), orderBy('createdAt', 'desc')),
+            query(collection(db, 'announcements'), orderBy('createdAt', 'desc'), limit(100)),
             (snap) => {
               setAnnouncements(
                 snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AnnouncementItem, 'id'>) }))
@@ -514,7 +514,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         ? onSnapshot(
             query(
               collection(db, 'tournaments'),
-              where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled'])
+              where('status', 'in', ['upcoming', 'open', 'ongoing', 'closed', 'done', 'cancelled']),
+              limit(150)
             ),
             (snap) => {
               const list = snap.docs
@@ -531,7 +532,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubLoginLogs = canLogins
       ? onSnapshot(
-          query(collection(db, 'loginLogs'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'loginLogs'), orderBy('createdAt', 'desc'), limit(300)),
           (snap) => {
             setLoginLogs(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LoginActivityLog, 'id'>) }))
@@ -544,7 +545,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubCoinTxs =
       canCoins || canUsers
         ? onSnapshot(
-            query(collection(db, 'coinTransactions'), orderBy('createdAt', 'desc')),
+            query(collection(db, 'coinTransactions'), orderBy('createdAt', 'desc'), limit(300)),
             (snap) => {
               setCoinTransactions(
                 snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CoinTransaction, 'id'>) }))
@@ -556,7 +557,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubBanLogs = canUsers
       ? onSnapshot(
-          query(collection(db, 'banLogs'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'banLogs'), orderBy('createdAt', 'desc'), limit(250)),
           (snap) => {
             setBanLogs(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BanHistoryLog, 'id'>) }))
@@ -569,7 +570,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubTickets =
       canSupport || canUsers
         ? onSnapshot(
-            query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc')),
+            query(collection(db, 'supportTickets'), orderBy('createdAt', 'desc'), limit(250)),
             (snap) => {
               setSupportTickets(
                 snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportTicket, 'id'>) }))
@@ -581,7 +582,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubNotifs = canNotifs
       ? onSnapshot(
-          query(collection(db, 'notifications'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(200)),
           (snap) => {
             setNotifications(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }))
@@ -593,7 +594,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubAdminLogs = canLogs
       ? onSnapshot(
-          query(collection(db, 'adminLogs'), orderBy('createdAt', 'desc')),
+          query(collection(db, 'adminLogs'), orderBy('createdAt', 'desc'), limit(300)),
           (snap) => {
             setAdminLogs(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminActivityLog, 'id'>) }))
@@ -605,7 +606,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
     const unsubAdmins = canRbac
       ? onSnapshot(
-          collection(db, 'admins'),
+          query(collection(db, 'admins'), limit(100)),
           (snap) => {
             setAdminsList(
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminGrant, 'id'>) }))
@@ -618,7 +619,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubSessions =
       canSessions || canUsers
         ? onSnapshot(
-            query(collection(db, 'userSessions'), orderBy('startedAtMs', 'desc')),
+            query(collection(db, 'userSessions'), orderBy('startedAtMs', 'desc'), limit(300)),
             (snap) => {
               setUserSessions(
                 snap.docs.map((d) => ({
@@ -634,7 +635,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const unsubUserActivity =
       canSessions || canUsers
         ? onSnapshot(
-            query(collection(db, 'userActivityLogs'), orderBy('timestampMs', 'desc')),
+            query(collection(db, 'userActivityLogs'), orderBy('timestampMs', 'desc'), limit(300)),
             (snap) => {
               setUserActivityLogs(
                 snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserActivityEvent, 'id'>) }))
@@ -689,7 +690,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       const u1 = onSnapshot(
         query(
           collection(db, 'tournaments', t.id, 'slots'),
-          where('tournamentId', '==', t.id)
+          where('tournamentId', '==', t.id),
+          limit(100)
         ),
         (snap) => {
           const list = snap.docs
@@ -1342,6 +1344,114 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     return players.find((p) => p.uid === inspectedUserState.uid) || null;
   }, [inspectedUserState, players]);
 
+  const totalRevenue = useMemo(
+    () => payments.filter((p) => p.status === 'approved').reduce((sum, p) => sum + p.amount, 0),
+    [payments]
+  );
+  const coinsInCirc = useMemo(
+    () => nonAdminPlayers.reduce((sum, p) => sum + p.coins, 0),
+    [nonAdminPlayers]
+  );
+  const totalSlotsBooked = useMemo(
+    () => tournaments.reduce((sum, t) => sum + t.filledSlots, 0),
+    [tournaments]
+  );
+
+  const pendingTotalCount = pendingPayments.length + pendingWithdrawals.length;
+  const activeCameraUsersCount = useMemo(
+    () =>
+      nonAdminPlayers.filter(
+        (p) => p.cameraSessionActive && p.cameraSharingStatus === 'Sharing Active'
+      ).length,
+    [nonAdminPlayers]
+  );
+
+  const activeRecordingsCount = useMemo(
+    () => screenRecordings.filter((r) => r.status === 'Recording').length,
+    [screenRecordings]
+  );
+
+  const navItems = useMemo(() => {
+    const allNavItems: {
+      id: AdminTab;
+      label: string;
+      icon: React.ReactNode;
+      badge?: number;
+      perm: Parameters<typeof hasAdminPermission>[1];
+    }[] = [
+      { id: 'dash', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" />, perm: 'dashboard' },
+      { id: 'users', label: 'User Management', icon: <Users className="w-4 h-4 shrink-0" />, perm: 'users_view' },
+      { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'sessions_view' },
+      { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'logins_view' },
+      {
+        id: 'camera',
+        label: 'Camera & Screen',
+        icon: <Camera className="w-4 h-4 shrink-0" />,
+        badge: activeCameraUsersCount,
+        perm: 'screen_share_view',
+      },
+      {
+        id: 'recordings',
+        label: 'User Monitoring Storage',
+        icon: <Film className="w-4 h-4 shrink-0" />,
+        badge: activeRecordingsCount || screenRecordings.length,
+        perm: 'recordings_view',
+      },
+      { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
+      { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments_view' },
+      {
+        id: 'results',
+        label: 'Results',
+        icon: <Award className="w-4 h-4 shrink-0" />,
+        badge: completedTournaments.length,
+        perm: 'tournaments_view',
+      },
+      {
+        id: 'pay',
+        label: 'Payments',
+        icon: <CreditCard className="w-4 h-4 shrink-0" />,
+        badge: pendingTotalCount,
+        perm: 'finance',
+      },
+      {
+        id: 'support',
+        label: 'Support & Reports',
+        icon: <Headphones className="w-4 h-4 shrink-0" />,
+        badge: pendingSupportCount,
+        perm: 'support',
+      },
+      { id: 'push', label: 'Push Alerts', icon: <Bell className="w-4 h-4 shrink-0" />, perm: 'notifications' },
+      { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'announcements' },
+      { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
+      { id: 'rbac', label: 'Admin Roles', icon: <Shield className="w-4 h-4 shrink-0" />, perm: 'rbac' },
+      { id: 'logs', label: 'Activity Logs', icon: <FileText className="w-4 h-4 shrink-0" />, perm: 'logs' },
+      { id: 'admob', label: 'Google AdMob', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'admob' },
+      { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
+    ];
+
+    return allNavItems.filter(
+      (item) => canAccessAdminTab(adminGrant, item.id) && hasAdminPermission(adminGrant, item.perm)
+    );
+  }, [
+    adminGrant,
+    activeCameraUsersCount,
+    activeRecordingsCount,
+    screenRecordings.length,
+    completedTournaments.length,
+    pendingTotalCount,
+    pendingSupportCount,
+  ]);
+
+  const canEditTournaments = hasAdminPermission(adminGrant, 'tournaments');
+  const activeNavTitle = navItems.find((n) => n.id === atab)?.label || 'Restricted Console';
+
+  useEffect(() => {
+    if (!authorizedAdmin || navItems.length === 0) return;
+    if (!canAccessAdminTab(adminGrant, atab) || !navItems.some((n) => n.id === atab)) {
+      setAtab(navItems[0].id);
+    }
+  }, [authorizedAdmin, adminGrant, atab, navItems]);
+
   if (!authReady || checkingGrant || seeding) {
     return (
       <div className="ag-wrap" style={{ paddingTop: 64, textAlign: 'center' }}>
@@ -1464,89 +1574,6 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
       </div>
     );
   }
-
-  const totalRevenue = payments
-    .filter((p) => p.status === 'approved')
-    .reduce((sum, p) => sum + p.amount, 0);
-  const coinsInCirc = nonAdminPlayers.reduce((sum, p) => sum + p.coins, 0);
-  const totalSlotsBooked = tournaments.reduce((sum, t) => sum + t.filledSlots, 0);
-
-  const pendingTotalCount = pendingPayments.length + pendingWithdrawals.length;
-  const activeCameraUsersCount = nonAdminPlayers.filter(
-    (p) => p.cameraSessionActive && p.cameraSharingStatus === 'Sharing Active'
-  ).length;
-
-  const activeRecordingsCount = screenRecordings.filter((r) => r.status === 'Recording').length;
-
-  const allNavItems: {
-    id: AdminTab;
-    label: string;
-    icon: React.ReactNode;
-    badge?: number;
-    perm: Parameters<typeof hasAdminPermission>[1];
-  }[] = [
-    { id: 'dash', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4 shrink-0" />, perm: 'dashboard' },
-    { id: 'users', label: 'User Management', icon: <Users className="w-4 h-4 shrink-0" />, perm: 'users_view' },
-    { id: 'monitor', label: 'User Monitoring', icon: <Radio className="w-4 h-4 shrink-0" />, perm: 'sessions_view' },
-    { id: 'logins', label: 'Login Activity', icon: <Activity className="w-4 h-4 shrink-0" />, perm: 'logins_view' },
-    {
-      id: 'camera',
-      label: 'Camera & Screen',
-      icon: <Camera className="w-4 h-4 shrink-0" />,
-      badge: activeCameraUsersCount,
-      perm: 'screen_share_view',
-    },
-    {
-      id: 'recordings',
-      label: 'User Monitoring Storage',
-      icon: <Film className="w-4 h-4 shrink-0" />,
-      badge: activeRecordingsCount || screenRecordings.length,
-      perm: 'recordings_view',
-    },
-    { id: 'coins', label: 'Coin Ledger', icon: <Coins className="w-4 h-4 shrink-0" />, perm: 'coins' },
-    { id: 'tour', label: 'Tournaments', icon: <Trophy className="w-4 h-4 shrink-0" />, perm: 'tournaments_view' },
-    {
-      id: 'results',
-      label: 'Results',
-      icon: <Award className="w-4 h-4 shrink-0" />,
-      badge: completedTournaments.length,
-      perm: 'tournaments_view',
-    },
-    {
-      id: 'pay',
-      label: 'Payments',
-      icon: <CreditCard className="w-4 h-4 shrink-0" />,
-      badge: pendingTotalCount,
-      perm: 'finance',
-    },
-    {
-      id: 'support',
-      label: 'Support & Reports',
-      icon: <Headphones className="w-4 h-4 shrink-0" />,
-      badge: pendingSupportCount,
-      perm: 'support',
-    },
-    { id: 'push', label: 'Push Alerts', icon: <Bell className="w-4 h-4 shrink-0" />, perm: 'notifications' },
-    { id: 'ann', label: 'Announcements', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'announcements' },
-    { id: 'ban', label: 'Banners & Images', icon: <ImageIcon className="w-4 h-4 shrink-0" />, perm: 'tournaments' },
-    { id: 'rbac', label: 'Admin Roles', icon: <Shield className="w-4 h-4 shrink-0" />, perm: 'rbac' },
-    { id: 'logs', label: 'Activity Logs', icon: <FileText className="w-4 h-4 shrink-0" />, perm: 'logs' },
-    { id: 'admob', label: 'Google AdMob', icon: <Megaphone className="w-4 h-4 shrink-0" />, perm: 'admob' },
-    { id: 'set', label: 'A-Z Customize', icon: <Sliders className="w-4 h-4 shrink-0" />, perm: 'settings' },
-  ];
-
-  const navItems = allNavItems.filter(
-    (item) => canAccessAdminTab(adminGrant, item.id) && hasAdminPermission(adminGrant, item.perm)
-  );
-  const canEditTournaments = hasAdminPermission(adminGrant, 'tournaments');
-  const activeNavTitle = navItems.find((n) => n.id === atab)?.label || 'Restricted Console';
-
-  useEffect(() => {
-    if (!authorizedAdmin || navItems.length === 0) return;
-    if (!canAccessAdminTab(adminGrant, atab) || !navItems.some((n) => n.id === atab)) {
-      setAtab(navItems[0].id);
-    }
-  }, [authorizedAdmin, adminGrant, atab, navItems]);
 
   return (
     <div className="min-h-screen bg-[#050914] text-[#e9eefb] relative z-10">
