@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/api/(.*)",
+      "destination": "https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app/api/$1"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

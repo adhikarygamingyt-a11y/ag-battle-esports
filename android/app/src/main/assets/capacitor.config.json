@@ -4,11 +4,13 @@
 	"webDir": "dist",
 	"backgroundColor": "#04060b",
 	"server": {
-		"url": "https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app",
+		"url": "https://ag-battle.vercel.app",
 		"errorPath": "offline.html",
 		"androidScheme": "https",
 		"cleartext": false,
 		"allowNavigation": [
+			"ag-battle.vercel.app",
+			"*.vercel.app",
 			"*.run.app",
 			"*.firebaseapp.com",
 			"*.google.com",

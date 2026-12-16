@@ -1409,7 +1409,8 @@ async function startServer(): Promise<void> {
       origin === 'https://localhost' ||
       origin === 'http://localhost' ||
       origin === 'capacitor://localhost' ||
-      origin === 'ionic://localhost';
+      origin === 'ionic://localhost' ||
+      origin === 'https://ag-battle.vercel.app';
     if (isCapacitorOrigin && req.path.startsWith('/api/')) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
