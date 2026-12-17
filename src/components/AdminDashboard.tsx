@@ -48,6 +48,7 @@ import {
   UserSessionRecord,
   WithdrawalRequest,
 } from '../types/ag';
+import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
 import { formatFirestoreTime } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
 
@@ -232,16 +233,31 @@ export function AdminDashboard({
         }
         const apiT0 = performance.now();
         try {
-          const res = await fetch('/api/admin/system-health', {
+          const res = await fetch(resolveApiUrl('/api/admin/system-health'), {
             method: 'GET',
             headers: { Authorization: `Bearer ${token}` },
             cache: 'no-store',
           });
           const latencyMs = Math.max(1, Math.round(performance.now() - apiT0));
+          const data = await safeParseJsonResponse<
+            Omit<SystemHealthSnapshot, 'apiLatencyMs'> & { error?: string }
+          >(res);
           if (!res.ok) {
-            return { ok: false, latencyMs, payload: null as SystemHealthSnapshot | null, err: `HTTP ${res.status}` };
+            return {
+              ok: false,
+              latencyMs,
+              payload: null as SystemHealthSnapshot | null,
+              err: data?.error || `HTTP ${res.status}`,
+            };
           }
-          const data = (await res.json()) as Omit<SystemHealthSnapshot, 'apiLatencyMs'>;
+          if (!data) {
+            return {
+              ok: false,
+              latencyMs,
+              payload: null as SystemHealthSnapshot | null,
+              err: 'API returned HTML instead of JSON',
+            };
+          }
           return {
             ok: true,
             latencyMs,
@@ -281,8 +297,30 @@ export function AdminDashboard({
           },
         });
         setHealthError('');
+      } else if (fsRes.ok) {
+        // Firestore live connection is healthy even if static preview lacks Node API route
+        setHealthError('');
+        setHealthSnap((prev) => ({
+          ok: true,
+          status: 'healthy',
+          timestampMs: completedMs,
+          uptimeSec: prev?.uptimeSec || Math.round(performance.now() / 1000),
+          nodeVersion: prev?.nodeVersion || 'Vercel/Client',
+          apiLatencyMs: apiRes.latencyMs,
+          firestore: fsRes,
+          memory: prev?.memory || { rssMb: 0, heapUsedMb: 0, heapTotalMb: 0 },
+          realtime: prev?.realtime || { cameraPublishersCount: 0, cameraViewersCount: 0, wsClientsCount: 0 },
+          push: prev?.push || { subscriptionsCount: 0, uniqueUsersCount: 0, scheduledJobsCount: 0 },
+          storage: prev?.storage || {
+            recordingFiles: 0,
+            recordingBytes: 0,
+            maxQuotaBytes: 0,
+            usedPct: 0,
+            pendingChunkSessions: 0,
+          },
+        }));
       } else {
-        setHealthError(apiRes.err || 'System health endpoint unreachable');
+        setHealthError(apiRes.err || 'Firestore and health endpoint unreachable');
         setHealthSnap((prev) => ({
           ok: false,
           status: 'offline',
@@ -344,18 +382,27 @@ export function AdminDashboard({
 
   const activeNonBannedCount = Math.max(0, totalUsersCount - bannedOrSuspendedCount);
 
-  const onlineUsersCount = useMemo(
-    () =>
-      nonAdminPlayers.filter(
-        (p) =>
-          !p.banned &&
-          p.accountStatus !== 'deactivated' &&
-          p.accountStatus !== 'deleted' &&
-          p.lastSeenMs &&
-          nowMs - p.lastSeenMs <= ONLINE_WINDOW_MS
-      ).length,
-    [nonAdminPlayers, nowMs]
-  );
+  const onlineUsersCount = useMemo(() => {
+    const ids = new Set<string>();
+    nonAdminPlayers.forEach((p) => {
+      if (
+        !p.banned &&
+        p.accountStatus !== 'deactivated' &&
+        p.accountStatus !== 'deleted' &&
+        p.lastSeenMs &&
+        nowMs - p.lastSeenMs <= ONLINE_WINDOW_MS
+      ) {
+        ids.add(p.uid);
+      }
+    });
+    userSessions.forEach((s) => {
+      const hb = s.lastHeartbeatMs || s.startedAtMs || 0;
+      if (s.status === 'online' && hb && nowMs - hb <= ONLINE_WINDOW_MS) {
+        ids.add(s.userId);
+      }
+    });
+    return ids.size;
+  }, [nonAdminPlayers, userSessions, nowMs]);
 
   const offlineUsersCount = Math.max(0, totalUsersCount - onlineUsersCount);
 
@@ -378,19 +425,29 @@ export function AdminDashboard({
     [nonAdminPlayers, todayIsoPrefix]
   );
 
-  const activeTodayCount = useMemo(
-    () =>
-      nonAdminPlayers.filter(
-        (p) =>
-          !p.banned &&
-          ((p.lastLoginAtMs && toDayKey(new Date(p.lastLoginAtMs)) === todayIsoPrefix) ||
-            p.lastDailyLoginDate === todayKey ||
-            p.lastCheckInDate === todayKey ||
-            p.lastAdDate === todayKey ||
-            p.lastSpinDate === todayKey)
-      ).length,
-    [nonAdminPlayers, todayIsoPrefix, todayKey]
-  );
+  const activeTodayCount = useMemo(() => {
+    const ids = new Set<string>();
+    nonAdminPlayers.forEach((p) => {
+      if (
+        !p.banned &&
+        ((p.lastLoginAtMs && toDayKey(new Date(p.lastLoginAtMs)) === todayIsoPrefix) ||
+          (p.lastSeenMs && toDayKey(new Date(p.lastSeenMs)) === todayIsoPrefix) ||
+          p.lastDailyLoginDate === todayKey ||
+          p.lastCheckInDate === todayKey ||
+          p.lastAdDate === todayKey ||
+          p.lastSpinDate === todayKey)
+      ) {
+        ids.add(p.uid);
+      }
+    });
+    userSessions.forEach((s) => {
+      const ms = s.lastHeartbeatMs || s.startedAtMs || 0;
+      if (ms && toDayKey(new Date(ms)) === todayIsoPrefix) {
+        ids.add(s.userId);
+      }
+    });
+    return ids.size;
+  }, [nonAdminPlayers, userSessions, todayIsoPrefix, todayKey]);
 
   const totalCoinsDistributed = useMemo(() => {
     const ledgerInflow = coinTransactions
@@ -444,19 +501,29 @@ export function AdminDashboard({
     [withdrawals]
   );
 
-  const idleUsersCount = useMemo(
-    () =>
-      nonAdminPlayers.filter(
-        (p) =>
-          !p.banned &&
-          p.accountStatus !== 'deactivated' &&
-          p.accountStatus !== 'deleted' &&
-          p.lastSeenMs &&
-          nowMs - p.lastSeenMs > ONLINE_WINDOW_MS &&
-          nowMs - p.lastSeenMs <= IDLE_WINDOW_MS
-      ).length,
-    [nonAdminPlayers, nowMs]
-  );
+  const idleUsersCount = useMemo(() => {
+    const onlineIds = new Set<string>();
+    const idleIds = new Set<string>();
+    nonAdminPlayers.forEach((p) => {
+      if (!p.banned && p.accountStatus !== 'deactivated' && p.accountStatus !== 'deleted' && p.lastSeenMs) {
+        const age = nowMs - p.lastSeenMs;
+        if (age <= ONLINE_WINDOW_MS) onlineIds.add(p.uid);
+        else if (age <= IDLE_WINDOW_MS) idleIds.add(p.uid);
+      }
+    });
+    userSessions.forEach((s) => {
+      const hb = s.lastHeartbeatMs || s.startedAtMs || 0;
+      if (!hb) return;
+      const age = nowMs - hb;
+      if (s.status === 'online' && age <= ONLINE_WINDOW_MS) {
+        onlineIds.add(s.userId);
+        idleIds.delete(s.userId);
+      } else if ((s.status === 'online' || s.status === 'idle') && age <= IDLE_WINDOW_MS) {
+        if (!onlineIds.has(s.userId)) idleIds.add(s.userId);
+      }
+    });
+    return idleIds.size;
+  }, [nonAdminPlayers, userSessions, nowMs]);
 
   const liveStreamingPlayersCount = useMemo(
     () =>

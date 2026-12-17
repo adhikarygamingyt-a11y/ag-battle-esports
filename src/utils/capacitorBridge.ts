@@ -5,8 +5,24 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 
-const DEFAULT_LIVE_ORIGIN =
-  'https://ais-pre-os3hfgdxxchsreh2m6aozm-600000227825.asia-southeast1.run.app';
+const DEFAULT_LIVE_ORIGIN = 'https://ag-battle.vercel.app';
+
+export async function safeParseJsonResponse<T = unknown>(res: Response): Promise<T | null> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const raw = await res.text().catch(() => '');
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    return null;
+  }
+  if (!ct.includes('application/json') && !trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    return null;
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    return null;
+  }
+}
 
 export function isCapacitorNative(): boolean {
   try {
@@ -323,7 +339,7 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
             cache: 'no-store',
           });
           if (!resp.ok) return;
-          const data = (await resp.json()) as { buildId?: string };
+          const data = await safeParseJsonResponse<{ buildId?: string }>(resp);
           const latestBuildId = typeof data?.buildId === 'string' ? data.buildId : '';
           if (!latestBuildId) return;
           if (!currentBuildId) {

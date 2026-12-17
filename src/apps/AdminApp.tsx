@@ -1579,8 +1579,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     <div className="min-h-screen bg-[#050914] text-[#e9eefb] relative z-10">
       {/* Top SaaS Console Header */}
       <header className="sticky top-0 z-30 h-16 bg-[#080e20]/95 backdrop-blur-md border-b border-[#18264a]">
-        <div className="max-w-[1440px] mx-auto h-full px-4 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1440px] mx-auto h-full px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <BrandHeader
               appName={pubSet.appName}
               logoUrl={pubSet.logoUrl}
@@ -1592,7 +1592,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIdleLocked(true)}
@@ -1605,30 +1605,36 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
             {onOpenPlayer ? (
               <button
                 type="button"
-                className="h-9 px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                aria-label="Open App"
+                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 onClick={onOpenPlayer}
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Open App</span>
+                <span className="hidden sm:inline">Open App</span>
+                <span className="sm:hidden">App</span>
               </button>
             ) : (
               <a
-                className="h-9 px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                aria-label="Open App"
+                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 href="/"
                 target="_blank"
                 rel="noreferrer"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Open App</span>
+                <span className="hidden sm:inline">Open App</span>
+                <span className="sm:hidden">App</span>
               </a>
             )}
             <button
               type="button"
-              className="h-9 px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:border-red-500/50 hover:text-red-300 text-xs font-bold text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              aria-label="Logout"
+              className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:border-red-500/50 hover:text-red-300 text-[11px] sm:text-xs font-bold text-slate-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               onClick={handleLogout}
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Logout</span>
+              <span className="hidden sm:inline">Logout</span>
+              <span className="sm:hidden">Exit</span>
             </button>
           </div>
         </div>

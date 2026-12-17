@@ -41,13 +41,13 @@ export function BrandHeader({
   }
 
   return (
-    <div className="flex items-center gap-2.5 min-w-0">
+    <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
       <img
         src={effectiveLogo}
         alt={`${appName} Logo`}
-        className="w-11 h-11 rounded-full object-cover border border-[#22345c] shrink-0"
+        className="w-9 h-9 sm:w-11 sm:h-11 rounded-full object-cover border border-[#22345c] shrink-0"
       />
-      <div className="ag-logo truncate">
+      <div className="ag-logo min-w-0 truncate text-[15px] sm:text-[18px]">
         {first}
         {rest ? (
           <>
@@ -55,7 +55,7 @@ export function BrandHeader({
             <b>{rest}</b>
           </>
         ) : null}
-        <small>{subtitle}</small>
+        <small className="block truncate">{subtitle}</small>
       </div>
     </div>
   );

@@ -9,21 +9,7 @@ export function ToastBar({ message }: ToastBarProps) {
       id="toast"
       role="status"
       aria-live="polite"
-      style={{
-        position: 'fixed',
-        top: 14,
-        left: '50%',
-        transform: 'translateX(-50%)',
-        background: '#2f7bff',
-        color: '#fff',
-        padding: '10px 16px',
-        borderRadius: 8,
-        zIndex: 50,
-        maxWidth: '90%',
-        fontWeight: 600,
-        fontSize: 13,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-      }}
+      className="fixed left-1/2 -translate-x-1/2 z-50 max-w-[90%] rounded-lg bg-[#2f7bff] px-4 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] top-[calc(env(safe-area-inset-top,0px)+16px)]"
     >
       {message}
     </div>

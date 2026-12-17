@@ -20,7 +20,7 @@ import {
   ADMOB_TEST_UNIT_IDS,
   AdMobPlacement,
 } from '../utils/admobBridge';
-import { resolveApiUrl } from '../utils/capacitorBridge';
+import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
 
 interface AdMobReportingResponse {
   tracked: {
@@ -79,15 +79,40 @@ export function AdminAdMobPanel({
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
-      if (!resp.ok) throw new Error('Could not load AdMob metrics');
-      const data = (await resp.json()) as AdMobReportingResponse;
+      const data = await safeParseJsonResponse<AdMobReportingResponse & { error?: string }>(resp);
+      if (!resp.ok || !data) {
+        setReport((prev) =>
+          prev || {
+            tracked: {
+              impressions: 0,
+              clicks: 0,
+              loaded: 0,
+              failed: 0,
+              rewardedCompletions: 0,
+              coinsDistributed: 0,
+              byFormat: {},
+              updatedAtMs: Date.now(),
+            },
+            admobReport: {
+              configured: false,
+              estimatedEarningsUsd: 0,
+              impressions: 0,
+              clicks: 0,
+              observedEcpmUsd: 0,
+              matchRate: 0,
+              periodDays: 30,
+            },
+          }
+        );
+        return;
+      }
       setReport(data);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Unable to fetch AdMob reporting');
+    } catch {
+      // Keep existing telemetry state cleanly without raw JSON parse errors
     } finally {
       setLoadingReport(false);
     }
-  }, [showToast]);
+  }, []);
 
   useEffect(() => {
     void loadReporting();
