@@ -19,6 +19,7 @@ import {
   ADMOB_TEST_APP_ID,
   ADMOB_TEST_UNIT_IDS,
   AdMobPlacement,
+  isGoogleTestAdId,
 } from '../utils/admobBridge';
 import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
 
@@ -503,6 +504,25 @@ export function AdminAdMobPanel({
             <span>Load Official Google Test IDs</span>
           </button>
         </div>
+
+        {setDraft.admobTestMode === false &&
+        (isGoogleTestAdId(setDraft.admobAppId) ||
+          !setDraft.admobAppId?.trim() ||
+          (setDraft.admobBannerEnabled !== false &&
+            (!setDraft.admobBannerUnitId?.trim() || isGoogleTestAdId(setDraft.admobBannerUnitId))) ||
+          (setDraft.admobInterstitialEnabled !== false &&
+            (!setDraft.admobInterstitialUnitId?.trim() ||
+              isGoogleTestAdId(setDraft.admobInterstitialUnitId))) ||
+          (setDraft.admobRewardedEnabled !== false &&
+            (!setDraft.admobRewardedUnitId?.trim() ||
+              isGoogleTestAdId(setDraft.admobRewardedUnitId)))) ? (
+          <div className="rounded-xl border border-rose-500/45 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200">
+            <p className="font-extrabold">Production AdMob IDs Required</p>
+            <p className="text-[11px] text-rose-200/90 mt-0.5">
+              Live Production Mode is active. Sample test IDs (<span className="font-mono">3940256099942544</span>) and blank units are strictly blocked so real users never see test ads. Paste your real AdMob App ID and Ad Unit IDs below, save settings, and set <span className="font-mono">ADMOB_ANDROID_APP_ID</span> in your APK build secrets.
+            </p>
+          </div>
+        ) : null}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>

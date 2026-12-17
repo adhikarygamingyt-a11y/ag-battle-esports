@@ -3,7 +3,15 @@ import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import { auth, db } from '../firebase';
 import { AppNotification, NotificationCategory, UserProfile } from '../types/ag';
-import { resolveApiUrl } from '../utils/capacitorBridge';
+import {
+  getCachedNativePushPermission,
+  getNativePushPermissionStatus,
+  isCapacitorNative,
+  openNativeNotificationSettings,
+  requestNativePushPermission,
+  resolveApiUrl,
+  syncCapacitorFcmToken,
+} from '../utils/capacitorBridge';
 
 export type OsNotificationResult = 'shown' | 'denied' | 'unsupported' | 'suppressed_foreground';
 
@@ -18,15 +26,54 @@ const DELIVERED_KEY_PREFIX = 'ag_push_seen_';
 const INIT_BASELINE_KEY_PREFIX = 'ag_push_init_';
 
 export function isPushSupported(): boolean {
+  if (isCapacitorNative()) return true;
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (isCapacitorNative()) {
+    return getCachedNativePushPermission();
+  }
   if (!isPushSupported()) return 'unsupported';
-  return Notification.permission;
+  try {
+    return Notification.permission;
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export async function getNotificationPermissionAsync(): Promise<
+  NotificationPermission | 'unsupported'
+> {
+  if (isCapacitorNative()) {
+    try {
+      const status = await getNativePushPermissionStatus();
+      if (status.receive === 'granted') return 'granted';
+      if (status.receive === 'denied') return 'denied';
+      return 'default';
+    } catch {
+      return getCachedNativePushPermission();
+    }
+  }
+  return getNotificationPermission();
+}
+
+export async function openAppNotificationSettings(): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  return openNativeNotificationSettings();
 }
 
 export async function requestPushPermission(): Promise<NotificationPermission | 'unsupported'> {
+  if (isCapacitorNative()) {
+    try {
+      const res = await requestNativePushPermission();
+      if (res.receive === 'granted') return 'granted';
+      if (res.receive === 'denied') return 'denied';
+      return 'default';
+    } catch {
+      return getCachedNativePushPermission();
+    }
+  }
   if (!isPushSupported()) return 'unsupported';
   try {
     const result = await Notification.requestPermission();
@@ -163,7 +210,17 @@ export async function ensureDevicePushSubscribed(params: {
   idToken: string;
   eligibility: PushEligibility;
 }): Promise<boolean> {
-  if (!params.idToken || !isPushSupported() || Notification.permission !== 'granted') {
+  if (!params.idToken) {
+    return false;
+  }
+  if (isCapacitorNative()) {
+    return syncCapacitorFcmToken(() => Promise.resolve(params.idToken), params.eligibility);
+  }
+  if (
+    !isPushSupported() ||
+    typeof Notification === 'undefined' ||
+    Notification.permission !== 'granted'
+  ) {
     return false;
   }
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
@@ -383,7 +440,9 @@ export async function deliverLocalOsNotification(params: {
   onTap?: () => void;
   allowForeground?: boolean;
 }): Promise<OsNotificationResult> {
-  if (!isPushSupported()) return 'unsupported';
+  // Android APK tray notifications are delivered natively by AGMessagingService (never Web Notification inside WebView)
+  if (isCapacitorNative()) return 'suppressed_foreground';
+  if (!isPushSupported() || typeof Notification === 'undefined') return 'unsupported';
   if (Notification.permission !== 'granted') return 'denied';
 
   const isActivelyUsingApp =
@@ -525,6 +584,10 @@ export function isNotificationRelevantToUser(
   if (notif.targetType === 'user') {
     return notif.targetUserId === profile.uid;
   }
+  const maybeMulti = notif as AppNotification & { targetUserIds?: string[] };
+  if (Array.isArray(maybeMulti.targetUserIds) && maybeMulti.targetUserIds.length > 0) {
+    return maybeMulti.targetUserIds.includes(profile.uid);
+  }
   if (notif.targetType === 'group') {
     if (notif.targetGroup === 'active') {
       return !profile.banned && (profile.accountStatus || 'active') === 'active';
@@ -655,7 +718,7 @@ export async function initFcmForegroundIfConfigured(
   }) => void
 ): Promise<() => void> {
   const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
-  if (!vapidKey || typeof window === 'undefined') {
+  if (isCapacitorNative() || !vapidKey || typeof window === 'undefined') {
     return () => {};
   }
 

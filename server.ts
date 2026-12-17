@@ -4,6 +4,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getMessaging } from 'firebase-admin/messaging';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
@@ -34,6 +35,15 @@ interface StoredPushSubscription {
   subscription: PushSubscription;
   eligibility: SubscriptionEligibility;
   userAgent: string;
+  updatedAtMs: number;
+}
+
+interface StoredFcmToken {
+  tokenHash: string;
+  uid: string;
+  token: string;
+  platform: string;
+  eligibility: SubscriptionEligibility;
   updatedAtMs: number;
 }
 
@@ -1147,16 +1157,19 @@ async function isAuthorizedAdminCaller(
   return hasServerAdminPermission(caller, requiredPermission, restrictedTab);
 }
 
-function matchesPushTarget(sub: StoredPushSubscription, job: PushJob): boolean {
+function matchesPushTarget(
+  target: { uid: string; eligibility: SubscriptionEligibility },
+  job: PushJob
+): boolean {
   if (job.targetType === 'all') return true;
-  if (job.targetType === 'user') return Boolean(job.targetUserId && sub.uid === job.targetUserId);
+  if (job.targetType === 'user') return Boolean(job.targetUserId && target.uid === job.targetUserId);
   if (job.targetType === 'users') {
-    return Boolean(job.targetUserIds && job.targetUserIds.includes(sub.uid));
+    return Boolean(job.targetUserIds && job.targetUserIds.includes(target.uid));
   }
   if (job.targetType === 'group') {
-    if (job.targetGroup === 'active') return sub.eligibility.active;
-    if (job.targetGroup === 'verified') return sub.eligibility.verified;
-    if (job.targetGroup === 'participants') return sub.eligibility.participant;
+    if (job.targetGroup === 'active') return target.eligibility.active;
+    if (job.targetGroup === 'verified') return target.eligibility.verified;
+    if (job.targetGroup === 'participants') return target.eligibility.participant;
     return true;
   }
   return false;
@@ -1242,6 +1255,68 @@ async function fetchFirestorePushSubscriptions(
   return results;
 }
 
+async function fetchFirestoreFcmTokens(authToken: string): Promise<StoredFcmToken[]> {
+  if (!authToken) return [];
+  const results: StoredFcmToken[] = [];
+  let pageToken = '';
+
+  try {
+    for (let page = 0; page < 4; page += 1) {
+      const qs = new URLSearchParams({ pageSize: '250' });
+      if (pageToken) qs.set('pageToken', pageToken);
+      const res = await fetch(`${getFirestoreRestDocsBase()}/fcmTokens?${qs.toString()}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) break;
+      const json = (await res.json()) as {
+        documents?: Array<{
+          fields?: Record<
+            string,
+            {
+              stringValue?: string;
+              booleanValue?: boolean;
+              integerValue?: string;
+              doubleValue?: number;
+            }
+          >;
+        }>;
+        nextPageToken?: string;
+      };
+      for (const docItem of json.documents || []) {
+        const f = docItem.fields;
+        if (!f) continue;
+        const uid = f.uid?.stringValue || '';
+        const token = (f.token?.stringValue || '').trim();
+        if (!uid || token.length < 20 || token.length > 512) continue;
+        const tokenHash = f.tokenHash?.stringValue || hashEndpoint(token);
+        const updatedAtMs = Number(
+          f.updatedAtMs?.integerValue || f.updatedAtMs?.doubleValue || 0
+        );
+        results.push({
+          tokenHash,
+          uid,
+          token,
+          platform: f.platform?.stringValue || 'android',
+          eligibility: {
+            active: f.active?.booleanValue !== false,
+            verified: Boolean(f.verified?.booleanValue),
+            participant: Boolean(f.participant?.booleanValue),
+            importanceNotice: f.importanceNotice?.booleanValue !== false,
+          },
+          updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : Date.now(),
+        });
+      }
+      if (!json.nextPageToken) break;
+      pageToken = json.nextPageToken;
+    }
+  } catch {
+    // Non-blocking fallback to local FCM token cache
+  }
+
+  return results;
+}
+
 async function deleteFirestorePushSubscription(
   authToken: string,
   endpointHash: string
@@ -1255,6 +1330,18 @@ async function deleteFirestorePushSubscription(
         headers: { Authorization: `Bearer ${authToken}` },
       }
     );
+  } catch {
+    // Ignore prune failure
+  }
+}
+
+async function deleteFirestoreFcmToken(authToken: string, tokenHash: string): Promise<void> {
+  if (!authToken || !/^[a-zA-Z0-9_-]{8,128}$/.test(tokenHash)) return;
+  try {
+    await fetch(`${getFirestoreRestDocsBase()}/fcmTokens/${encodeURIComponent(tokenHash)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
   } catch {
     // Ignore prune failure
   }
@@ -1278,22 +1365,94 @@ function mergeSubscriptions(
   return Array.from(byHash.values());
 }
 
+function loadLocalFcmTokens(): StoredFcmToken[] {
+  const raw = readJsonArray<{
+    tokenHash?: string;
+    uid?: string;
+    token?: string;
+    platform?: string;
+    eligibility?: Partial<SubscriptionEligibility>;
+    updatedAtMs?: number;
+  }>(FCM_TOKENS_FILE);
+  const normalized: StoredFcmToken[] = [];
+  for (const item of raw) {
+    const uid = typeof item?.uid === 'string' ? item.uid : '';
+    const token = typeof item?.token === 'string' ? item.token.trim() : '';
+    if (!uid || token.length < 20 || token.length > 512) continue;
+    normalized.push({
+      tokenHash: item.tokenHash || hashEndpoint(token),
+      uid,
+      token,
+      platform: item.platform || 'android',
+      eligibility: {
+        active: item.eligibility?.active !== false,
+        verified: Boolean(item.eligibility?.verified),
+        participant: Boolean(item.eligibility?.participant),
+        importanceNotice: item.eligibility?.importanceNotice !== false,
+      },
+      updatedAtMs: typeof item.updatedAtMs === 'number' ? item.updatedAtMs : Date.now(),
+    });
+  }
+  return normalized;
+}
+
+function mergeFcmTokens(
+  localList: StoredFcmToken[],
+  remoteList: StoredFcmToken[]
+): StoredFcmToken[] {
+  const byHash = new Map<string, StoredFcmToken>();
+  for (const item of localList) {
+    byHash.set(item.tokenHash, item);
+  }
+  for (const item of remoteList) {
+    const existing = byHash.get(item.tokenHash);
+    if (!existing || item.updatedAtMs >= existing.updatedAtMs) {
+      byHash.set(item.tokenHash, item);
+    }
+  }
+  return Array.from(byHash.values()).slice(-2000);
+}
+
+function resolveAndroidChannelForCategory(category: string): string {
+  const c = (category || '').toLowerCase();
+  if (c === 'reward' || c === 'wallet') return 'ag_battle_rewards';
+  if (c === 'tournament') return 'ag_battle_tournaments';
+  return 'ag_battle_alerts';
+}
+
+function resolveDestinationForCategory(url: string, category: string): string {
+  if (url.includes('dest=wallet') || category === 'reward') return 'wallet';
+  if (url.includes('dest=contests') || category === 'tournament') return 'contests';
+  if (url.includes('dest=support')) return 'support';
+  return 'announcements';
+}
+
 async function dispatchPushJob(
   job: PushJob,
   authToken?: string
 ): Promise<{ totalTargets: number; sent: number; failed: number; pruned: number }> {
   let pool = subscriptions;
+  let fcmPool = loadLocalFcmTokens();
   if (authToken) {
-    const remoteSubs = await fetchFirestorePushSubscriptions(authToken);
+    const [remoteSubs, remoteFcm] = await Promise.all([
+      fetchFirestorePushSubscriptions(authToken),
+      fetchFirestoreFcmTokens(authToken),
+    ]);
     if (remoteSubs.length > 0) {
       pool = mergeSubscriptions(subscriptions, remoteSubs);
       subscriptions = pool;
       writeJsonArray(SUBS_FILE, subscriptions);
     }
+    if (remoteFcm.length > 0) {
+      fcmPool = mergeFcmTokens(fcmPool, remoteFcm);
+      writeJsonArray(FCM_TOKENS_FILE, fcmPool);
+    }
   }
 
-  const targets = pool.filter((sub) => matchesPushTarget(sub, job));
-  if (targets.length === 0) {
+  const webTargets = pool.filter((sub) => matchesPushTarget(sub, job));
+  const fcmTargets = fcmPool.filter((item) => matchesPushTarget(item, job));
+  const totalTargets = webTargets.length + fcmTargets.length;
+  if (totalTargets === 0) {
     const emptyStats = { totalTargets: 0, sent: 0, failed: 0, pruned: 0 };
     recordDeliveryStat({
       notificationId: job.notificationId || job.id,
@@ -1305,32 +1464,41 @@ async function dispatchPushJob(
   }
 
   // Keep payload well under Web Push 4078-byte encrypted limit
+  const notificationId = job.notificationId || job.id;
+  const title = job.title.slice(0, 120);
+  const body = job.message.slice(0, 1200);
+  const destination = resolveDestinationForCategory(job.url, job.category);
+  const channelId = resolveAndroidChannelForCategory(job.category);
+  const sentAtMsStr = String(Date.now());
+
   const payloadJson = JSON.stringify({
     notification: {
-      title: job.title.slice(0, 120),
-      body: job.message.slice(0, 1200),
+      title,
+      body,
       icon: job.icon,
       badge: '/pwa-192x192.png',
-      tag: job.notificationId || job.id,
+      tag: notificationId,
     },
     data: {
-      notificationId: job.notificationId || job.id,
+      notificationId,
       category: job.category,
       url: job.url,
-      tag: job.notificationId || job.id,
-      title: job.title.slice(0, 120),
-      body: job.message.slice(0, 1200),
-      sentAtMs: String(Date.now()),
+      destination,
+      tag: notificationId,
+      title,
+      body,
+      sentAtMs: sentAtMsStr,
     },
   });
 
   let sent = 0;
   let failed = 0;
   const expiredHashes = new Set<string>();
+  const expiredFcmHashes = new Set<string>();
 
-  const batchSize = 20;
-  for (let i = 0; i < targets.length; i += batchSize) {
-    const chunk = targets.slice(i, i + batchSize);
+  const webBatchSize = 20;
+  for (let i = 0; i < webTargets.length; i += webBatchSize) {
+    const chunk = webTargets.slice(i, i + webBatchSize);
     await Promise.all(
       chunk.map(async (item) => {
         try {
@@ -1353,6 +1521,63 @@ async function dispatchPushJob(
     );
   }
 
+  if (fcmTargets.length > 0) {
+    const messaging = getMessaging(adminApp);
+    const fcmBatchSize = 500;
+    for (let i = 0; i < fcmTargets.length; i += fcmBatchSize) {
+      const chunk = fcmTargets.slice(i, i + fcmBatchSize);
+      try {
+        const batchResp = await messaging.sendEachForMulticast({
+          tokens: chunk.map((item) => item.token),
+          notification: {
+            title,
+            body,
+          },
+          android: {
+            priority: 'high',
+            ttl: 86400_000,
+            notification: {
+              channelId,
+              icon: 'ic_stat_ag_battle',
+              color: '#38BDF8',
+              sound: 'default',
+              defaultSound: true,
+              priority: 'high',
+              visibility: 'public',
+              tag: notificationId,
+              clickAction: 'FLUTTER_NOTIFICATION_CLICK',
+            },
+          },
+          data: {
+            notificationId,
+            tag: notificationId,
+            category: job.category,
+            url: job.url,
+            destination,
+            title,
+            body,
+            sentAtMs: sentAtMsStr,
+          },
+        });
+        sent += batchResp.successCount;
+        failed += batchResp.failureCount;
+        batchResp.responses.forEach((resp, idx) => {
+          if (!resp.success && resp.error) {
+            const code = resp.error.code || '';
+            if (
+              code === 'messaging/registration-token-not-registered' ||
+              code === 'messaging/invalid-registration-token'
+            ) {
+              expiredFcmHashes.add(chunk[idx].tokenHash);
+            }
+          }
+        });
+      } catch {
+        failed += chunk.length;
+      }
+    }
+  }
+
   if (expiredHashes.size > 0) {
     subscriptions = subscriptions.filter((s) => !expiredHashes.has(s.endpointHash));
     writeJsonArray(SUBS_FILE, subscriptions);
@@ -1363,14 +1588,24 @@ async function dispatchPushJob(
     }
   }
 
+  if (expiredFcmHashes.size > 0) {
+    const cleanedFcm = fcmPool.filter((t) => !expiredFcmHashes.has(t.tokenHash));
+    writeJsonArray(FCM_TOKENS_FILE, cleanedFcm);
+    if (authToken) {
+      await Promise.allSettled(
+        Array.from(expiredFcmHashes).map((h) => deleteFirestoreFcmToken(authToken, h))
+      );
+    }
+  }
+
   const result = {
-    totalTargets: targets.length,
+    totalTargets,
     sent,
     failed,
-    pruned: expiredHashes.size,
+    pruned: expiredHashes.size + expiredFcmHashes.size,
   };
   recordDeliveryStat({
-    notificationId: job.notificationId || job.id,
+    notificationId,
     ...result,
     scheduled: false,
     updatedAtMs: Date.now(),
@@ -1446,19 +1681,30 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Administrator permission required for push notifications' });
       return;
     }
-    const remoteSubs = await fetchFirestorePushSubscriptions(authResult.token);
+    const [remoteSubs, remoteFcm] = await Promise.all([
+      fetchFirestorePushSubscriptions(authResult.token),
+      fetchFirestoreFcmTokens(authResult.token),
+    ]);
     if (remoteSubs.length > 0) {
       subscriptions = mergeSubscriptions(subscriptions, remoteSubs);
       writeJsonArray(SUBS_FILE, subscriptions);
+    }
+    const mergedFcm = mergeFcmTokens(loadLocalFcmTokens(), remoteFcm);
+    if (remoteFcm.length > 0) {
+      writeJsonArray(FCM_TOKENS_FILE, mergedFcm);
     }
     const statsById: Record<string, PushDeliveryStat> = {};
     for (const st of deliveryStats) {
       statsById[st.notificationId] = st;
     }
+    const uniqueUids = new Set<string>([
+      ...subscriptions.map((s) => s.uid),
+      ...mergedFcm.map((f) => f.uid),
+    ]);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      activeDeviceCount: subscriptions.length,
-      uniqueUsersCount: new Set(subscriptions.map((s) => s.uid)).size,
+      activeDeviceCount: subscriptions.length + mergedFcm.length,
+      uniqueUsersCount: uniqueUids.size,
       statsById,
     });
   });
@@ -1539,24 +1785,37 @@ async function startServer(): Promise<void> {
       return;
     }
     const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
-    const platform = typeof req.body?.platform === 'string' ? req.body.platform.trim().slice(0, 32) : 'android';
+    const platform =
+      typeof req.body?.platform === 'string' ? req.body.platform.trim().slice(0, 32) : 'android';
+    const rawHash =
+      typeof req.body?.tokenHash === 'string' ? req.body.tokenHash.trim() : '';
+    const tokenHash = /^[a-f0-9]{16,128}$/.test(rawHash) ? rawHash : hashEndpoint(token);
+    const rawElig = (req.body?.eligibility || {}) as Partial<SubscriptionEligibility>;
+    const elig: SubscriptionEligibility = {
+      active: rawElig.active !== false,
+      verified: Boolean(rawElig.verified),
+      participant: Boolean(rawElig.participant),
+      importanceNotice: rawElig.importanceNotice !== false,
+    };
+
     if (!token || token.length < 20 || token.length > 512) {
       res.status(400).json({ error: 'Valid FCM device token is required' });
       return;
     }
     try {
-      const existing = readJsonArray<{ uid: string; token: string; platform: string; updatedAtMs: number }>(
-        FCM_TOKENS_FILE
+      const existing = loadLocalFcmTokens().filter(
+        (item) => item.token !== token && item.tokenHash !== tokenHash
       );
-      const filtered = existing.filter((item) => item.token !== token);
-      filtered.push({
+      existing.push({
+        tokenHash,
         uid: authResult.decoded.uid,
         token,
         platform,
+        eligibility: elig,
         updatedAtMs: Date.now(),
       });
-      writeJsonArray(FCM_TOKENS_FILE, filtered.slice(-1000));
-      res.json({ ok: true });
+      writeJsonArray(FCM_TOKENS_FILE, existing.slice(-2000));
+      res.json({ ok: true, tokenHash });
     } catch {
       res.status(500).json({ error: 'Failed to store FCM device token' });
     }
@@ -1580,14 +1839,23 @@ async function startServer(): Promise<void> {
         : 'Notifications are active on this device.';
 
     const uid = authResult.decoded.uid;
-    const remoteSubs = await fetchFirestorePushSubscriptions(authResult.token);
+    const [remoteSubs, remoteFcm] = await Promise.all([
+      fetchFirestorePushSubscriptions(authResult.token),
+      fetchFirestoreFcmTokens(authResult.token),
+    ]);
     if (remoteSubs.length > 0) {
       subscriptions = mergeSubscriptions(subscriptions, remoteSubs);
       writeJsonArray(SUBS_FILE, subscriptions);
     }
+    const mergedFcm = mergeFcmTokens(loadLocalFcmTokens(), remoteFcm);
+    if (remoteFcm.length > 0) {
+      writeJsonArray(FCM_TOKENS_FILE, mergedFcm);
+    }
 
-    const userSubs = subscriptions.filter((s) => s.uid === uid);
-    if (userSubs.length === 0) {
+    const userTargetsCount =
+      subscriptions.filter((s) => s.uid === uid).length +
+      mergedFcm.filter((f) => f.uid === uid).length;
+    if (userTargetsCount === 0) {
       res.status(400).json({ error: 'No active push subscription on this device yet. Enable Match Alerts first.' });
       return;
     }
@@ -1610,7 +1878,7 @@ async function startServer(): Promise<void> {
       void dispatchPushJob(job, authToken).catch(() => {});
     }, delaySec * 1000);
 
-    res.json({ ok: true, scheduled: true, totalTargets: userSubs.length });
+    res.json({ ok: true, scheduled: true, totalTargets: userTargetsCount });
   });
 
   app.post('/api/push/send', async (req: Request, res: Response) => {
@@ -1718,7 +1986,10 @@ async function startServer(): Promise<void> {
     if (scheduledForMs && scheduledForMs > Date.now() + 5000) {
       scheduledJobs.push(job);
       writeJsonArray(SCHEDULED_FILE, scheduledJobs);
-      const plannedTargets = subscriptions.filter((sub) => matchesPushTarget(sub, job)).length;
+      const mergedFcm = loadLocalFcmTokens();
+      const plannedTargets =
+        subscriptions.filter((sub) => matchesPushTarget(sub, job)).length +
+        mergedFcm.filter((f) => matchesPushTarget(f, job)).length;
       recordDeliveryStat({
         notificationId: job.notificationId,
         totalTargets: plannedTargets,

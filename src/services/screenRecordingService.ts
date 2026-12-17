@@ -1,6 +1,6 @@
 import { User } from 'firebase/auth';
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { deleteObject, getBlob, ref } from 'firebase/storage';
+import { deleteObject, getBlob, ref, uploadBytesResumable } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import {
   MonitoringCaptureSource,
@@ -201,10 +201,54 @@ export async function upsertRecordingMetadata(
   }
 }
 
+async function uploadBlobToFirebaseStorageFallback(params: {
+  fbUser: User;
+  recordingId: string;
+  blob: Blob;
+  mimeType: string;
+  totalChunks: number;
+  onProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
+}): Promise<{
+  storageProvider: ScreenRecordingStorageProvider;
+  storagePath: string;
+  totalChunks: number;
+}> {
+  const { fbUser, recordingId, blob, mimeType, totalChunks, onProgress } = params;
+  const cleanMime = (mimeType || blob.type || 'video/webm').toLowerCase();
+  const ext = cleanMime.includes('mp4') ? 'mp4' : 'webm';
+  const storagePath = `recordings/${fbUser.uid}/${recordingId}.${ext}`;
+  const storageRef = ref(storage, storagePath);
+
+  await new Promise<void>((resolve, reject) => {
+    const task = uploadBytesResumable(storageRef, blob, {
+      contentType: cleanMime,
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        const ratio = snap.totalBytes > 0 ? snap.bytesTransferred / snap.totalBytes : 0;
+        const pct = Math.min(99, Math.round(ratio * 100));
+        const uploadedEst = Math.min(totalChunks, Math.max(0, Math.round(ratio * totalChunks)));
+        onProgress?.(pct, uploadedEst, totalChunks);
+      },
+      (err) => reject(err),
+      () => resolve()
+    );
+  });
+
+  onProgress?.(100, totalChunks, totalChunks);
+  return {
+    storageProvider: 'firebase_storage',
+    storagePath,
+    totalChunks,
+  };
+}
+
 /**
  * Primary reliable resumable chunked uploader to AG BATTLE's secure server vault.
  * Splits large videos into 2 MB chunks, automatically skips already-uploaded chunks on resume,
  * retries transient network errors, and atomically finalizes the file on the server.
+ * Falls back cleanly to Firebase Storage when running against serverless API hosting.
  */
 export async function uploadBlobChunkedToVault(params: {
   fbUser: User;
@@ -238,24 +282,9 @@ export async function uploadBlobChunkedToVault(params: {
   const totalChunks = Math.max(1, Math.ceil(totalBytes / CHUNK_UPLOAD_BYTES));
   const getToken = (force = false) => fbUser.getIdToken(force);
 
-  let initToken = await getToken(false);
-  let initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${initToken}`,
-    },
-    body: JSON.stringify({
-      recordingId,
-      mimeType: mimeType || 'video/webm',
-      recordingType,
-      totalChunks,
-      totalBytes,
-    }),
-  });
-
-  if (initRes.status === 401) {
-    initToken = await getToken(true);
+  let initRes: Response | null = null;
+  try {
+    let initToken = await getToken(false);
     initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
       method: 'POST',
       headers: {
@@ -269,6 +298,37 @@ export async function uploadBlobChunkedToVault(params: {
         totalChunks,
         totalBytes,
       }),
+    });
+
+    if (initRes.status === 401) {
+      initToken = await getToken(true);
+      initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${initToken}`,
+        },
+        body: JSON.stringify({
+          recordingId,
+          mimeType: mimeType || 'video/webm',
+          recordingType,
+          totalChunks,
+          totalBytes,
+        }),
+      });
+    }
+  } catch {
+    initRes = null;
+  }
+
+  if (!initRes || initRes.status === 404 || initRes.status === 405 || initRes.status === 501) {
+    return uploadBlobToFirebaseStorageFallback({
+      fbUser,
+      recordingId,
+      blob,
+      mimeType,
+      totalChunks,
+      onProgress,
     });
   }
 

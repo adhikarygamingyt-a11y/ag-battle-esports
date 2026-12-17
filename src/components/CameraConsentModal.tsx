@@ -122,10 +122,12 @@ export function CameraConsentModal({
 }: CameraConsentModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [explicitConsent, setExplicitConsent] = useState(false);
+  const [consentWarning, setConsentWarning] = useState(false);
 
   useEffect(() => {
     if (open) {
       camera.clearError();
+      setConsentWarning(false);
       void camera.refreshPermissionState();
       // Require fresh explicit consent before starting a new session
       if (!camera.streaming) {
@@ -142,6 +144,7 @@ export function CameraConsentModal({
   const isCameraActive = camera.streaming && camera.cameraType !== 'screen';
   const isRecordingActive = camera.recordingStatus === 'Recording';
   const isUploading = camera.recordingStatus === 'Uploading' || camera.uploadingManualRecording;
+  const isDesktopEmbedded = camera.isEmbedded && !camera.isAndroid;
 
   return (
     <div
@@ -195,9 +198,9 @@ export function CameraConsentModal({
                   <span className="font-mono text-[#38bdf8]">
                     {camera.nativeScreenSupported
                       ? 'Android Native Ready'
-                      : camera.screenSupported
+                      : camera.screenSupported && !camera.displayCaptureBlocked
                       ? 'Browser Supported'
-                      : 'Upload Mode'}
+                      : 'Upload / App Mode'}
                   </span>
                 </>
               ) : (
@@ -227,24 +230,39 @@ export function CameraConsentModal({
 
         {/* Explicit Consent Confirmation (Mandatory before starting any recording) */}
         {!camera.streaming ? (
-          <button
-            type="button"
-            onClick={() => setExplicitConsent((prev) => !prev)}
-            className={`w-full text-left rounded-xl border p-3 flex items-start gap-2.5 transition-colors ${
-              explicitConsent
-                ? 'border-emerald-500/55 bg-emerald-950/25'
-                : 'border-amber-500/45 bg-amber-950/20'
-            }`}
-          >
-            {explicitConsent ? (
-              <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            ) : (
-              <Square className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            )}
-            <span className="text-[11.5px] leading-relaxed text-slate-200">
-              <strong className="text-white">Explicit Recording Consent:</strong> I voluntarily agree to share and record my selected screen or camera feed for AG BATTLE Fair-Play verification. I can tap <strong>Stop Recording</strong> anytime; AG BATTLE never records secretly.
-            </span>
-          </button>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setExplicitConsent((prev) => {
+                  const next = !prev;
+                  if (next) setConsentWarning(false);
+                  return next;
+                });
+              }}
+              className={`w-full text-left rounded-xl border p-3 flex items-start gap-2.5 transition-colors ${
+                explicitConsent
+                  ? 'border-emerald-500/55 bg-emerald-950/25'
+                  : consentWarning
+                  ? 'border-red-500/70 bg-red-950/30'
+                  : 'border-amber-500/45 bg-amber-950/20'
+              }`}
+            >
+              {explicitConsent ? (
+                <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <Square className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              )}
+              <span className="text-[11.5px] leading-relaxed text-slate-200">
+                <strong className="text-white">Explicit Recording Consent:</strong> I voluntarily agree to share and record my selected screen or camera feed for AG BATTLE Fair-Play verification. I can tap <strong>Stop Recording</strong> anytime; AG BATTLE never records secretly.
+              </span>
+            </button>
+            {consentWarning && !explicitConsent ? (
+              <p className="text-[11px] font-bold text-amber-300 px-1">
+                Please tick the Explicit Recording Consent box above before starting or uploading.
+              </p>
+            ) : null}
+          </div>
         ) : null}
 
         {/* Dedicated Match / Room Association & Screen Sharing Controls */}
@@ -335,15 +353,15 @@ export function CameraConsentModal({
               <div className="flex items-start gap-2">
                 <Smartphone className="w-4 h-4 text-[#38bdf8] shrink-0 mt-0.5" />
                 <span>
-                  {camera.isEmbedded
+                  {camera.isAndroid
+                    ? 'Android mobile web browsers (Chrome / in-app browser) do not support live tab screen sharing natively. Use the official AG BATTLE Android APK for live MediaProjection screen recording, upload your match screen recording below, or switch to Front/Back Camera below.'
+                    : isDesktopEmbedded
                     ? 'Screen sharing requires a standalone HTTPS browser tab outside preview frames.'
-                    : camera.isAndroid
-                    ? 'In mobile web browsers, upload your match screen recording below, use the official AG BATTLE Android APK for native live MediaProjection screen recording, or start Live Front/Back Camera Recording below.'
                     : 'Live screen capture is unavailable in this browser. Upload a recorded match video below or use Live Camera Recording.'}
                 </span>
               </div>
               <div className="flex flex-wrap gap-2">
-                {camera.isEmbedded && typeof window !== 'undefined' ? (
+                {isDesktopEmbedded && typeof window !== 'undefined' ? (
                   <a
                     href={window.location.href}
                     target="_blank"
@@ -356,9 +374,19 @@ export function CameraConsentModal({
                 ) : null}
                 <button
                   type="button"
-                  disabled={!explicitConsent || isUploading || camera.busy}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 min-w-[180px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] disabled:opacity-50 px-3 text-[11.5px] font-extrabold text-white transition-colors"
+                  disabled={isUploading || camera.busy}
+                  onClick={() => {
+                    if (!explicitConsent) {
+                      setConsentWarning(true);
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  className={`flex-1 min-w-[180px] h-10 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-[11.5px] font-extrabold text-white transition-colors ${
+                    explicitConsent && !isUploading && !camera.busy
+                      ? 'bg-[#1ea1ff] hover:bg-[#0d8ce6]'
+                      : 'bg-[#18294f] text-slate-300'
+                  }`}
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>
@@ -374,20 +402,37 @@ export function CameraConsentModal({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
-                  Browser security policy blocks screen sharing inside embedded preview frames. Open AG BATTLE in a standalone tab, then tap Start Screen Recording.
+                  Browser security policy blocks screen sharing inside embedded preview frames. Open AG BATTLE in a standalone tab, then tap Start Screen Recording, or upload your match recording below.
                 </span>
               </div>
-              {typeof window !== 'undefined' ? (
-                <a
-                  href={window.location.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full h-10 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors"
+              <div className="flex flex-wrap gap-2">
+                {typeof window !== 'undefined' ? (
+                  <a
+                    href={window.location.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 min-w-[150px] h-10 rounded-xl bg-[#1ea1ff] hover:bg-[#0d8ce6] px-3 text-xs font-extrabold text-white flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Monitor className="w-4 h-4" />
+                    <span>Open App in New Tab</span>
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={isUploading || camera.busy}
+                  onClick={() => {
+                    if (!explicitConsent) {
+                      setConsentWarning(true);
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  className="flex-1 min-w-[150px] h-10 rounded-xl border border-sky-400/50 bg-[#0d1d42] px-3 text-xs font-extrabold text-sky-200 flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Monitor className="w-4 h-4" />
-                  <span>Open App in New Browser Tab</span>
-                </a>
-              ) : null}
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Recording</span>
+                </button>
+              </div>
             </div>
           ) : isScreenActive ? (
             <button
@@ -402,12 +447,18 @@ export function CameraConsentModal({
           ) : (
             <button
               type="button"
-              disabled={!explicitConsent || camera.busy}
-              onClick={() => void camera.startScreenSharing()}
+              disabled={camera.busy}
+              onClick={() => {
+                if (!explicitConsent) {
+                  setConsentWarning(true);
+                  return;
+                }
+                void camera.startScreenSharing();
+              }}
               className={`w-full h-11 rounded-xl text-xs font-extrabold text-white flex items-center justify-center gap-2 transition-colors ${
                 explicitConsent && !camera.busy
                   ? 'bg-[#1ea1ff] hover:bg-[#0d8ce6]'
-                  : 'bg-[#18294f] text-slate-400 cursor-not-allowed'
+                  : 'bg-[#18294f] text-slate-300'
               }`}
             >
               <Monitor className="w-4 h-4" />

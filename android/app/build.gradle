@@ -13,6 +13,9 @@ android {
     namespace "com.agbattle.app"
     compileSdk rootProject.ext.compileSdkVersion
     buildToolsVersion "35.0.0"
+    buildFeatures {
+        buildConfig true
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21

@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
+import { sendNotification as sendWebPushNotification, setVapidDetails } from 'web-push';
 
 const FIREBASE_PROJECT_ID =
   process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0372029095';
@@ -14,6 +17,30 @@ const ADMOB_REWARD_HMAC_SECRET =
   process.env.ADMOB_REWARD_HMAC_SECRET ||
   process.env.ADMOB_SSV_KEY ||
   'ag_battle_admob_reward_hmac_v1';
+
+function getServerAdminMessaging() {
+  try {
+    if (getApps().length > 0) {
+      return getMessaging(getApp());
+    }
+    const rawSa = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
+    if (rawSa) {
+      const parsed = JSON.parse(rawSa) as ServiceAccount;
+      const app = initializeApp({
+        credential: cert(parsed),
+        projectId: parsed.projectId || FIREBASE_PROJECT_ID,
+      });
+      return getMessaging(app);
+    }
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+      const app = initializeApp({ projectId: FIREBASE_PROJECT_ID });
+      return getMessaging(app);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 interface ApiRequest extends IncomingMessage {
   query?: Record<string, string | string[] | undefined>;
@@ -345,17 +372,106 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     }
 
     let subscriptionsCount = 0;
+    let uniqueUsersCount = 0;
     try {
-      const pushResp = await fetch(`${getFirestoreDocsBase()}/pushSubscriptions?pageSize=200`, {
+      const uids = new Set<string>();
+      const [pushResp, fcmResp] = await Promise.all([
+        fetch(`${getFirestoreDocsBase()}/pushSubscriptions?pageSize=200`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+        fetch(`${getFirestoreDocsBase()}/fcmTokens?pageSize=200`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+      ]);
+      if (pushResp?.ok) {
+        const pushData = (await pushResp.json()) as {
+          documents?: Array<{ fields?: { uid?: { stringValue?: string } } }>;
+        };
+        const docs = Array.isArray(pushData.documents) ? pushData.documents : [];
+        subscriptionsCount += docs.length;
+        for (const d of docs) {
+          const u = d.fields?.uid?.stringValue;
+          if (u) uids.add(u);
+        }
+      }
+      if (fcmResp?.ok) {
+        const fcmData = (await fcmResp.json()) as {
+          documents?: Array<{ fields?: { uid?: { stringValue?: string } } }>;
+        };
+        const docs = Array.isArray(fcmData.documents) ? fcmData.documents : [];
+        subscriptionsCount += docs.length;
+        for (const d of docs) {
+          const u = d.fields?.uid?.stringValue;
+          if (u) uids.add(u);
+        }
+      }
+      uniqueUsersCount = uids.size || subscriptionsCount;
+    } catch {
+      subscriptionsCount = 0;
+      uniqueUsersCount = 0;
+    }
+
+    let cameraPublishersCount = 0;
+    try {
+      const camResp = await fetch(`${getFirestoreDocsBase()}/cameraSignals?pageSize=100`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${caller.token}` },
       });
-      if (pushResp.ok) {
-        const pushData = (await pushResp.json()) as { documents?: unknown[] };
-        subscriptionsCount = Array.isArray(pushData.documents) ? pushData.documents.length : 0;
+      if (camResp.ok) {
+        const camData = (await camResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              active?: { booleanValue?: boolean };
+              updatedAtMs?: { integerValue?: string; doubleValue?: number };
+            };
+          }>;
+        };
+        const now = Date.now();
+        for (const d of camData.documents || []) {
+          const active = d.fields?.active?.booleanValue === true;
+          const updatedAtMs = Number(
+            d.fields?.updatedAtMs?.integerValue || d.fields?.updatedAtMs?.doubleValue || 0
+          );
+          if (active && (!updatedAtMs || now - updatedAtMs < 120_000)) {
+            cameraPublishersCount += 1;
+          }
+        }
       }
     } catch {
-      subscriptionsCount = 0;
+      cameraPublishersCount = 0;
+    }
+
+    let recordingFiles = 0;
+    let recordingBytes = 0;
+    try {
+      const recResp = await fetch(`${getFirestoreDocsBase()}/screenRecordings?pageSize=200`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${caller.token}` },
+      });
+      if (recResp.ok) {
+        const recData = (await recResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              status?: { stringValue?: string };
+              sizeBytes?: { integerValue?: string; doubleValue?: number };
+            };
+          }>;
+        };
+        for (const d of recData.documents || []) {
+          if (d.fields?.status?.stringValue === 'Saved') {
+            recordingFiles += 1;
+            const sz = Number(
+              d.fields?.sizeBytes?.integerValue || d.fields?.sizeBytes?.doubleValue || 0
+            );
+            if (Number.isFinite(sz) && sz > 0) recordingBytes += sz;
+          }
+        }
+      }
+    } catch {
+      recordingFiles = 0;
+      recordingBytes = 0;
     }
 
     sendJson(res, 200, {
@@ -374,18 +490,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         heapTotalMb,
       },
       realtime: {
-        cameraPublishersCount: 0,
+        cameraPublishersCount,
         cameraViewersCount: 0,
         wsClientsCount: 0,
       },
       push: {
         subscriptionsCount,
-        uniqueUsersCount: subscriptionsCount,
+        uniqueUsersCount,
         scheduledJobsCount: 0,
       },
       storage: {
-        recordingFiles: 0,
-        recordingBytes: 0,
+        recordingFiles,
+        recordingBytes,
         maxQuotaBytes: 0,
         usedPct: 0,
         pendingChunkSessions: 0,
@@ -561,13 +677,28 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       return;
     }
     const body = await readJsonBody(req);
-    const placement = typeof body.placement === 'string' ? body.placement : 'rewarded';
-    const coins = typeof body.coins === 'number' ? Math.max(0, Math.min(500, body.coins)) : 10;
+    const placementRaw =
+      typeof body.format === 'string'
+        ? body.format
+        : typeof body.placement === 'string'
+        ? body.placement
+        : 'rewarded';
+    const placement = placementRaw === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'rewarded';
+    const rawCoins =
+      typeof body.expectedCoins === 'number'
+        ? body.expectedCoins
+        : typeof body.coins === 'number'
+        ? body.coins
+        : 10;
+    const coins = Number.isFinite(rawCoins)
+      ? Math.max(0, Math.min(500, Math.floor(rawCoins)))
+      : 10;
     const nonce = crypto.randomBytes(16).toString('hex');
-    const sig = crypto
+    const rawHmac = crypto
       .createHmac('sha256', ADMOB_REWARD_HMAC_SECRET)
       .update(`${caller.uid}:${nonce}:${placement}:${coins}`)
       .digest('hex');
+    const signature = `${coins}.${rawHmac}`;
     rewardedSessions.set(nonce, {
       uid: caller.uid,
       placement,
@@ -575,7 +706,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       createdAtMs: Date.now(),
       used: false,
     });
-    sendJson(res, 200, { nonce, sig, customData: `${caller.uid}:${nonce}` });
+    sendJson(res, 200, {
+      nonce,
+      signature,
+      sig: signature,
+      customData: `${caller.uid}:${nonce}`,
+      expectedCoins: coins,
+    });
     return;
   }
 
@@ -586,26 +723,67 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       return;
     }
     const body = await readJsonBody(req);
-    const nonce = typeof body.nonce === 'string' ? body.nonce : '';
-    const sig = typeof body.sig === 'string' ? body.sig : '';
-    const placement = typeof body.placement === 'string' ? body.placement : 'rewarded';
-    const coins = typeof body.coins === 'number' ? Math.max(0, Math.min(500, body.coins)) : 10;
+    if (body.nativeRewarded === false) {
+      sendJson(res, 400, { verified: false, error: 'Ad was not completed.' });
+      return;
+    }
+    const nonce = typeof body.nonce === 'string' ? body.nonce.trim() : '';
+    const sig =
+      typeof body.signature === 'string'
+        ? body.signature.trim()
+        : typeof body.sig === 'string'
+        ? body.sig.trim()
+        : '';
+    const placementRaw =
+      typeof body.format === 'string'
+        ? body.format
+        : typeof body.placement === 'string'
+        ? body.placement
+        : 'rewarded';
+    const placement = placementRaw === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'rewarded';
 
     const mem = nonce ? rewardedSessions.get(nonce) : undefined;
     if (mem && !mem.used && mem.uid === caller.uid) {
       mem.used = true;
-      sendJson(res, 200, { verified: true, coins: mem.coins });
+      sendJson(res, 200, {
+        verified: true,
+        coins: mem.coins,
+        coinsApproved: mem.coins,
+        verificationMethod: 'native_signed_session',
+      });
       return;
     }
 
-    const expectedSig = crypto
-      .createHmac('sha256', ADMOB_REWARD_HMAC_SECRET)
-      .update(`${caller.uid}:${nonce}:${placement}:${coins}`)
-      .digest('hex');
+    if (nonce && sig) {
+      let signedCoins =
+        typeof body.coins === 'number' && Number.isFinite(body.coins)
+          ? Math.max(0, Math.min(500, Math.floor(body.coins)))
+          : 10;
+      let providedHex = sig;
+      const dotIdx = sig.indexOf('.');
+      if (dotIdx > 0) {
+        const parsed = Number(sig.slice(0, dotIdx));
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 500) {
+          signedCoins = Math.floor(parsed);
+          providedHex = sig.slice(dotIdx + 1);
+        }
+      }
+      const expectedHex = crypto
+        .createHmac('sha256', ADMOB_REWARD_HMAC_SECRET)
+        .update(`${caller.uid}:${nonce}:${placement}:${signedCoins}`)
+        .digest('hex');
 
-    if (nonce && sig && sig === expectedSig) {
-      sendJson(res, 200, { verified: true, coins });
-      return;
+      const a = Buffer.from(providedHex, 'utf8');
+      const b = Buffer.from(expectedHex, 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+        sendJson(res, 200, {
+          verified: true,
+          coins: signedCoins,
+          coinsApproved: signedCoins,
+          verificationMethod: 'native_signed_session',
+        });
+        return;
+      }
     }
 
     sendJson(res, 400, { verified: false, error: 'Invalid or expired reward session' });
@@ -634,13 +812,37 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       return;
     }
     let count = 0;
+    const uniqueUids = new Set<string>();
     try {
-      const pushResp = await fetch(`${getFirestoreDocsBase()}/pushSubscriptions?pageSize=200`, {
-        headers: { Authorization: `Bearer ${caller.token}` },
-      });
-      if (pushResp.ok) {
-        const pushData = (await pushResp.json()) as { documents?: unknown[] };
-        count = Array.isArray(pushData.documents) ? pushData.documents.length : 0;
+      const [pushResp, fcmResp] = await Promise.all([
+        fetch(`${getFirestoreDocsBase()}/pushSubscriptions?pageSize=200`, {
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+        fetch(`${getFirestoreDocsBase()}/fcmTokens?pageSize=200`, {
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+      ]);
+      if (pushResp?.ok) {
+        const pushData = (await pushResp.json()) as {
+          documents?: Array<{ fields?: { uid?: { stringValue?: string } } }>;
+        };
+        const docs = Array.isArray(pushData.documents) ? pushData.documents : [];
+        count += docs.length;
+        for (const d of docs) {
+          const u = d.fields?.uid?.stringValue;
+          if (u) uniqueUids.add(u);
+        }
+      }
+      if (fcmResp?.ok) {
+        const fcmData = (await fcmResp.json()) as {
+          documents?: Array<{ fields?: { uid?: { stringValue?: string } } }>;
+        };
+        const docs = Array.isArray(fcmData.documents) ? fcmData.documents : [];
+        count += docs.length;
+        for (const d of docs) {
+          const u = d.fields?.uid?.stringValue;
+          if (u) uniqueUids.add(u);
+        }
       }
     } catch {
       count = 0;
@@ -648,7 +850,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     sendJson(res, 200, {
       configured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
       activeDeviceCount: count,
-      uniqueUsersCount: count,
+      uniqueUsersCount: uniqueUids.size || count,
       statsById: {},
     });
     return;
@@ -679,15 +881,268 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       sendJson(res, 401, { error: 'Authentication required' });
       return;
     }
-    sendJson(res, 200, { sent: 0, totalTargets: 0, scheduled: false });
+    const isTestSelf = pathname === '/api/push/test-self';
+    if (!isTestSelf) {
+      const allowed = await isAuthorizedAdmin(caller, 'notifications');
+      if (!allowed) {
+        sendJson(res, 403, { error: 'Administrator permission required' });
+        return;
+      }
+    }
+    const body = await readJsonBody(req);
+    const title =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 120)
+        : 'AG BATTLE Alert';
+    const message =
+      typeof body.message === 'string' && body.message.trim()
+        ? body.message.trim().slice(0, 2000)
+        : 'Notifications are active on this device.';
+    const notificationId =
+      typeof body.notificationId === 'string' && body.notificationId.trim()
+        ? body.notificationId.trim().slice(0, 128)
+        : `push_${Date.now()}`;
+    const category =
+      typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'push';
+    const targetType = isTestSelf
+      ? 'user'
+      : body.targetType === 'group' || body.targetType === 'user' || body.targetType === 'users'
+      ? body.targetType
+      : 'all';
+    const targetGroup =
+      body.targetGroup === 'verified' || body.targetGroup === 'participants'
+        ? body.targetGroup
+        : 'active';
+    const targetUserId = isTestSelf
+      ? caller.uid
+      : typeof body.targetUserId === 'string'
+      ? body.targetUserId.trim()
+      : undefined;
+    const targetUserIds = Array.isArray(body.targetUserIds)
+      ? new Set(body.targetUserIds.map(String))
+      : null;
+    const url =
+      typeof body.url === 'string' && body.url.startsWith('/')
+        ? body.url.slice(0, 240)
+        : category === 'tournament'
+        ? '/?dest=contests'
+        : category === 'reward'
+        ? '/?dest=wallet'
+        : '/?dest=announcements';
+    const destination =
+      category === 'reward' ? 'wallet' : category === 'tournament' ? 'contests' : 'announcements';
+
+    const matchesDoc = (fields?: {
+      uid?: { stringValue?: string };
+      active?: { booleanValue?: boolean };
+      verified?: { booleanValue?: boolean };
+      participant?: { booleanValue?: boolean };
+    }): boolean => {
+      const uid = fields?.uid?.stringValue || '';
+      if (!uid) return false;
+      if (targetType === 'all') return true;
+      if (targetType === 'user') return Boolean(targetUserId && uid === targetUserId);
+      if (targetType === 'users') return Boolean(targetUserIds && targetUserIds.has(uid));
+      if (targetType === 'group') {
+        if (targetGroup === 'active') return fields?.active?.booleanValue !== false;
+        if (targetGroup === 'verified') return Boolean(fields?.verified?.booleanValue);
+        if (targetGroup === 'participants') return Boolean(fields?.participant?.booleanValue);
+      }
+      return true;
+    };
+
+    try {
+      const [pushResp, fcmResp] = await Promise.all([
+        fetch(`${getFirestoreDocsBase()}/pushSubscriptions?pageSize=250`, {
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+        fetch(`${getFirestoreDocsBase()}/fcmTokens?pageSize=250`, {
+          headers: { Authorization: `Bearer ${caller.token}` },
+        }).catch(() => null),
+      ]);
+
+      const webTargets: Array<{ endpoint: string; keys: { p256dh: string; auth: string } }> = [];
+      if (pushResp?.ok) {
+        const pushData = (await pushResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              uid?: { stringValue?: string };
+              endpoint?: { stringValue?: string };
+              p256dh?: { stringValue?: string };
+              auth?: { stringValue?: string };
+              active?: { booleanValue?: boolean };
+              verified?: { booleanValue?: boolean };
+              participant?: { booleanValue?: boolean };
+            };
+          }>;
+        };
+        for (const doc of pushData.documents || []) {
+          const f = doc.fields;
+          if (!matchesDoc(f)) continue;
+          const endpoint = f?.endpoint?.stringValue || '';
+          const p256dh = f?.p256dh?.stringValue || '';
+          const authSecret = f?.auth?.stringValue || '';
+          if (endpoint && p256dh && authSecret) {
+            webTargets.push({ endpoint, keys: { p256dh, auth: authSecret } });
+          }
+        }
+      }
+
+      const fcmTokens: string[] = [];
+      if (fcmResp?.ok) {
+        const fcmData = (await fcmResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              uid?: { stringValue?: string };
+              token?: { stringValue?: string };
+              active?: { booleanValue?: boolean };
+              verified?: { booleanValue?: boolean };
+              participant?: { booleanValue?: boolean };
+            };
+          }>;
+        };
+        for (const doc of fcmData.documents || []) {
+          const f = doc.fields;
+          if (!matchesDoc(f)) continue;
+          const tok = (f?.token?.stringValue || '').trim();
+          if (tok.length >= 20) fcmTokens.push(tok);
+        }
+      }
+
+      let sent = 0;
+      let failed = 0;
+
+      const vapidPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+      const vapidPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+      const vapidSub = (process.env.VAPID_SUBJECT || 'mailto:support@agbattle.app').trim();
+      if (webTargets.length > 0 && vapidPub && vapidPriv) {
+        setVapidDetails(vapidSub, vapidPub, vapidPriv);
+        const webPayload = JSON.stringify({
+          notification: {
+            title,
+            body: message,
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag: notificationId,
+          },
+          data: { notificationId, category, url, destination, title, body: message },
+        });
+        await Promise.all(
+          webTargets.map(async (sub) => {
+            try {
+              await sendWebPushNotification(sub, webPayload, { urgency: 'high', TTL: 86400 });
+              sent += 1;
+            } catch {
+              failed += 1;
+            }
+          })
+        );
+      }
+
+      const messaging = getServerAdminMessaging();
+      if (fcmTokens.length > 0 && messaging) {
+        const channelId =
+          category === 'reward'
+            ? 'ag_battle_rewards'
+            : category === 'tournament'
+            ? 'ag_battle_tournaments'
+            : 'ag_battle_alerts';
+        for (let i = 0; i < fcmTokens.length; i += 500) {
+          const chunk = fcmTokens.slice(i, i + 500);
+          try {
+            const batch = await messaging.sendEachForMulticast({
+              tokens: chunk,
+              notification: { title, body: message },
+              android: {
+                priority: 'high',
+                ttl: 86400_000,
+                notification: {
+                  channelId,
+                  icon: 'ic_stat_ag_battle',
+                  color: '#38BDF8',
+                  sound: 'default',
+                  defaultSound: true,
+                  priority: 'high',
+                  visibility: 'public',
+                  tag: notificationId,
+                },
+              },
+              data: {
+                notificationId,
+                tag: notificationId,
+                category,
+                url,
+                destination,
+                title,
+                body: message,
+                sentAtMs: String(Date.now()),
+              },
+            });
+            sent += batch.successCount;
+            failed += batch.failureCount;
+          } catch {
+            failed += chunk.length;
+          }
+        }
+      }
+
+      sendJson(res, 200, {
+        ok: true,
+        sent,
+        failed,
+        totalTargets: webTargets.length + fcmTokens.length,
+        scheduled: false,
+      });
+    } catch {
+      sendJson(res, 500, { error: 'Could not dispatch push notification' });
+    }
     return;
   }
 
-  // 7. Recording / Camera Vault Stats (JSON fallback for serverless)
+  // 7. Recording / Camera Vault Stats (Firestore REST for serverless)
   if (pathname === '/api/recordings/stats' && req.method === 'GET') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'recordings_view');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'Recordings permission required' });
+      return;
+    }
+    let totalFiles = 0;
+    let totalBytes = 0;
+    try {
+      const recResp = await fetch(`${getFirestoreDocsBase()}/screenRecordings?pageSize=200`, {
+        headers: { Authorization: `Bearer ${caller.token}` },
+      });
+      if (recResp.ok) {
+        const recData = (await recResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              status?: { stringValue?: string };
+              sizeBytes?: { integerValue?: string; doubleValue?: number };
+            };
+          }>;
+        };
+        for (const d of recData.documents || []) {
+          if (d.fields?.status?.stringValue === 'Saved') {
+            totalFiles += 1;
+            const sz = Number(
+              d.fields?.sizeBytes?.integerValue || d.fields?.sizeBytes?.doubleValue || 0
+            );
+            if (Number.isFinite(sz) && sz > 0) totalBytes += sz;
+          }
+        }
+      }
+    } catch {
+      totalFiles = 0;
+      totalBytes = 0;
+    }
     sendJson(res, 200, {
-      totalFiles: 0,
-      totalBytes: 0,
+      totalFiles,
+      totalBytes,
       maxQuotaBytes: 0,
       usedPct: 0,
       pendingChunkSessions: 0,
@@ -696,7 +1151,62 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   }
 
   if (pathname === '/api/camera/sessions' && req.method === 'GET') {
-    sendJson(res, 200, { sessions: [], serverTimeMs: Date.now() });
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'screen_share_view');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'Screen share monitoring permission required' });
+      return;
+    }
+    const sessions: Array<{
+      uid: string;
+      username: string;
+      cameraType: string;
+      sharingStatus: string;
+      sessionId: string;
+      updatedAtMs: number;
+    }> = [];
+    try {
+      const camResp = await fetch(`${getFirestoreDocsBase()}/cameraSignals?pageSize=100`, {
+        headers: { Authorization: `Bearer ${caller.token}` },
+      });
+      if (camResp.ok) {
+        const camData = (await camResp.json()) as {
+          documents?: Array<{
+            fields?: {
+              uid?: { stringValue?: string };
+              username?: { stringValue?: string };
+              cameraType?: { stringValue?: string };
+              sharingStatus?: { stringValue?: string };
+              sessionId?: { stringValue?: string };
+              active?: { booleanValue?: boolean };
+              updatedAtMs?: { integerValue?: string; doubleValue?: number };
+            };
+          }>;
+        };
+        const now = Date.now();
+        for (const d of camData.documents || []) {
+          const f = d.fields;
+          if (!f || f.active?.booleanValue !== true) continue;
+          const updatedAtMs = Number(f.updatedAtMs?.integerValue || f.updatedAtMs?.doubleValue || 0);
+          if (updatedAtMs && now - updatedAtMs >= 120_000) continue;
+          sessions.push({
+            uid: f.uid?.stringValue || '',
+            username: f.username?.stringValue || 'Player',
+            cameraType: f.cameraType?.stringValue || 'screen',
+            sharingStatus: f.sharingStatus?.stringValue || 'Sharing Active',
+            sessionId: f.sessionId?.stringValue || '',
+            updatedAtMs,
+          });
+        }
+      }
+    } catch {
+      // Return empty active session list safely
+    }
+    sendJson(res, 200, { sessions, serverTimeMs: Date.now() });
     return;
   }
 

@@ -229,10 +229,10 @@ public class ScreenRecordForegroundService extends Service {
                 int rawHeight = Math.max(640, metrics.heightPixels);
                 int densityDpi = Math.max(160, metrics.densityDpi);
 
-                // Scale cleanly to max 720p long/short dimension while keeping even H.264 dimensions
+                // Scale cleanly to max 720p while keeping H.264 16-pixel aligned dimensions
                 double scale = Math.min(1.0, Math.min(720.0 / Math.min(rawWidth, rawHeight), 1280.0 / Math.max(rawWidth, rawHeight)));
-                int videoWidth = makeEven(Math.max(360, (int) Math.round(rawWidth * scale)));
-                int videoHeight = makeEven(Math.max(360, (int) Math.round(rawHeight * scale)));
+                int videoWidth = makeMultipleOf16(Math.max(320, (int) Math.round(rawWidth * scale)));
+                int videoHeight = makeMultipleOf16(Math.max(320, (int) Math.round(rawHeight * scale)));
 
                 File outDir = getRecordingsDirectory(this);
                 File outFile = new File(outDir, recordingId + ".mp4");
@@ -245,23 +245,20 @@ public class ScreenRecordForegroundService extends Service {
                         && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                         == PackageManager.PERMISSION_GRANTED;
 
-                MediaRecorder recorder = createMediaRecorder();
-                if (canRecordAudio) {
-                    recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+                MediaRecorder recorder;
+                try {
+                    recorder = prepareConfiguredRecorder(outFile, videoWidth, videoHeight, 2_200_000, 24, canRecordAudio);
+                } catch (IOException | RuntimeException primaryErr) {
+                    // Fallback safely to 480p video-only if audio or 720p codec profile fails on this GPU
+                    double fallbackScale = Math.min(1.0, Math.min(480.0 / Math.min(rawWidth, rawHeight), 854.0 / Math.max(rawWidth, rawHeight)));
+                    videoWidth = makeMultipleOf16(Math.max(320, (int) Math.round(rawWidth * fallbackScale)));
+                    videoHeight = makeMultipleOf16(Math.max(320, (int) Math.round(rawHeight * fallbackScale)));
+                    if (outFile.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        outFile.delete();
+                    }
+                    recorder = prepareConfiguredRecorder(outFile, videoWidth, videoHeight, 1_200_000, 20, false);
                 }
-                recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
-                recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
-                recorder.setOutputFile(outFile.getAbsolutePath());
-                recorder.setVideoSize(videoWidth, videoHeight);
-                recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
-                if (canRecordAudio) {
-                    recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
-                    recorder.setAudioEncodingBitRate(96_000);
-                    recorder.setAudioSamplingRate(44_100);
-                }
-                recorder.setVideoEncodingBitRate(2_200_000);
-                recorder.setVideoFrameRate(24);
-                recorder.prepare();
 
                 projectionCallback = new MediaProjection.Callback() {
                     @Override
@@ -311,6 +308,46 @@ public class ScreenRecordForegroundService extends Service {
                 stopForegroundCompat();
                 stopSelf();
             }
+        }
+    }
+
+    private MediaRecorder prepareConfiguredRecorder(
+            File outFile,
+            int videoWidth,
+            int videoHeight,
+            int bitrate,
+            int fps,
+            boolean withAudio
+    ) throws IOException {
+        MediaRecorder recorder = createMediaRecorder();
+        try {
+            if (withAudio) {
+                recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            }
+            recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setOutputFile(outFile.getAbsolutePath());
+            recorder.setVideoSize(videoWidth, videoHeight);
+            recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
+            if (withAudio) {
+                recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                recorder.setAudioEncodingBitRate(96_000);
+                recorder.setAudioSamplingRate(44_100);
+            }
+            recorder.setVideoEncodingBitRate(bitrate);
+            recorder.setVideoFrameRate(fps);
+            recorder.prepare();
+            return recorder;
+        } catch (IOException | RuntimeException e) {
+            try {
+                recorder.reset();
+            } catch (RuntimeException ignored) {
+            }
+            try {
+                recorder.release();
+            } catch (RuntimeException ignored) {
+            }
+            throw e;
         }
     }
 
@@ -492,8 +529,8 @@ public class ScreenRecordForegroundService extends Service {
                 .build();
     }
 
-    private static int makeEven(int value) {
-        return (value % 2 == 0) ? value : value - 1;
+    private static int makeMultipleOf16(int value) {
+        return Math.max(320, (value / 16) * 16);
     }
 
     @Override

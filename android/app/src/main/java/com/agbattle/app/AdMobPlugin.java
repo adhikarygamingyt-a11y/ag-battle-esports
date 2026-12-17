@@ -4,8 +4,11 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -51,6 +54,7 @@ import com.google.android.ump.UserMessagingPlatform;
 import org.json.JSONException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,12 +65,17 @@ import java.util.Map;
  */
 @CapacitorPlugin(name = "AGAdMob")
 public class AdMobPlugin extends Plugin {
+    private static final String TAG = "AGAdMob";
+    private static final long RETRY_DELAY_MS = 3000L;
+
     private boolean sdkInitialized = false;
+    private boolean sdkTestMode = true;
     private AdView bannerAdView = null;
     private InterstitialAd interstitialAd = null;
     private RewardedAd rewardedAd = null;
     private RewardedInterstitialAd rewardedInterstitialAd = null;
     private final Map<String, NativeSlotHolder> nativeSlots = new HashMap<>();
+    private final Handler retryHandler = new Handler(Looper.getMainLooper());
 
     private static class NativeSlotHolder {
         NativeAd nativeAd;
@@ -75,11 +84,25 @@ public class AdMobPlugin extends Plugin {
 
     private Activity requireActivitySafe(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null || activity.isFinishing()) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             call.reject("Activity unavailable.");
             return null;
         }
         return activity;
+    }
+
+    private static boolean isSampleTestAdId(String id) {
+        return id != null && id.contains("3940256099942544");
+    }
+
+    private boolean isTransientLoadError(LoadAdError error) {
+        int code = error.getCode();
+        return code == AdRequest.ERROR_CODE_INTERNAL_ERROR
+                || code == AdRequest.ERROR_CODE_NETWORK_ERROR;
+    }
+
+    private String formatAdError(LoadAdError error) {
+        return error.getMessage() + " [code=" + error.getCode() + ", domain=" + error.getDomain() + "]";
     }
 
     private AdRequest buildAdRequest() {
@@ -156,34 +179,45 @@ public class AdMobPlugin extends Plugin {
         Activity activity = requireActivitySafe(call);
         if (activity == null) return;
 
-        boolean testMode = call.getBoolean("testMode", true);
-        JSArray deviceIdsArr = call.getArray("testDeviceIds");
+        boolean requestedTestMode = call.getBoolean("testMode", true);
+        boolean isReleaseBuild = !BuildConfig.DEBUG;
+        // Release APKs only allow test ads when Admin explicitly toggles Test Ad Mode ON;
+        // in production mode, strictly clear all test device IDs.
+        boolean effectiveTestMode = requestedTestMode;
+        sdkTestMode = effectiveTestMode;
+
         List<String> testDeviceIds = new ArrayList<>();
-        if (testMode) {
-            testDeviceIds.add(AdRequest.DEVICE_ID_EMULATOR);
-        }
-        if (deviceIdsArr != null) {
-            for (int i = 0; i < deviceIdsArr.length(); i++) {
-                try {
-                    String id = deviceIdsArr.getString(i);
-                    if (id != null && !id.trim().isEmpty()) {
-                        testDeviceIds.add(id.trim());
+        if (effectiveTestMode) {
+            if (!isReleaseBuild) {
+                testDeviceIds.add(AdRequest.DEVICE_ID_EMULATOR);
+            }
+            JSArray deviceIdsArr = call.getArray("testDeviceIds");
+            if (deviceIdsArr != null) {
+                for (int i = 0; i < deviceIdsArr.length(); i++) {
+                    try {
+                        String id = deviceIdsArr.getString(i);
+                        if (id != null && !id.trim().isEmpty()) {
+                            testDeviceIds.add(id.trim());
+                        }
+                    } catch (JSONException ignored) {
                     }
-                } catch (JSONException ignored) {
                 }
             }
+        } else {
+            testDeviceIds = Collections.emptyList();
         }
 
+        final List<String> finalTestDeviceIds = testDeviceIds;
         activity.runOnUiThread(() -> {
             RequestConfiguration rc = new RequestConfiguration.Builder()
-                    .setTestDeviceIds(testDeviceIds)
+                    .setTestDeviceIds(finalTestDeviceIds)
                     .build();
             MobileAds.setRequestConfiguration(rc);
 
             if (sdkInitialized) {
                 JSObject res = new JSObject();
                 res.put("initialized", true);
-                res.put("testMode", testMode);
+                res.put("testMode", effectiveTestMode);
                 call.resolve(res);
                 return;
             }
@@ -192,7 +226,7 @@ public class AdMobPlugin extends Plugin {
                 sdkInitialized = true;
                 JSObject res = new JSObject();
                 res.put("initialized", true);
-                res.put("testMode", testMode);
+                res.put("testMode", effectiveTestMode);
                 call.resolve(res);
             });
         });
@@ -206,6 +240,11 @@ public class AdMobPlugin extends Plugin {
         String adUnitId = call.getString("adUnitId");
         if (adUnitId == null || adUnitId.trim().isEmpty()) {
             call.reject("Missing banner adUnitId.");
+            return;
+        }
+        String trimmedUnitId = adUnitId.trim();
+        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
+            call.reject("Sample Google test banner Ad Unit ID blocked in production mode.");
             return;
         }
         String position = call.getString("position", "bottom");
@@ -336,29 +375,46 @@ public class AdMobPlugin extends Plugin {
             call.reject("Missing interstitial adUnitId.");
             return;
         }
+        String trimmedUnitId = adUnitId.trim();
+        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
+            call.reject("Sample Google test interstitial Ad Unit ID blocked in production mode.");
+            return;
+        }
+        loadInterstitialInternal(activity, trimmedUnitId, call, 0);
+    }
 
-        activity.runOnUiThread(() ->
-                InterstitialAd.load(
-                        activity,
-                        adUnitId.trim(),
-                        buildAdRequest(),
-                        new InterstitialAdLoadCallback() {
-                            @Override
-                            public void onAdLoaded(@NonNull InterstitialAd ad) {
-                                interstitialAd = ad;
-                                JSObject res = new JSObject();
-                                res.put("loaded", true);
-                                call.resolve(res);
-                            }
-
-                            @Override
-                            public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                                interstitialAd = null;
-                                call.reject(loadAdError.getMessage());
-                            }
+    private void loadInterstitialInternal(Activity activity, String adUnitId, PluginCall call, int attempt) {
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("Activity destroyed during interstitial load.");
+                return;
+            }
+            InterstitialAd.load(
+                    activity,
+                    adUnitId,
+                    buildAdRequest(),
+                    new InterstitialAdLoadCallback() {
+                        @Override
+                        public void onAdLoaded(@NonNull InterstitialAd ad) {
+                            interstitialAd = ad;
+                            JSObject res = new JSObject();
+                            res.put("loaded", true);
+                            call.resolve(res);
                         }
-                )
-        );
+
+                        @Override
+                        public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                            interstitialAd = null;
+                            Log.w(TAG, "Interstitial failed (attempt " + attempt + "): " + formatAdError(loadAdError));
+                            if (attempt == 0 && isTransientLoadError(loadAdError) && !activity.isFinishing() && !activity.isDestroyed()) {
+                                retryHandler.postDelayed(() -> loadInterstitialInternal(activity, adUnitId, call, 1), RETRY_DELAY_MS);
+                                return;
+                            }
+                            call.reject(formatAdError(loadAdError));
+                        }
+                    }
+            );
+        });
     }
 
     @PluginMethod
@@ -414,39 +470,63 @@ public class AdMobPlugin extends Plugin {
             call.reject("Missing rewarded adUnitId.");
             return;
         }
+        String trimmedUnitId = adUnitId.trim();
+        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
+            call.reject("Sample Google test rewarded Ad Unit ID blocked in production mode.");
+            return;
+        }
         String userId = call.getString("userId", "");
         String customData = call.getString("customData", "");
+        loadRewardedInternal(activity, trimmedUnitId, userId, customData, call, 0);
+    }
 
-        activity.runOnUiThread(() ->
-                RewardedAd.load(
-                        activity,
-                        adUnitId.trim(),
-                        buildAdRequest(),
-                        new RewardedAdLoadCallback() {
-                            @Override
-                            public void onAdLoaded(@NonNull RewardedAd ad) {
-                                if (userId != null && !userId.isEmpty()) {
-                                    ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
-                                            .setUserId(userId);
-                                    if (customData != null && !customData.isEmpty()) {
-                                        ssv.setCustomData(customData);
-                                    }
-                                    ad.setServerSideVerificationOptions(ssv.build());
+    private void loadRewardedInternal(
+            Activity activity,
+            String adUnitId,
+            String userId,
+            String customData,
+            PluginCall call,
+            int attempt
+    ) {
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("Activity destroyed during rewarded load.");
+                return;
+            }
+            RewardedAd.load(
+                    activity,
+                    adUnitId,
+                    buildAdRequest(),
+                    new RewardedAdLoadCallback() {
+                        @Override
+                        public void onAdLoaded(@NonNull RewardedAd ad) {
+                            if (userId != null && !userId.isEmpty()) {
+                                ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
+                                        .setUserId(userId);
+                                if (customData != null && !customData.isEmpty()) {
+                                    ssv.setCustomData(customData);
                                 }
-                                rewardedAd = ad;
-                                JSObject res = new JSObject();
-                                res.put("loaded", true);
-                                call.resolve(res);
+                                ad.setServerSideVerificationOptions(ssv.build());
                             }
-
-                            @Override
-                            public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                                rewardedAd = null;
-                                call.reject(loadAdError.getMessage());
-                            }
+                            rewardedAd = ad;
+                            JSObject res = new JSObject();
+                            res.put("loaded", true);
+                            call.resolve(res);
                         }
-                )
-        );
+
+                        @Override
+                        public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                            rewardedAd = null;
+                            Log.w(TAG, "Rewarded failed (attempt " + attempt + "): " + formatAdError(loadAdError));
+                            if (attempt == 0 && isTransientLoadError(loadAdError) && !activity.isFinishing() && !activity.isDestroyed()) {
+                                retryHandler.postDelayed(() -> loadRewardedInternal(activity, adUnitId, userId, customData, call, 1), RETRY_DELAY_MS);
+                                return;
+                            }
+                            call.reject(formatAdError(loadAdError));
+                        }
+                    }
+            );
+        });
     }
 
     @PluginMethod
@@ -513,39 +593,63 @@ public class AdMobPlugin extends Plugin {
             call.reject("Missing rewarded interstitial adUnitId.");
             return;
         }
+        String trimmedUnitId = adUnitId.trim();
+        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
+            call.reject("Sample Google test rewarded interstitial Ad Unit ID blocked in production mode.");
+            return;
+        }
         String userId = call.getString("userId", "");
         String customData = call.getString("customData", "");
+        loadRewardedInterstitialInternal(activity, trimmedUnitId, userId, customData, call, 0);
+    }
 
-        activity.runOnUiThread(() ->
-                RewardedInterstitialAd.load(
-                        activity,
-                        adUnitId.trim(),
-                        buildAdRequest(),
-                        new RewardedInterstitialAdLoadCallback() {
-                            @Override
-                            public void onAdLoaded(@NonNull RewardedInterstitialAd ad) {
-                                if (userId != null && !userId.isEmpty()) {
-                                    ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
-                                            .setUserId(userId);
-                                    if (customData != null && !customData.isEmpty()) {
-                                        ssv.setCustomData(customData);
-                                    }
-                                    ad.setServerSideVerificationOptions(ssv.build());
+    private void loadRewardedInterstitialInternal(
+            Activity activity,
+            String adUnitId,
+            String userId,
+            String customData,
+            PluginCall call,
+            int attempt
+    ) {
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                call.reject("Activity destroyed during rewarded interstitial load.");
+                return;
+            }
+            RewardedInterstitialAd.load(
+                    activity,
+                    adUnitId,
+                    buildAdRequest(),
+                    new RewardedInterstitialAdLoadCallback() {
+                        @Override
+                        public void onAdLoaded(@NonNull RewardedInterstitialAd ad) {
+                            if (userId != null && !userId.isEmpty()) {
+                                ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
+                                        .setUserId(userId);
+                                if (customData != null && !customData.isEmpty()) {
+                                    ssv.setCustomData(customData);
                                 }
-                                rewardedInterstitialAd = ad;
-                                JSObject res = new JSObject();
-                                res.put("loaded", true);
-                                call.resolve(res);
+                                ad.setServerSideVerificationOptions(ssv.build());
                             }
-
-                            @Override
-                            public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                                rewardedInterstitialAd = null;
-                                call.reject(loadAdError.getMessage());
-                            }
+                            rewardedInterstitialAd = ad;
+                            JSObject res = new JSObject();
+                            res.put("loaded", true);
+                            call.resolve(res);
                         }
-                )
-        );
+
+                        @Override
+                        public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                            rewardedInterstitialAd = null;
+                            Log.w(TAG, "RewardedInterstitial failed (attempt " + attempt + "): " + formatAdError(loadAdError));
+                            if (attempt == 0 && isTransientLoadError(loadAdError) && !activity.isFinishing() && !activity.isDestroyed()) {
+                                retryHandler.postDelayed(() -> loadRewardedInterstitialInternal(activity, adUnitId, userId, customData, call, 1), RETRY_DELAY_MS);
+                                return;
+                            }
+                            call.reject(formatAdError(loadAdError));
+                        }
+                    }
+            );
+        });
     }
 
     @PluginMethod
@@ -614,6 +718,10 @@ public class AdMobPlugin extends Plugin {
             call.reject("Missing native adUnitId.");
             return;
         }
+        if (!sdkTestMode && isSampleTestAdId(adUnitId.trim())) {
+            call.reject("Sample Google test native Ad Unit ID blocked in production mode.");
+            return;
+        }
         int xDp = Math.max(0, call.getInt("x", 16));
         int yDp = Math.max(0, call.getInt("y", 120));
         int wDp = Math.max(200, call.getInt("width", 320));
@@ -628,7 +736,7 @@ public class AdMobPlugin extends Plugin {
 
             AdLoader loader = new AdLoader.Builder(activity, adUnitId.trim())
                     .forNativeAd(nativeAd -> {
-                        if (activity.isFinishing()) {
+                        if (activity.isFinishing() || activity.isDestroyed()) {
                             nativeAd.destroy();
                             return;
                         }
@@ -893,6 +1001,7 @@ public class AdMobPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        retryHandler.removeCallbacksAndMessages(null);
         Activity activity = getActivity();
         if (activity != null) {
             activity.runOnUiThread(() -> {

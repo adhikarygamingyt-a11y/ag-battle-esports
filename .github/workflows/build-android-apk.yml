@@ -76,7 +76,7 @@ jobs:
             '
             echo "Injected production AdMob App ID."
           else
-            echo "Using default Google test AdMob App ID."
+            echo "::warning::ADMOB_ANDROID_APP_ID secret is not set; strings.xml still contains the placeholder Google sample App ID. Set ADMOB_ANDROID_APP_ID in GitHub Repository Secrets before publishing."
           fi
 
       - name: Sync Capacitor Android project

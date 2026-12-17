@@ -105,6 +105,10 @@ let privacyOptionsRequired = false;
 let navStepCounter = 0;
 let lastInterstitialAtMs = 0;
 
+export function isGoogleTestAdId(id?: string): boolean {
+  return (id || '').trim().includes('3940256099942544');
+}
+
 export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat): string {
   if (pubSet.admobTestMode !== false) {
     return ADMOB_TEST_UNIT_IDS[format];
@@ -118,7 +122,10 @@ export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat):
     app_promo: pubSet.admobAppPromoUnitId || pubSet.admobNativeUnitId,
   };
   const custom = (map[format] || '').trim();
-  return custom || ADMOB_TEST_UNIT_IDS[format];
+  if (!custom || isGoogleTestAdId(custom)) {
+    return '';
+  }
+  return custom;
 }
 
 export async function trackAdMobEvent(input: {
@@ -233,9 +240,10 @@ export async function showInterstitialIfEligible(
   if (Date.now() - lastInterstitialAtMs < 45_000) return false;
 
   try {
+    const adUnitId = resolveAdMobUnitId(pubSet, 'interstitial');
+    if (!adUnitId) return false;
     const ready = await ensureAdMobReady(pubSet);
     if (!ready) return false;
-    const adUnitId = resolveAdMobUnitId(pubSet, 'interstitial');
     await AGAdMob.loadInterstitial({ adUnitId });
     lastInterstitialAtMs = Date.now();
     await AGAdMob.showInterstitial();
@@ -347,13 +355,19 @@ export async function watchVerifiedAdMobRewardedAd(
     throw new Error('Rewarded interstitial ads are currently disabled.');
   }
 
+  const adUnitId = resolveAdMobUnitId(pubSet, format);
+  if (!adUnitId) {
+    throw new Error(
+      `Production ${format === 'rewarded_interstitial' ? 'Rewarded Interstitial' : 'Rewarded Video'} Ad Unit ID is not configured yet in Admin → AdMob Control.`
+    );
+  }
+
   const ready = await ensureAdMobReady(pubSet);
   if (!ready) {
     throw new Error('AdMob SDK is not ready or consent was declined.');
   }
 
   const session = await prepareAdMobRewardSession(format, expectedCoins);
-  const adUnitId = resolveAdMobUnitId(pubSet, format);
 
   let showResult: { rewarded: boolean; type?: string; amount?: number };
   if (format === 'rewarded_interstitial') {

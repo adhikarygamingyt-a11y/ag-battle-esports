@@ -105,6 +105,7 @@ import {
   ensureDevicePushSubscribed,
   getDefaultPushDestinationUrl,
   getNotificationPermission,
+  getNotificationPermissionAsync,
   hasDeliveredNotification,
   hasDismissedPushPrompt,
   hasInitializedNotificationBaseline,
@@ -116,6 +117,7 @@ import {
   markNotificationBaselineInitialized,
   markNotificationDelivered,
   markPushPromptDismissed,
+  openAppNotificationSettings,
   requestPushPermission,
   resolvePushDestination,
   saveReadNotificationIds,
@@ -223,6 +225,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [capRelayCallbackUrl, setCapRelayCallbackUrl] = useState<string | null>(null);
   const fbUserRef = useRef<User | null>(null);
   fbUserRef.current = fbUser;
+  const profileRef = useRef<UserProfile | null>(null);
+  profileRef.current = profile;
 
   const [pubSet, setPubSet] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const [paySet, setPaySet] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
@@ -2082,6 +2086,31 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     navigateToPushDestination,
   ]);
 
+  // Keep pushPermission synchronized across Android OS settings changes and resume
+  useEffect(() => {
+    let disposed = false;
+    const refreshPermission = () => {
+      void getNotificationPermissionAsync().then((perm) => {
+        if (!disposed) setPushPermission(perm);
+      });
+    };
+    refreshPermission();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshPermission();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      disposed = true;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
+  }, []);
+
   // Capacitor Native Android Bridge (Back button, Deep-link Auth, FCM Push Notifications)
   useEffect(() => {
     const appName = pubSet.appName || 'AG BATTLE';
@@ -2091,8 +2120,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       onNativeAuthCallback: (payload) => {
         void handleNativeAuthCallbackRef.current(payload);
       },
+      onPermissionStatusChanged: (perm) => {
+        setPushPermission(perm);
+      },
       onSilentPushReceived: (payload) => {
         if (!payload.body) return;
+        const activeUid = profileRef.current?.uid || fbUserRef.current?.uid;
+        if (activeUid && payload.id) {
+          if (hasDeliveredNotification(activeUid, payload.id)) {
+            return;
+          }
+          markNotificationDelivered(activeUid, payload.id);
+        }
         recordActivityAlert({
           id: payload.id,
           title: payload.title,
@@ -2106,7 +2145,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               : payload.category === 'announcement'
               ? 'announcement'
               : 'push',
-          destination: resolvePushDestination({ url: payload.url, category: payload.category }),
+          destination: resolvePushDestination({
+            url: payload.url,
+            destination: payload.destination,
+            category: payload.category,
+          }),
           url: payload.url,
           category: payload.category,
         });
@@ -2129,10 +2172,32 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   useEffect(() => {
     if (!fbUser || !profile?.uid) return;
     void ensureAdMobReady(pubSet);
-    void syncCapacitorFcmToken(() => fbUser.getIdToken().catch(() => null));
-  }, [fbUser, profile?.uid, pubSet]);
+    void syncCapacitorFcmToken(() => fbUser.getIdToken().catch(() => null), {
+      active: !profile.banned && (profile.accountStatus || 'active') === 'active',
+      verified: Boolean(profile.verified),
+      participant: hasAnyRegistration || (profile.matchesPlayed || 0) > 0,
+      importanceNotice: profile.importanceNotice !== false,
+    });
+  }, [
+    fbUser,
+    profile?.uid,
+    profile?.banned,
+    profile?.accountStatus,
+    profile?.verified,
+    profile?.matchesPlayed,
+    profile?.importanceNotice,
+    hasAnyRegistration,
+    pubSet,
+  ]);
 
   const handleEnablePushAlerts = async () => {
+    if (isCapacitorNative() && pushPermission === 'denied') {
+      const opened = await openAppNotificationSettings();
+      if (opened) {
+        showToast('Turn on Notifications in Android Settings, then return to AG BATTLE.');
+        return;
+      }
+    }
     const nextPerm = await requestPushPermission();
     setPushPermission(nextPerm);
     if (nextPerm === 'granted') {
@@ -2152,7 +2217,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       }
       showToast('Background Match & Room Alerts enabled on this device!');
     } else if (nextPerm === 'denied') {
-      showToast('Notifications blocked in browser settings. Enable them to receive tray alerts.');
+      if (isCapacitorNative()) {
+        showToast('Notifications are turned off. You can allow them anytime in App Settings.');
+      } else {
+        showToast('Notifications blocked in browser settings. Enable them to receive tray alerts.');
+      }
     } else {
       showToast('OS notifications are not supported inside this browser view.');
     }
@@ -2163,7 +2232,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       const nextPerm = await requestPushPermission();
       setPushPermission(nextPerm);
       if (nextPerm !== 'granted') {
-        showToast('Allow device notifications first so alerts arrive on your phone tray.');
+        if (isCapacitorNative() && nextPerm === 'denied') {
+          showToast('Notifications are disabled in Android Settings. Enable them to receive tray alerts.');
+        } else {
+          showToast('Allow device notifications first so alerts arrive on your phone tray.');
+        }
         return;
       }
     }
@@ -2740,24 +2813,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold text-white truncate">
                       {pushPermission === 'denied'
-                        ? 'Notifications Blocked in Browser'
+                        ? isCapacitorNative()
+                          ? 'Notifications Disabled in App Settings'
+                          : 'Notifications Blocked in Browser'
                         : 'Turn on Match & Room Alerts'}
                     </p>
                     <p className="text-[11px] text-[#94a3b8]">
                       {pushPermission === 'denied'
-                        ? 'Open Site Settings → Notifications → Allow so Room ID, wallet & match alerts appear on your phone tray.'
+                        ? isCapacitorNative()
+                          ? 'Tap Settings to enable push alerts for Room ID, wallet & match times whenever you want.'
+                          : 'Open Site Settings → Notifications → Allow so Room ID, wallet & match alerts appear on your phone tray.'
                         : 'Receive Room ID, match time, prize & wallet alerts even when AG BATTLE is closed'}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {pushPermission === 'default' ? (
+                  {pushPermission === 'default' || (isCapacitorNative() && pushPermission === 'denied') ? (
                     <button
                       type="button"
                       onClick={() => void handleEnablePushAlerts()}
                       className="h-8 px-3 rounded-lg bg-[#1ea1ff] text-[11px] font-extrabold text-white"
                     >
-                      Enable
+                      {pushPermission === 'denied' ? 'Settings' : 'Enable'}
                     </button>
                   ) : null}
                   <button

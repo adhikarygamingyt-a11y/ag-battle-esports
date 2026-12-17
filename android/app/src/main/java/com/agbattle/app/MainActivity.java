@@ -1,5 +1,6 @@
 package com.agbattle.app;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
@@ -12,7 +13,13 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ScreenCapturePlugin.class);
         registerPlugin(AdMobPlugin.class);
+        registerPlugin(AGPushPlugin.class);
         super.onCreate(savedInstanceState);
+
+        try {
+            AGMessagingService.ensureNotificationChannels(getApplicationContext());
+        } catch (Throwable ignored) {
+        }
 
         if (getBridge() != null) {
             getBridge().addWebViewListener(new WebViewListener() {
@@ -24,6 +31,19 @@ public class MainActivity extends BridgeActivity {
                     return true;
                 }
             });
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        try {
+            setIntent(intent);
+            super.onNewIntent(intent);
+            AGPushPlugin.handleNewIntentFromActivity(intent);
+        } catch (Throwable ignored) {
         }
     }
 }

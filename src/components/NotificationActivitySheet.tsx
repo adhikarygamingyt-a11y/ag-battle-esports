@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bell, BellRing, CheckCheck, ChevronRight, Sparkles, X } from 'lucide-react';
+import { isCapacitorNative } from '../utils/capacitorBridge';
 import { formatRelativeTimeAgo } from '../utils/imageUtils';
 import { getKindBadgeMeta, HeadsUpKind } from './HeadsUpNotificationBanner';
 
@@ -137,13 +138,15 @@ export function NotificationActivitySheet({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {pushSupported && pushPermission === 'default' ? (
+                {pushSupported &&
+                (pushPermission === 'default' ||
+                  (isCapacitorNative() && pushPermission === 'denied')) ? (
                   <button
                     type="button"
                     onClick={onEnablePush}
                     className="min-h-[38px] px-3.5 rounded-xl bg-[#1ea1ff] hover:bg-[#168ce0] text-xs font-extrabold text-white transition-colors whitespace-nowrap"
                   >
-                    Turn On Alerts
+                    {pushPermission === 'denied' ? 'Settings' : 'Turn On Alerts'}
                   </button>
                 ) : null}
                 <button

@@ -1,5 +1,6 @@
 package com.agbattle.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
@@ -10,11 +11,14 @@ import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.IOException;
@@ -24,7 +28,10 @@ import java.io.RandomAccessFile;
  * Capacitor plugin exposing Android's native MediaProjection screen recording API
  * to AG BATTLE with explicit OS consent dialog and chunked file reading for resumable upload.
  */
-@CapacitorPlugin(name = "AGScreenCapture")
+@CapacitorPlugin(
+        name = "AGScreenCapture",
+        permissions = @Permission(strings = {Manifest.permission.RECORD_AUDIO}, alias = "microphone")
+)
 public class ScreenCapturePlugin extends Plugin {
     private static final int DEFAULT_CHUNK_BYTES = 1024 * 1024; // 1 MB per bridge read
     private static final int MAX_CHUNK_BYTES = 2 * 1024 * 1024;
@@ -99,6 +106,11 @@ public class ScreenCapturePlugin extends Plugin {
 
     @PluginMethod
     public void startScreenRecording(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.reject("Activity unavailable for screen capture.");
+            return;
+        }
         String recordingId = call.getString("recordingId", "");
         if (!ScreenRecordForegroundService.isValidRecordingId(recordingId)) {
             call.reject("Invalid recordingId format.");
@@ -110,6 +122,27 @@ public class ScreenCapturePlugin extends Plugin {
             return;
         }
 
+        boolean includeAudio = Boolean.TRUE.equals(call.getBoolean("includeAudio", false));
+        if (includeAudio && getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "handleMicPermissionResult");
+            return;
+        }
+
+        launchSystemMediaProjectionPrompt(call);
+    }
+
+    @PermissionCallback
+    private void handleMicPermissionResult(PluginCall call) {
+        if (call == null) return;
+        launchSystemMediaProjectionPrompt(call);
+    }
+
+    private void launchSystemMediaProjectionPrompt(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.reject("Activity unavailable for screen capture.");
+            return;
+        }
         MediaProjectionManager mpm =
                 (MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
         if (mpm == null) {

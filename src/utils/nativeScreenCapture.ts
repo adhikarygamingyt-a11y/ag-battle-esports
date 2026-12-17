@@ -1,5 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { User } from 'firebase/auth';
+import { ref, uploadBytesResumable } from 'firebase/storage';
+import { storage } from '../firebase';
 import { isCapacitorNative, resolveApiUrl } from './capacitorBridge';
 
 export interface NativeScreenRecordingStartResult {
@@ -120,9 +122,73 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return buffer;
 }
 
+async function uploadNativeRecordingToFirebaseStorage(params: {
+  fbUser: User;
+  recordingId: string;
+  sizeBytes: number;
+  mimeType: string;
+  safeChunkSize: number;
+  totalChunks: number;
+  onProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
+}): Promise<{ storageProvider: 'firebase_storage'; storagePath: string; totalChunks: number }> {
+  const { fbUser, recordingId, sizeBytes, mimeType, safeChunkSize, totalChunks, onProgress } =
+    params;
+
+  const parts: ArrayBuffer[] = [];
+  for (let idx = 0; idx < totalChunks; idx += 1) {
+    const offset = idx * safeChunkSize;
+    const length = Math.min(safeChunkSize, sizeBytes - offset);
+    const readRes = await AGScreenCapture.readRecordingChunk({
+      recordingId,
+      offset,
+      length,
+    });
+    const chunkBuffer = base64ToArrayBuffer(readRes.base64 || '');
+    if (chunkBuffer.byteLength > 0) {
+      parts.push(chunkBuffer);
+    }
+    const readPct = Math.min(35, Math.round(((idx + 1) / totalChunks) * 35));
+    onProgress?.(readPct, idx + 1, totalChunks);
+  }
+
+  const blob = new Blob(parts, { type: mimeType || 'video/mp4' });
+  if (blob.size <= 0) {
+    throw new Error('Recorded Android gameplay video file is empty.');
+  }
+
+  const storagePath = `recordings/${fbUser.uid}/${recordingId}.mp4`;
+  const storageRef = ref(storage, storagePath);
+
+  await new Promise<void>((resolve, reject) => {
+    const task = uploadBytesResumable(storageRef, blob, {
+      contentType: mimeType || 'video/mp4',
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        const ratio = snap.totalBytes > 0 ? snap.bytesTransferred / snap.totalBytes : 0;
+        const pct = Math.min(99, 35 + Math.round(ratio * 64));
+        const chunkEst = Math.min(totalChunks, Math.max(0, Math.round(ratio * totalChunks)));
+        onProgress?.(pct, chunkEst, totalChunks);
+      },
+      (err) => reject(err),
+      () => resolve()
+    );
+  });
+
+  onProgress?.(100, totalChunks, totalChunks);
+  await deleteNativeLocalRecording(recordingId);
+  return {
+    storageProvider: 'firebase_storage',
+    storagePath,
+    totalChunks,
+  };
+}
+
 /**
  * Streams a finalized native Android MP4 recording directly from app-private storage
- * in 1 MB chunks to the resumable server vault, then deletes the local copy upon verification.
+ * in 1 MB chunks to the resumable server vault (or Firebase Storage on serverless deployments),
+ * then deletes the local copy upon verification.
  */
 export async function uploadNativeAndroidRecordingChunked(params: {
   fbUser: User;
@@ -131,7 +197,11 @@ export async function uploadNativeAndroidRecordingChunked(params: {
   mimeType?: string;
   chunkSizeBytes?: number;
   onProgress?: (pct: number, chunksUploaded: number, chunksTotal: number) => void;
-}): Promise<{ storageProvider: 'server_vault'; storagePath: string; totalChunks: number }> {
+}): Promise<{
+  storageProvider: 'server_vault' | 'firebase_storage';
+  storagePath: string;
+  totalChunks: number;
+}> {
   const {
     fbUser,
     recordingId,
@@ -149,21 +219,38 @@ export async function uploadNativeAndroidRecordingChunked(params: {
   const totalChunks = Math.max(1, Math.ceil(sizeBytes / safeChunkSize));
   const getToken = (force = false) => fbUser.getIdToken(force);
 
-  const initToken = await getToken(false);
-  const initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${initToken}`,
-    },
-    body: JSON.stringify({
+  let initRes: Response | null = null;
+  try {
+    const initToken = await getToken(false);
+    initRes = await fetch(resolveApiUrl('/api/recordings/chunks/init'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${initToken}`,
+      },
+      body: JSON.stringify({
+        recordingId,
+        mimeType,
+        recordingType: 'screen',
+        totalChunks,
+        totalBytes: sizeBytes,
+      }),
+    });
+  } catch {
+    initRes = null;
+  }
+
+  if (!initRes || initRes.status === 404 || initRes.status === 405 || initRes.status === 501) {
+    return uploadNativeRecordingToFirebaseStorage({
+      fbUser,
       recordingId,
+      sizeBytes,
       mimeType,
-      recordingType: 'screen',
+      safeChunkSize,
       totalChunks,
-      totalBytes: sizeBytes,
-    }),
-  });
+      onProgress,
+    });
+  }
 
   if (!initRes.ok) {
     const errJson = (await initRes.json().catch(() => ({}))) as { error?: string };

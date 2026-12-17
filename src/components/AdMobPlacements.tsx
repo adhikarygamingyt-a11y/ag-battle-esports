@@ -32,14 +32,14 @@ export function AdMobBannerSlot({
   const [bannerHeightDp, setBannerHeightDp] = useState(0);
   const isNative = isCapacitorNative();
   const placements = parseBannerPlacements(pubSet.admobBannerPositionsCsv);
+  const bannerUnitId = resolveAdMobUnitId(pubSet, 'banner');
   const enabled =
     isNative &&
     !suppressAds &&
     pubSet.admobEnabled !== false &&
     pubSet.admobBannerEnabled !== false &&
+    Boolean(bannerUnitId) &&
     placements.has(placement);
-
-  const bannerUnitId = resolveAdMobUnitId(pubSet, 'banner');
 
   useEffect(() => {
     if (!enabled) {
@@ -109,8 +109,13 @@ export function AdMobNativeCard({
   const formatEnabled = isAppPromo
     ? pubSet.admobAppPromoEnabled !== false
     : pubSet.admobNativeEnabled !== false;
-  const enabled = isNative && !suppressAds && pubSet.admobEnabled !== false && formatEnabled;
   const unitId = resolveAdMobUnitId(pubSet, isAppPromo ? 'app_promo' : 'native');
+  const enabled =
+    isNative &&
+    !suppressAds &&
+    pubSet.admobEnabled !== false &&
+    formatEnabled &&
+    Boolean(unitId);
 
   useEffect(() => {
     const el = containerRef.current;

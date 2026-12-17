@@ -665,6 +665,24 @@
       },
       "required": ["endpointHash", "uid", "endpoint", "p256dh", "auth", "active", "verified", "participant", "importanceNotice", "updatedAtMs", "updatedAt"]
     },
+    "FcmTokenRecord": {
+      "title": "FcmTokenRecord",
+      "description": "Persisted native Android/iOS Firebase Cloud Messaging device token bound to an authenticated player.",
+      "type": "object",
+      "properties": {
+        "tokenHash": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "token": { "type": "string", "minLength": 20, "maxLength": 512 },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"] },
+        "active": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "participant": { "type": "boolean" },
+        "importanceNotice": { "type": "boolean" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenHash", "uid", "token", "platform", "active", "verified", "participant", "importanceNotice", "updatedAtMs", "updatedAt"]
+    },
     "ScreenRecording": {
       "title": "ScreenRecording",
       "description": "Fair-play player gameplay screen and front/back camera recording metadata linked to secure cloud monitoring storage.",
@@ -753,6 +771,7 @@
     "/supportTickets/{ticketId}/internalNotes/{noteId}": { "schema": { "$ref": "#/entities/SupportInternalNote" }, "description": "Admin-only internal investigation notes on tickets." },
     "/notifications/{notifId}": { "schema": { "$ref": "#/entities/AppNotification" }, "description": "Targeted or broadcast notifications for players." },
     "/pushSubscriptions/{subId}": { "schema": { "$ref": "#/entities/PushSubscription" }, "description": "Persisted Web Push endpoint subscriptions for closed-app mobile OS tray delivery." },
+    "/fcmTokens/{tokenId}": { "schema": { "$ref": "#/entities/FcmTokenRecord" }, "description": "Persisted native FCM device tokens for high-priority Android background and closed-app push notifications." },
     "/adminLogs/{logId}": { "schema": { "$ref": "#/entities/AdminActivityLog" }, "description": "Immutable admin audit log trail." },
     "/screenRecordings/{recId}": { "schema": { "$ref": "#/entities/ScreenRecording" }, "description": "Fair-play player screen recording metadata and storage pointers." },
     "/cameraSignals/{userId}": { "schema": { "$ref": "#/entities/CameraSignalSession" }, "description": "Live fair-play WebRTC camera signaling session doc." },

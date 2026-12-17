@@ -981,7 +981,10 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   );
   if (merged.admobEnabled === undefined) merged.admobEnabled = true;
   if (merged.admobTestMode === undefined) merged.admobTestMode = true;
-  if (!merged.admobAppId?.trim()) merged.admobAppId = DEFAULT_PUBLIC_SETTINGS.admobAppId;
+  const useTestDefaults = merged.admobTestMode !== false;
+  if (!merged.admobAppId?.trim()) {
+    merged.admobAppId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppId : '';
+  }
   if (merged.admobBannerEnabled === undefined) merged.admobBannerEnabled = true;
   if (merged.admobInterstitialEnabled === undefined) merged.admobInterstitialEnabled = true;
   if (merged.admobRewardedEnabled === undefined) merged.admobRewardedEnabled = true;
@@ -991,22 +994,28 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   if (merged.admobNativeEnabled === undefined) merged.admobNativeEnabled = true;
   if (merged.admobAppPromoEnabled === undefined) merged.admobAppPromoEnabled = true;
   if (!merged.admobBannerUnitId?.trim()) {
-    merged.admobBannerUnitId = DEFAULT_PUBLIC_SETTINGS.admobBannerUnitId;
+    merged.admobBannerUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobBannerUnitId : '';
   }
   if (!merged.admobInterstitialUnitId?.trim()) {
-    merged.admobInterstitialUnitId = DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId;
+    merged.admobInterstitialUnitId = useTestDefaults
+      ? DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId
+      : '';
   }
   if (!merged.admobRewardedUnitId?.trim()) {
-    merged.admobRewardedUnitId = DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId;
+    merged.admobRewardedUnitId = useTestDefaults
+      ? DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId
+      : '';
   }
   if (!merged.admobRewardedInterstitialUnitId?.trim()) {
-    merged.admobRewardedInterstitialUnitId = DEFAULT_PUBLIC_SETTINGS.admobRewardedInterstitialUnitId;
+    merged.admobRewardedInterstitialUnitId = useTestDefaults
+      ? DEFAULT_PUBLIC_SETTINGS.admobRewardedInterstitialUnitId
+      : '';
   }
   if (!merged.admobNativeUnitId?.trim()) {
-    merged.admobNativeUnitId = DEFAULT_PUBLIC_SETTINGS.admobNativeUnitId;
+    merged.admobNativeUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobNativeUnitId : '';
   }
   if (!merged.admobAppPromoUnitId?.trim()) {
-    merged.admobAppPromoUnitId = DEFAULT_PUBLIC_SETTINGS.admobAppPromoUnitId;
+    merged.admobAppPromoUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppPromoUnitId : '';
   }
   merged.admobInterstitialFrequency = Math.max(
     1,

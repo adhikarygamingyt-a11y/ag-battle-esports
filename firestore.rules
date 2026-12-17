@@ -831,6 +831,27 @@ service cloud.firestore {
       && data.updatedAt == request.time;
     }
 
+    function isValidFcmTokenDoc(data, tokenId) {
+      return data.keys().hasAll([
+        'tokenHash', 'uid', 'token', 'platform',
+        'active', 'verified', 'participant', 'importanceNotice', 'updatedAtMs', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'tokenHash', 'uid', 'token', 'platform',
+        'active', 'verified', 'participant', 'importanceNotice', 'updatedAtMs', 'updatedAt'
+      ])
+      && data.tokenHash is string && data.tokenHash == tokenId && data.tokenHash.matches('^[a-f0-9]{16,128}$')
+      && data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128
+      && data.token is string && data.token.size() >= 20 && data.token.size() <= 512
+      && data.platform in ['android', 'ios', 'web']
+      && data.active is bool
+      && data.verified is bool
+      && data.participant is bool
+      && data.importanceNotice is bool
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999
+      && data.updatedAt == request.time;
+    }
+
     function isValidScreenRecording(data) {
       return data.keys().hasAll(['userId', 'username', 'userEmail', 'startedAtMs', 'status', 'createdAt', 'updatedAt'])
       && data.keys().hasOnly([
@@ -1437,6 +1458,14 @@ service cloud.firestore {
       allow create: if isValidId(subId) && isSignedIn() && isValidPushSubscriptionDoc(incoming(), subId);
       allow update: if isValidId(subId) && isSignedIn() && existing().uid == request.auth.uid && isValidPushSubscriptionDoc(incoming(), subId);
       allow delete: if isValidId(subId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+
+    match /fcmTokens/{tokenId} {
+      allow get: if isValidId(tokenId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(tokenId) && isSignedIn() && isValidFcmTokenDoc(incoming(), tokenId);
+      allow update: if isValidId(tokenId) && isSignedIn() && existing().uid == request.auth.uid && isValidFcmTokenDoc(incoming(), tokenId);
+      allow delete: if isValidId(tokenId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
     }
 
     match /adminLogs/{logId} {

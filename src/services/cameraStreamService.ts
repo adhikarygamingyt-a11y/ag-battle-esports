@@ -300,7 +300,7 @@ export async function openScreenShareStream(includeAudio = true): Promise<MediaS
     !navigator.mediaDevices ||
     typeof navigator.mediaDevices.getDisplayMedia !== 'function'
   ) {
-    throw new Error('Browser display capture is not supported in this WebView.');
+    throw new Error('Browser display capture is unavailable on this browser.');
   }
   if (isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()) {
     throw new Error(
@@ -315,8 +315,19 @@ export async function openScreenShareStream(includeAudio = true): Promise<MediaS
         },
         audio: true,
       });
-    } catch {
-      // Fallback cleanly to video-only display capture if system/tab audio isn't available
+    } catch (err) {
+      if (isDisplayCapturePolicyBlockedError(err)) {
+        throw err;
+      }
+      if (
+        err instanceof Error &&
+        (err.name === 'NotAllowedError' ||
+          err.name === 'PermissionDeniedError' ||
+          err.name === 'AbortError')
+      ) {
+        throw err;
+      }
+      // Fallback cleanly to video-only display capture if system/tab audio isn't supported
     }
   }
   return navigator.mediaDevices.getDisplayMedia({

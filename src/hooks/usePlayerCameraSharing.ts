@@ -102,13 +102,18 @@ export function usePlayerCameraSharing(
   profile: UserProfile | null,
   showToast: (msg: string) => void
 ): PlayerCameraController {
-  const [supported] = useState(() => isCameraHardwareSupported());
-  const [nativeScreenSupported] = useState(() => isNativeAndroidScreenCaptureAvailable());
-  const [screenSupported] = useState(() => isScreenShareSupported());
-  const [isEmbedded] = useState(() => isEmbeddedIframe());
+  const [supported, setSupported] = useState(() => isCameraHardwareSupported());
+  const [nativeScreenSupported, setNativeScreenSupported] = useState(() =>
+    isNativeAndroidScreenCaptureAvailable()
+  );
+  const [screenSupported, setScreenSupported] = useState(() => isScreenShareSupported());
+  const [isEmbedded, setIsEmbedded] = useState(() => isEmbeddedIframe());
   const [isAndroid] = useState(() => isAndroidDevice());
   const [displayCaptureBlocked, setDisplayCaptureBlocked] = useState(
-    () => !isNativeAndroidScreenCaptureAvailable() && isEmbeddedIframe() && !isDisplayCapturePolicyAllowed()
+    () =>
+      !isNativeAndroidScreenCaptureAvailable() &&
+      isEmbeddedIframe() &&
+      !isDisplayCapturePolicyAllowed()
   );
   const [permissionState, setPermissionState] = useState<BrowserCameraPermissionState>('unknown');
   const [sharingEnabled, setSharingEnabled] = useState(false);
@@ -182,6 +187,15 @@ export function usePlayerCameraSharing(
   }, []);
 
   const refreshPermissionState = useCallback(async () => {
+    const nextNativeScreen = isNativeAndroidScreenCaptureAvailable();
+    const nextEmbedded = isEmbeddedIframe();
+    setSupported(isCameraHardwareSupported());
+    setNativeScreenSupported(nextNativeScreen);
+    setScreenSupported(isScreenShareSupported());
+    setIsEmbedded(nextEmbedded);
+    setDisplayCaptureBlocked(
+      !nextNativeScreen && nextEmbedded && !isDisplayCapturePolicyAllowed()
+    );
     const state = await queryCameraPermissionState();
     setPermissionState(state);
     if (state === 'denied') {

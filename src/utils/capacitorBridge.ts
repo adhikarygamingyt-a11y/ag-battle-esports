@@ -1,9 +1,10 @@
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
-import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
-import { PushNotifications } from '@capacitor/push-notifications';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase';
 
 const DEFAULT_LIVE_ORIGIN = 'https://ag-battle.vercel.app';
 
@@ -185,27 +186,238 @@ export async function openCapacitorExternalUrl(url: string): Promise<boolean> {
   }
 }
 
+export interface NativePushPermissionStatus {
+  receive: 'granted' | 'denied' | 'prompt';
+  enabled: boolean;
+  permanentlyDenied: boolean;
+}
+
+export interface NativePushEligibility {
+  active: boolean;
+  verified: boolean;
+  participant: boolean;
+  importanceNotice: boolean;
+}
+
+interface AGPushPluginInterface {
+  checkPermissionStatus(): Promise<NativePushPermissionStatus>;
+  requestNotificationPermission(): Promise<NativePushPermissionStatus>;
+  openNotificationSettings(): Promise<{ opened: boolean }>;
+  registerFcm(): Promise<{ ok: boolean; token?: string; error?: string }>;
+  getPendingTap(): Promise<{
+    notificationId?: string;
+    category?: string;
+    destination?: string;
+    url?: string;
+  }>;
+  addListener(
+    eventName: 'agFcmToken',
+    listenerFunc: (event: { value?: string }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'agForegroundPush',
+    listenerFunc: (event: {
+      id?: string;
+      title?: string;
+      body?: string;
+      category?: string;
+      destination?: string;
+      url?: string;
+    }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'agNotificationTapped',
+    listenerFunc: (event: {
+      notificationId?: string;
+      category?: string;
+      destination?: string;
+      url?: string;
+    }) => void
+  ): Promise<PluginListenerHandle>;
+}
+
+const AGPush = registerPlugin<AGPushPluginInterface>('AGPush');
+
+const NATIVE_PERM_CACHE_KEY = 'ag_native_notif_perm_v1';
 let lastCapacitorFcmToken = '';
+let cachedNativePermission: NotificationPermission = 'default';
+
+try {
+  if (typeof localStorage !== 'undefined') {
+    const saved = localStorage.getItem(NATIVE_PERM_CACHE_KEY);
+    if (saved === 'granted' || saved === 'denied' || saved === 'default') {
+      cachedNativePermission = saved;
+    }
+  }
+} catch {
+  // Ignore storage read error
+}
+
+function setCachedNativePermission(perm: NotificationPermission): void {
+  cachedNativePermission = perm;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(NATIVE_PERM_CACHE_KEY, perm);
+    }
+  } catch {
+    // Ignore storage write error
+  }
+}
+
+export function getCachedNativePushPermission(): NotificationPermission {
+  return cachedNativePermission;
+}
+
+export function getLastCapacitorFcmToken(): string {
+  return lastCapacitorFcmToken;
+}
+
+async function computeFcmTokenHash(token: string): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle) {
+      const encoded = new TextEncoder().encode(token);
+      const digest = await crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback hash below
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+export async function getNativePushPermissionStatus(): Promise<NativePushPermissionStatus> {
+  if (!isCapacitorNative() || !Capacitor.isPluginAvailable('AGPush')) {
+    return { receive: 'prompt', enabled: false, permanentlyDenied: false };
+  }
+  try {
+    const res = await AGPush.checkPermissionStatus();
+    const receive =
+      res?.receive === 'granted' || res?.receive === 'denied' ? res.receive : 'prompt';
+    setCachedNativePermission(
+      receive === 'granted' ? 'granted' : receive === 'denied' ? 'denied' : 'default'
+    );
+    return {
+      receive,
+      enabled: Boolean(res?.enabled),
+      permanentlyDenied: Boolean(res?.permanentlyDenied),
+    };
+  } catch {
+    return { receive: 'prompt', enabled: false, permanentlyDenied: false };
+  }
+}
+
+export async function requestNativePushPermission(): Promise<NativePushPermissionStatus> {
+  if (!isCapacitorNative() || !Capacitor.isPluginAvailable('AGPush')) {
+    return { receive: 'prompt', enabled: false, permanentlyDenied: false };
+  }
+  try {
+    const res = await AGPush.requestNotificationPermission();
+    const receive =
+      res?.receive === 'granted' || res?.receive === 'denied' ? res.receive : 'prompt';
+    setCachedNativePermission(
+      receive === 'granted' ? 'granted' : receive === 'denied' ? 'denied' : 'default'
+    );
+    if (receive === 'granted') {
+      const fcmRes = await AGPush.registerFcm().catch(() => null);
+      if (fcmRes?.ok && fcmRes.token) {
+        lastCapacitorFcmToken = fcmRes.token;
+      }
+    }
+    return {
+      receive,
+      enabled: Boolean(res?.enabled),
+      permanentlyDenied: Boolean(res?.permanentlyDenied),
+    };
+  } catch {
+    return { receive: 'prompt', enabled: false, permanentlyDenied: false };
+  }
+}
+
+export async function openNativeNotificationSettings(): Promise<boolean> {
+  if (!isCapacitorNative() || !Capacitor.isPluginAvailable('AGPush')) return false;
+  try {
+    const res = await AGPush.openNotificationSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
 
 export async function syncCapacitorFcmToken(
-  getIdToken: () => Promise<string | null>
+  getIdToken: () => Promise<string | null>,
+  eligibility?: Partial<NativePushEligibility>
 ): Promise<boolean> {
-  if (!isCapacitorNative() || !lastCapacitorFcmToken) return false;
+  if (!isCapacitorNative()) return false;
   try {
+    if (!lastCapacitorFcmToken && Capacitor.isPluginAvailable('AGPush')) {
+      const perm = await getNativePushPermissionStatus();
+      if (perm.receive === 'granted') {
+        const reg = await AGPush.registerFcm().catch(() => null);
+        if (reg?.ok && reg.token) {
+          lastCapacitorFcmToken = reg.token;
+        }
+      }
+    }
+    if (!lastCapacitorFcmToken) return false;
+
+    const uid = auth.currentUser?.uid || '';
+    const tokenHash = await computeFcmTokenHash(lastCapacitorFcmToken);
+    const resolvedElig: NativePushEligibility = {
+      active: eligibility?.active !== false,
+      verified: Boolean(eligibility?.verified),
+      participant: Boolean(eligibility?.participant),
+      importanceNotice: eligibility?.importanceNotice !== false,
+    };
+
+    let fsOk = false;
+    if (uid) {
+      try {
+        await setDoc(doc(db, 'fcmTokens', tokenHash), {
+          tokenHash,
+          uid,
+          token: lastCapacitorFcmToken.slice(0, 512),
+          platform: Capacitor.getPlatform() || 'android',
+          active: resolvedElig.active,
+          verified: resolvedElig.verified,
+          participant: resolvedElig.participant,
+          importanceNotice: resolvedElig.importanceNotice,
+          updatedAtMs: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+        fsOk = true;
+      } catch {
+        fsOk = false;
+      }
+    }
+
     const idToken = await getIdToken();
-    if (!idToken) return false;
-    const resp = await fetch(resolveApiUrl('/api/push/fcm-register'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({
-        token: lastCapacitorFcmToken,
-        platform: Capacitor.getPlatform(),
-      }),
-    });
-    return resp.ok;
+    let apiOk = false;
+    if (idToken) {
+      const resp = await fetch(resolveApiUrl('/api/push/fcm-register'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          token: lastCapacitorFcmToken,
+          tokenHash,
+          platform: Capacitor.getPlatform(),
+          eligibility: resolvedElig,
+        }),
+      }).catch(() => null);
+      apiOk = Boolean(resp && resp.ok);
+    }
+    return fsOk || apiOk;
   } catch {
     return false;
   }
@@ -215,12 +427,14 @@ export interface CapacitorBridgeOptions {
   getIdToken: () => Promise<string | null>;
   onNavigate: (dest: { url?: string; destination?: string; category?: string }) => void;
   onNativeAuthCallback?: (payload: NativeAuthCallbackPayload) => void;
+  onPermissionStatusChanged?: (perm: NotificationPermission) => void;
   onSilentPushReceived?: (payload: {
     id: string;
     title: string;
     body: string;
     url?: string;
     category?: string;
+    destination?: string;
   }) => void;
   onBackAtRoot?: () => boolean;
 }
@@ -257,6 +471,25 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
     }
   };
 
+  const syncNativePushState = async () => {
+    if (disposed || !Capacitor.isPluginAvailable('AGPush')) return;
+    try {
+      const perm = await getNativePushPermissionStatus();
+      const mapped: NotificationPermission =
+        perm.receive === 'granted' ? 'granted' : perm.receive === 'denied' ? 'denied' : 'default';
+      options.onPermissionStatusChanged?.(mapped);
+      if (perm.receive === 'granted') {
+        const reg = await AGPush.registerFcm().catch(() => null);
+        if (reg?.ok && reg.token && !disposed) {
+          lastCapacitorFcmToken = reg.token;
+          await syncCapacitorFcmToken(options.getIdToken);
+        }
+      }
+    } catch {
+      // Never crash on resume or permission re-check
+    }
+  };
+
   const setup = async () => {
     try {
       await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
@@ -290,44 +523,53 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
         })
       );
 
-      const perm = await PushNotifications.checkPermissions();
-      let receiveState = perm.receive;
-      if (receiveState === 'prompt') {
-        const req = await PushNotifications.requestPermissions();
-        receiveState = req.receive;
-      }
+      if (Capacitor.isPluginAvailable('AGPush')) {
+        handles.push(
+          await AGPush.addListener('agFcmToken', async (token) => {
+            if (disposed || !token?.value) return;
+            lastCapacitorFcmToken = token.value;
+            await syncCapacitorFcmToken(options.getIdToken);
+          })
+        );
 
-      handles.push(
-        await PushNotifications.addListener('registration', async (token) => {
-          if (disposed || !token?.value) return;
-          lastCapacitorFcmToken = token.value;
-          await syncCapacitorFcmToken(options.getIdToken);
-        })
-      );
+        handles.push(
+          await AGPush.addListener('agForegroundPush', (notification) => {
+            if (disposed) return;
+            options.onSilentPushReceived?.({
+              id: notification.id || `agpush_${Date.now()}`,
+              title: notification.title || 'AG BATTLE',
+              body: notification.body || '',
+              url: notification.url,
+              category: notification.category,
+              destination: notification.destination,
+            });
+          })
+        );
 
-      handles.push(
-        await PushNotifications.addListener('pushNotificationReceived', (notification) => {
-          const data = (notification.data || {}) as Record<string, string | undefined>;
-          options.onSilentPushReceived?.({
-            id: notification.id || data.notificationId || `cap_${Date.now()}`,
-            title: notification.title || data.title || 'AG BATTLE',
-            body: notification.body || data.body || data.message || '',
-            url: data.url,
-            category: data.category,
-          });
-        })
-      );
+        handles.push(
+          await AGPush.addListener('agNotificationTapped', (action) => {
+            if (disposed) return;
+            options.onNavigate({
+              url: action.url,
+              destination: action.destination,
+              category: action.category,
+            });
+          })
+        );
 
-      handles.push(
-        await PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-          const data = (action.notification?.data || {}) as Record<string, string | undefined>;
+        // Check pending notification tap (for killed-app launch from tray)
+        const pendingTap = await AGPush.getPendingTap().catch(() => null);
+        if (!disposed && pendingTap && (pendingTap.url || pendingTap.destination || pendingTap.category)) {
           options.onNavigate({
-            url: data.url,
-            destination: data.destination,
-            category: data.category,
+            url: pendingTap.url,
+            destination: pendingTap.destination,
+            category: pendingTap.category,
           });
-        })
-      );
+        }
+
+        // Non-blocking startup permission check: never force-prompt on launch
+        await syncNativePushState();
+      }
 
       let currentBuildId: string | null = null;
       const checkForPublishedUpdate = async (reloadOnChange: boolean) => {
@@ -368,13 +610,10 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
         await App.addListener('appStateChange', ({ isActive }) => {
           if (isActive && !disposed) {
             void checkForPublishedUpdate(true);
+            void syncNativePushState();
           }
         })
       );
-
-      if (receiveState === 'granted') {
-        await PushNotifications.register();
-      }
     } catch {
       // Ignore native bridge startup failure on unsupported runtimes
     }
