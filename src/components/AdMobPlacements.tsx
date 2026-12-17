@@ -103,12 +103,16 @@ export function AdMobNativeCard({
   className = '',
 }: AdMobNativeCardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'loading' | 'loaded' | 'failed'>('idle');
+  const [nativeHeightDp, setNativeHeightDp] = useState<number>(220);
+  const heightRef = useRef<number>(220);
   const isNative = isCapacitorNative();
 
   const formatEnabled = isAppPromo
     ? pubSet.admobAppPromoEnabled !== false
     : pubSet.admobNativeEnabled !== false;
+  const bannerReserveActive =
+    pubSet.admobEnabled !== false && pubSet.admobBannerEnabled !== false;
   const unitId = resolveAdMobUnitId(pubSet, isAppPromo ? 'app_promo' : 'native');
   const enabled =
     isNative &&
@@ -118,9 +122,13 @@ export function AdMobNativeCard({
     Boolean(unitId);
 
   useEffect(() => {
+    heightRef.current = nativeHeightDp;
+  }, [nativeHeightDp]);
+
+  useEffect(() => {
     const el = containerRef.current;
     if (!enabled || !el) {
-      setLoaded(false);
+      setStatus('idle');
       if (isNative) {
         void AGAdMob.destroyNativeAd({ adId }).catch(() => {});
       }
@@ -129,21 +137,38 @@ export function AdMobNativeCard({
 
     let cancelled = false;
     let rafId = 0;
+    setStatus('loading');
 
-    const getSafeRect = () => {
+    const getSafeRect = (expectedHeightDp?: number) => {
       const rect = el.getBoundingClientRect();
-      const topSafe = 68;
-      const bottomSafe = window.innerHeight - 74;
+      const headerEl = document.querySelector('header');
+      const navEl = document.querySelector('nav[aria-label="Primary Navigation"]');
+      const topSafe = headerEl
+        ? Math.ceil(headerEl.getBoundingClientRect().bottom) + 4
+        : 68;
+      const navHeight = navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 64;
+      const bottomMargin = navHeight + (bannerReserveActive ? 72 : 10);
+      const bottomSafe = window.innerHeight - bottomMargin;
+
+      const effectiveWidth = Math.max(200, Math.round(rect.width));
+      const effectiveHeight = Math.max(
+        100,
+        Math.round(expectedHeightDp ?? (rect.height > 20 ? rect.height : heightRef.current))
+      );
+      const computedBottom = rect.top + effectiveHeight;
+
       const visible =
         rect.width >= 200 &&
-        rect.height >= 120 &&
+        rect.left >= 0 &&
+        rect.right <= window.innerWidth + 1 &&
         rect.top >= topSafe &&
-        rect.bottom <= bottomSafe;
+        computedBottom <= bottomSafe;
+
       return {
         x: Math.max(0, Math.round(rect.left)),
         y: Math.max(0, Math.round(rect.top)),
-        width: Math.max(200, Math.round(rect.width)),
-        height: Math.max(120, Math.round(rect.height)),
+        width: effectiveWidth,
+        height: effectiveHeight,
         visible,
       };
     };
@@ -152,14 +177,30 @@ export function AdMobNativeCard({
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         if (cancelled) return;
-        const r = getSafeRect();
-        void AGAdMob.updateNativeAdRect({ adId, ...r }).catch(() => {});
+        const r = getSafeRect(heightRef.current);
+        void AGAdMob.updateNativeAdRect({ adId, ...r })
+          .then((res) => {
+            if (
+              !cancelled &&
+              res &&
+              typeof res.heightDp === 'number' &&
+              res.heightDp >= 100 &&
+              res.heightDp !== heightRef.current
+            ) {
+              heightRef.current = res.heightDp;
+              setNativeHeightDp(res.heightDp);
+            }
+          })
+          .catch(() => {});
       });
     };
 
     void (async () => {
       const ready = await ensureAdMobReady(pubSet);
-      if (!ready || cancelled) return;
+      if (!ready || cancelled) {
+        if (!cancelled) setStatus('failed');
+        return;
+      }
       const rect = getSafeRect();
       try {
         const res = await AGAdMob.showNativeAdOverlay({
@@ -170,33 +211,53 @@ export function AdMobNativeCard({
           width: rect.width,
           height: rect.height,
           isAppPromo,
+          visible: rect.visible,
         });
         if (!cancelled && res?.loaded) {
-          setLoaded(true);
-          syncRect();
+          const measured =
+            typeof res.heightDp === 'number' && res.heightDp >= 100
+              ? res.heightDp
+              : 220;
+          heightRef.current = measured;
+          setNativeHeightDp(measured);
+          setStatus('loaded');
+          requestAnimationFrame(() => {
+            if (!cancelled) syncRect();
+          });
+        } else if (!cancelled) {
+          setStatus('failed');
         }
       } catch {
-        if (!cancelled) setLoaded(false);
+        if (!cancelled) setStatus('failed');
       }
     })();
 
-    window.addEventListener('scroll', syncRect, { passive: true });
+    window.addEventListener('scroll', syncRect, { passive: true, capture: true });
     window.addEventListener('resize', syncRect, { passive: true });
     const obs =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncRect()) : null;
-    if (obs) obs.observe(el);
+    obs?.observe(el);
 
     return () => {
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', syncRect);
+      window.removeEventListener('scroll', syncRect, true);
       window.removeEventListener('resize', syncRect);
       obs?.disconnect();
       void AGAdMob.destroyNativeAd({ adId }).catch(() => {});
     };
-  }, [enabled, isNative, adId, unitId, isAppPromo, pubSet.admobEnabled, pubSet.admobTestMode]);
+  }, [
+    enabled,
+    isNative,
+    adId,
+    unitId,
+    isAppPromo,
+    bannerReserveActive,
+    pubSet.admobEnabled,
+    pubSet.admobTestMode,
+  ]);
 
-  if (!enabled) {
+  if (!enabled || status === 'failed') {
     return null;
   }
 
@@ -204,8 +265,11 @@ export function AdMobNativeCard({
     <div
       ref={containerRef}
       aria-label={isAppPromo ? 'Recommended app promotion' : 'Sponsored advertisement'}
-      className={`w-full rounded-2xl border border-[#1d315c] bg-[#0b1530]/60 transition-opacity ${
-        loaded ? 'h-[196px] opacity-100' : 'h-0 overflow-hidden opacity-0 border-transparent'
+      style={status === 'loaded' ? { height: `${nativeHeightDp}px` } : undefined}
+      className={`w-full rounded-2xl border transition-all ${
+        status === 'loaded'
+          ? 'border-[#1d315c] bg-[#0b1530]/40 opacity-100'
+          : 'h-[140px] border-[#1d315c]/60 bg-[#0b1530]/50 animate-pulse'
       } ${className}`}
     />
   );

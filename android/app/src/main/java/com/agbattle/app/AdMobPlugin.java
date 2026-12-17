@@ -2,20 +2,19 @@ package com.agbattle.app;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
+import android.widget.RatingBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -38,6 +37,7 @@ import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.RequestConfiguration;
 import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
+import com.google.android.gms.ads.nativead.AdChoicesView;
 import com.google.android.gms.ads.nativead.MediaView;
 import com.google.android.gms.ads.nativead.NativeAd;
 import com.google.android.gms.ads.nativead.NativeAdOptions;
@@ -58,6 +58,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Google Mobile Ads SDK + UMP Consent SDK Capacitor bridge for AG BATTLE.
@@ -75,11 +76,25 @@ public class AdMobPlugin extends Plugin {
     private RewardedAd rewardedAd = null;
     private RewardedInterstitialAd rewardedInterstitialAd = null;
     private final Map<String, NativeSlotHolder> nativeSlots = new HashMap<>();
+    private final Map<String, Integer> nativeLoadTokens = new HashMap<>();
     private final Handler retryHandler = new Handler(Looper.getMainLooper());
 
     private static class NativeSlotHolder {
         NativeAd nativeAd;
         NativeAdView adView;
+        int measuredHeightDp;
+    }
+
+    private int bumpNativeLoadToken(String adId) {
+        Integer prev = nativeLoadTokens.get(adId);
+        int next = (prev == null ? 0 : prev) + 1;
+        nativeLoadTokens.put(adId, next);
+        return next;
+    }
+
+    private int getNativeLoadToken(String adId) {
+        Integer val = nativeLoadTokens.get(adId);
+        return val == null ? 0 : val;
     }
 
     private Activity requireActivitySafe(PluginCall call) {
@@ -712,105 +727,219 @@ public class AdMobPlugin extends Plugin {
         Activity activity = requireActivitySafe(call);
         if (activity == null) return;
 
-        String adId = call.getString("adId", "default_native");
+        String rawAdId = call.getString("adId", "default_native");
+        String adId = (rawAdId == null || rawAdId.trim().isEmpty()) ? "default_native" : rawAdId.trim();
         String adUnitId = call.getString("adUnitId");
         if (adUnitId == null || adUnitId.trim().isEmpty()) {
             call.reject("Missing native adUnitId.");
             return;
         }
-        if (!sdkTestMode && isSampleTestAdId(adUnitId.trim())) {
+        String trimmedUnitId = adUnitId.trim();
+        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
             call.reject("Sample Google test native Ad Unit ID blocked in production mode.");
             return;
         }
+
         int xDp = Math.max(0, call.getInt("x", 16));
         int yDp = Math.max(0, call.getInt("y", 120));
         int wDp = Math.max(200, call.getInt("width", 320));
-        int hDp = Math.max(120, call.getInt("height", 170));
         boolean isAppPromo = call.getBoolean("isAppPromo", false);
+        boolean initialVisible = call.getBoolean("visible", false);
+
+        final int loadToken = bumpNativeLoadToken(adId);
+        final AtomicBoolean callSettled = new AtomicBoolean(false);
 
         activity.runOnUiThread(() -> {
-            removeNativeSlotInternal(adId);
-            NativeAdOptions options = new NativeAdOptions.Builder()
-                    .setAdChoicesPlacement(NativeAdOptions.ADCHOICES_TOP_RIGHT)
-                    .build();
+            removeNativeSlotInternal(adId, false);
+            loadNativeAdInternal(activity, adId, trimmedUnitId, xDp, yDp, wDp, isAppPromo, initialVisible, loadToken, 0, call, callSettled);
+        });
+    }
 
-            AdLoader loader = new AdLoader.Builder(activity, adUnitId.trim())
-                    .forNativeAd(nativeAd -> {
-                        if (activity.isFinishing() || activity.isDestroyed()) {
-                            nativeAd.destroy();
-                            return;
+    private void loadNativeAdInternal(
+            Activity activity,
+            String adId,
+            String adUnitId,
+            int xDp,
+            int yDp,
+            int wDp,
+            boolean isAppPromo,
+            boolean initialVisible,
+            int loadToken,
+            int attempt,
+            PluginCall call,
+            AtomicBoolean callSettled
+    ) {
+        if (activity.isFinishing() || activity.isDestroyed() || loadToken != getNativeLoadToken(adId)) {
+            if (callSettled.compareAndSet(false, true)) {
+                call.reject("Native ad load cancelled.");
+            }
+            return;
+        }
+
+        NativeAdOptions options = new NativeAdOptions.Builder()
+                .setAdChoicesPlacement(NativeAdOptions.ADCHOICES_TOP_RIGHT)
+                .setMediaAspectRatio(NativeAdOptions.NATIVE_MEDIA_ASPECT_RATIO_LANDSCAPE)
+                .setRequestCustomMuteThisAd(false)
+                .build();
+
+        AdLoader loader = new AdLoader.Builder(activity, adUnitId)
+                .forNativeAd(nativeAd -> {
+                    if (activity.isFinishing() || activity.isDestroyed() || loadToken != getNativeLoadToken(adId)) {
+                        nativeAd.destroy();
+                        if (callSettled.compareAndSet(false, true)) {
+                            call.reject("Native ad load superseded.");
                         }
-                        attachNativeAdView(activity, adId, nativeAd, xDp, yDp, wDp, hDp, isAppPromo);
+                        return;
+                    }
+
+                    int measuredHeightDp = attachNativeAdView(
+                            activity,
+                            adId,
+                            nativeAd,
+                            xDp,
+                            yDp,
+                            wDp,
+                            isAppPromo,
+                            initialVisible
+                    );
+
+                    JSObject loadedEv = new JSObject();
+                    loadedEv.put("format", isAppPromo ? "app_promo" : "native");
+                    loadedEv.put("adId", adId);
+                    loadedEv.put("adUnitId", adUnitId);
+                    loadedEv.put("heightDp", measuredHeightDp);
+                    notifyListeners("adMobLoaded", loadedEv);
+
+                    if (callSettled.compareAndSet(false, true)) {
                         JSObject res = new JSObject();
                         res.put("loaded", true);
                         res.put("adId", adId);
+                        res.put("heightDp", measuredHeightDp);
                         res.put("headline", nativeAd.getHeadline() != null ? nativeAd.getHeadline() : "");
-                        res.put("callToAction", nativeAd.getCallToAction() != null ? nativeAd.getCallToAction() : "Learn More");
+                        res.put("callToAction", nativeAd.getCallToAction() != null ? nativeAd.getCallToAction() : "");
                         res.put("advertiser", nativeAd.getAdvertiser() != null ? nativeAd.getAdvertiser() : "");
+                        res.put("hasMedia", nativeAd.getMediaContent() != null
+                                && (nativeAd.getMediaContent().hasVideoContent()
+                                || nativeAd.getMediaContent().getMainImage() != null));
                         call.resolve(res);
-                    })
-                    .withAdListener(new AdListener() {
-                        @Override
-                        public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
-                            call.reject(loadAdError.getMessage());
+                    }
+                })
+                .withAdListener(new AdListener() {
+                    @Override
+                    public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                        Log.w(TAG, "Native ad failed (" + adId + ", attempt " + attempt + "): " + formatAdError(loadAdError));
+                        if (attempt == 0
+                                && isTransientLoadError(loadAdError)
+                                && !activity.isFinishing()
+                                && !activity.isDestroyed()
+                                && loadToken == getNativeLoadToken(adId)) {
+                            retryHandler.postDelayed(
+                                    () -> loadNativeAdInternal(
+                                            activity,
+                                            adId,
+                                            adUnitId,
+                                            xDp,
+                                            yDp,
+                                            wDp,
+                                            isAppPromo,
+                                            initialVisible,
+                                            loadToken,
+                                            1,
+                                            call,
+                                            callSettled
+                                    ),
+                                    RETRY_DELAY_MS
+                            );
+                            return;
                         }
 
-                        @Override
-                        public void onAdImpression() {
-                            JSObject ev = new JSObject();
-                            ev.put("format", isAppPromo ? "app_promo" : "native");
-                            ev.put("adId", adId);
-                            ev.put("adUnitId", adUnitId);
-                            notifyListeners("adMobImpression", ev);
-                        }
+                        JSObject ev = new JSObject();
+                        ev.put("format", isAppPromo ? "app_promo" : "native");
+                        ev.put("adId", adId);
+                        ev.put("adUnitId", adUnitId);
+                        ev.put("code", loadAdError.getCode());
+                        ev.put("message", loadAdError.getMessage());
+                        notifyListeners("adMobFailed", ev);
 
-                        @Override
-                        public void onAdClicked() {
-                            JSObject ev = new JSObject();
-                            ev.put("format", isAppPromo ? "app_promo" : "native");
-                            ev.put("adId", adId);
-                            ev.put("adUnitId", adUnitId);
-                            notifyListeners("adMobClicked", ev);
+                        if (callSettled.compareAndSet(false, true)) {
+                            call.reject(formatAdError(loadAdError));
                         }
-                    })
-                    .withNativeAdOptions(options)
-                    .build();
+                    }
 
-            loader.loadAd(buildAdRequest());
-        });
+                    @Override
+                    public void onAdImpression() {
+                        JSObject ev = new JSObject();
+                        ev.put("format", isAppPromo ? "app_promo" : "native");
+                        ev.put("adId", adId);
+                        ev.put("adUnitId", adUnitId);
+                        notifyListeners("adMobImpression", ev);
+                    }
+
+                    @Override
+                    public void onAdClicked() {
+                        JSObject ev = new JSObject();
+                        ev.put("format", isAppPromo ? "app_promo" : "native");
+                        ev.put("adId", adId);
+                        ev.put("adUnitId", adUnitId);
+                        notifyListeners("adMobClicked", ev);
+                    }
+                })
+                .withNativeAdOptions(options)
+                .build();
+
+        loader.loadAd(buildAdRequest());
     }
 
     @PluginMethod
     public void updateNativeAdRect(PluginCall call) {
         Activity activity = getActivity();
-        if (activity == null) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             call.resolve();
             return;
         }
-        String adId = call.getString("adId", "default_native");
+        String rawAdId = call.getString("adId", "default_native");
+        String adId = (rawAdId == null || rawAdId.trim().isEmpty()) ? "default_native" : rawAdId.trim();
         int xDp = Math.max(0, call.getInt("x", 0));
         int yDp = Math.max(0, call.getInt("y", 0));
         int wDp = Math.max(0, call.getInt("width", 0));
-        int hDp = Math.max(0, call.getInt("height", 0));
         boolean visible = call.getBoolean("visible", true);
 
         activity.runOnUiThread(() -> {
             NativeSlotHolder holder = nativeSlots.get(adId);
             if (holder != null && holder.adView != null) {
-                if (!visible || wDp < 100 || hDp < 80) {
+                ViewGroup contentRoot = activity.findViewById(android.R.id.content);
+                if (contentRoot == null || !visible || wDp < 200) {
                     holder.adView.setVisibility(View.GONE);
-                } else {
-                    float density = activity.getResources().getDisplayMetrics().density;
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                            Math.round(wDp * density),
-                            Math.round(hDp * density)
-                    );
-                    lp.gravity = Gravity.TOP | Gravity.START;
-                    lp.leftMargin = Math.round(xDp * density);
-                    lp.topMargin = Math.round(yDp * density);
-                    holder.adView.setLayoutParams(lp);
-                    holder.adView.setVisibility(View.VISIBLE);
+                    JSObject res = new JSObject();
+                    res.put("heightDp", holder.measuredHeightDp);
+                    call.resolve(res);
+                    return;
                 }
+
+                float density = activity.getResources().getDisplayMetrics().density;
+                int rootWidthPx = contentRoot.getWidth() > 0
+                        ? contentRoot.getWidth()
+                        : activity.getResources().getDisplayMetrics().widthPixels;
+                int rootHeightPx = contentRoot.getHeight() > 0
+                        ? contentRoot.getHeight()
+                        : activity.getResources().getDisplayMetrics().heightPixels;
+
+                int measuredHeightDp = applyNativeRectToView(
+                        holder.adView,
+                        xDp,
+                        yDp,
+                        wDp,
+                        rootWidthPx,
+                        rootHeightPx,
+                        density,
+                        true
+                );
+                holder.measuredHeightDp = measuredHeightDp;
+
+                JSObject res = new JSObject();
+                res.put("heightDp", measuredHeightDp);
+                call.resolve(res);
+                return;
             }
             call.resolve();
         });
@@ -819,18 +948,23 @@ public class AdMobPlugin extends Plugin {
     @PluginMethod
     public void destroyNativeAd(PluginCall call) {
         Activity activity = getActivity();
-        String adId = call.getString("adId", "default_native");
+        String rawAdId = call.getString("adId", "default_native");
+        String adId = (rawAdId == null || rawAdId.trim().isEmpty()) ? "default_native" : rawAdId.trim();
+        bumpNativeLoadToken(adId);
         if (activity == null) {
             call.resolve();
             return;
         }
         activity.runOnUiThread(() -> {
-            removeNativeSlotInternal(adId);
+            removeNativeSlotInternal(adId, false);
             call.resolve();
         });
     }
 
-    private void removeNativeSlotInternal(String adId) {
+    private void removeNativeSlotInternal(String adId, boolean bumpToken) {
+        if (bumpToken) {
+            bumpNativeLoadToken(adId);
+        }
         NativeSlotHolder prev = nativeSlots.remove(adId);
         if (prev != null) {
             if (prev.adView != null) {
@@ -844,159 +978,233 @@ public class AdMobPlugin extends Plugin {
         }
     }
 
-    private void attachNativeAdView(
+    private int applyNativeRectToView(
+            NativeAdView adView,
+            int xDp,
+            int yDp,
+            int wDp,
+            int rootWidthPx,
+            int rootHeightPx,
+            float density,
+            boolean visible
+    ) {
+        int safeLeftPx = Math.max(0, Math.round(xDp * density));
+        int requestedWidthPx = Math.max(Math.round(200 * density), Math.round(wDp * density));
+        int maxAvailableWidthPx = Math.max(Math.round(200 * density), rootWidthPx - safeLeftPx);
+        int adWidthPx = Math.min(requestedWidthPx, maxAvailableWidthPx);
+        if (safeLeftPx + adWidthPx > rootWidthPx) {
+            safeLeftPx = Math.max(0, rootWidthPx - adWidthPx);
+        }
+
+        adView.measure(
+                View.MeasureSpec.makeMeasureSpec(adWidthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        );
+        int measuredHeightPx = Math.max(Math.round(100 * density), adView.getMeasuredHeight());
+        int measuredHeightDp = Math.max(100, (int) Math.ceil(measuredHeightPx / density));
+
+        int topPx = Math.round(yDp * density);
+        boolean fitsInsideRoot = visible
+                && topPx >= 0
+                && (topPx + measuredHeightPx) <= rootHeightPx
+                && (safeLeftPx + adWidthPx) <= rootWidthPx;
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                adWidthPx,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = fitsInsideRoot ? safeLeftPx : 0;
+        lp.topMargin = fitsInsideRoot ? topPx : 0;
+        adView.setLayoutParams(lp);
+        adView.setVisibility(fitsInsideRoot ? View.VISIBLE : View.GONE);
+
+        return measuredHeightDp;
+    }
+
+    private static String trimOrNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private int attachNativeAdView(
             Activity activity,
             String adId,
             NativeAd nativeAd,
             int xDp,
             int yDp,
             int wDp,
-            int hDp,
-            boolean isAppPromo
+            boolean isAppPromo,
+            boolean initialVisible
     ) {
         ViewGroup contentRoot = activity.findViewById(android.R.id.content);
         if (contentRoot == null) {
             nativeAd.destroy();
-            return;
+            return 0;
         }
 
         float density = activity.getResources().getDisplayMetrics().density;
-        int pad = Math.round(12 * density);
+        NativeAdView adView = (NativeAdView) LayoutInflater.from(activity)
+                .inflate(R.layout.admob_native_card, contentRoot, false);
 
-        NativeAdView adView = new NativeAdView(activity);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(Color.parseColor("#131823"));
         cardBg.setCornerRadius(16 * density);
-        cardBg.setStroke(Math.max(1, Math.round(1 * density)), Color.parseColor(isAppPromo ? "#3B82F6" : "#273043"));
+        cardBg.setStroke(
+                Math.max(1, Math.round(1 * density)),
+                Color.parseColor(isAppPromo ? "#3B82F6" : "#273043")
+        );
         adView.setBackground(cardBg);
 
-        LinearLayout container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(pad, pad, pad, pad);
-        adView.addView(container, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
+        ImageView iconView = adView.findViewById(R.id.ag_ad_icon);
+        TextView badgeView = adView.findViewById(R.id.ag_ad_badge);
+        TextView advertiserView = adView.findViewById(R.id.ag_ad_advertiser);
+        TextView headlineView = adView.findViewById(R.id.ag_ad_headline);
+        View metaRow = adView.findViewById(R.id.ag_ad_meta_row);
+        RatingBar starRatingView = adView.findViewById(R.id.ag_ad_stars);
+        TextView storeView = adView.findViewById(R.id.ag_ad_store);
+        TextView priceView = adView.findViewById(R.id.ag_ad_price);
+        AdChoicesView adChoicesView = adView.findViewById(R.id.ag_ad_choices);
+        TextView bodyView = adView.findViewById(R.id.ag_ad_body);
+        MediaView mediaView = adView.findViewById(R.id.ag_ad_media);
+        Button ctaView = adView.findViewById(R.id.ag_ad_cta);
 
-        LinearLayout headerRow = new LinearLayout(activity);
-        headerRow.setOrientation(LinearLayout.HORIZONTAL);
-        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        badgeView.setText(isAppPromo ? "Ad · App" : "Ad");
 
-        ImageView iconView = new ImageView(activity);
-        int iconSize = Math.round(40 * density);
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-        iconLp.rightMargin = Math.round(10 * density);
-        iconView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        // Headline (required)
+        String headline = trimOrNull(nativeAd.getHeadline());
+        if (headline != null) {
+            headlineView.setText(headline);
+            headlineView.setVisibility(View.VISIBLE);
+            adView.setHeadlineView(headlineView);
+        } else {
+            headlineView.setVisibility(View.GONE);
+            adView.setHeadlineView(null);
+        }
+
+        // Advertiser (optional — strictly from real ad payload, never fabricated)
+        String advertiser = trimOrNull(nativeAd.getAdvertiser());
+        if (advertiser != null) {
+            advertiserView.setText(advertiser);
+            advertiserView.setVisibility(View.VISIBLE);
+            adView.setAdvertiserView(advertiserView);
+        } else {
+            advertiserView.setVisibility(View.GONE);
+            adView.setAdvertiserView(null);
+        }
+
+        // App Icon (optional)
         if (nativeAd.getIcon() != null && nativeAd.getIcon().getDrawable() != null) {
             iconView.setImageDrawable(nativeAd.getIcon().getDrawable());
+            iconView.setVisibility(View.VISIBLE);
             adView.setIconView(iconView);
         } else {
             iconView.setVisibility(View.GONE);
+            adView.setIconView(null);
         }
-        headerRow.addView(iconView, iconLp);
 
-        LinearLayout titleCol = new LinearLayout(activity);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams titleColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        // Star Rating, Store & Price (optional)
+        boolean hasStars = nativeAd.getStarRating() != null && nativeAd.getStarRating() > 0;
+        if (hasStars) {
+            starRatingView.setRating(nativeAd.getStarRating().floatValue());
+            starRatingView.setVisibility(View.VISIBLE);
+            adView.setStarRatingView(starRatingView);
+        } else {
+            starRatingView.setVisibility(View.GONE);
+            adView.setStarRatingView(null);
+        }
 
-        LinearLayout badgeRow = new LinearLayout(activity);
-        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
-        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+        String store = trimOrNull(nativeAd.getStore());
+        if (store != null) {
+            storeView.setText(store);
+            storeView.setVisibility(View.VISIBLE);
+            adView.setStoreView(storeView);
+        } else {
+            storeView.setVisibility(View.GONE);
+            adView.setStoreView(null);
+        }
 
-        TextView adBadge = new TextView(activity);
-        adBadge.setText(isAppPromo ? "APP AD" : "AD");
-        adBadge.setTextSize(9);
-        adBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        adBadge.setTextColor(Color.parseColor("#0B0E14"));
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.parseColor("#F59E0B"));
-        badgeBg.setCornerRadius(4 * density);
-        adBadge.setBackground(badgeBg);
-        adBadge.setPadding(Math.round(5 * density), Math.round(1 * density), Math.round(5 * density), Math.round(1 * density));
-        badgeRow.addView(adBadge);
+        String price = trimOrNull(nativeAd.getPrice());
+        if (price != null) {
+            priceView.setText(price);
+            priceView.setVisibility(View.VISIBLE);
+            adView.setPriceView(priceView);
+        } else {
+            priceView.setVisibility(View.GONE);
+            adView.setPriceView(null);
+        }
 
-        TextView advertiserView = new TextView(activity);
-        advertiserView.setTextSize(10);
-        advertiserView.setTextColor(Color.parseColor("#94A3B8"));
-        advertiserView.setPadding(Math.round(6 * density), 0, 0, 0);
-        advertiserView.setSingleLine(true);
-        advertiserView.setEllipsize(TextUtils.TruncateAt.END);
-        String meta = nativeAd.getAdvertiser() != null ? nativeAd.getAdvertiser()
-                : (nativeAd.getStore() != null ? nativeAd.getStore() : "Sponsored");
-        advertiserView.setText(meta);
-        adView.setAdvertiserView(advertiserView);
-        badgeRow.addView(advertiserView);
-        titleCol.addView(badgeRow);
+        metaRow.setVisibility((hasStars || store != null || price != null) ? View.VISIBLE : View.GONE);
 
-        TextView headlineView = new TextView(activity);
-        headlineView.setText(nativeAd.getHeadline() != null ? nativeAd.getHeadline() : "");
-        headlineView.setTextSize(14);
-        headlineView.setTypeface(Typeface.DEFAULT_BOLD);
-        headlineView.setTextColor(Color.WHITE);
-        headlineView.setSingleLine(true);
-        headlineView.setEllipsize(TextUtils.TruncateAt.END);
-        adView.setHeadlineView(headlineView);
-        titleCol.addView(headlineView);
+        // Body (optional)
+        String body = trimOrNull(nativeAd.getBody());
+        if (body != null) {
+            bodyView.setText(body);
+            bodyView.setVisibility(View.VISIBLE);
+            adView.setBodyView(bodyView);
+        } else {
+            bodyView.setVisibility(View.GONE);
+            adView.setBodyView(null);
+        }
 
-        headerRow.addView(titleCol, titleColLp);
-        container.addView(headerRow);
-
-        TextView bodyView = new TextView(activity);
-        bodyView.setText(nativeAd.getBody() != null ? nativeAd.getBody() : "");
-        bodyView.setTextSize(11);
-        bodyView.setMaxLines(2);
-        bodyView.setEllipsize(TextUtils.TruncateAt.END);
-        bodyView.setTextColor(Color.parseColor("#CBD5E1"));
-        bodyView.setPadding(0, Math.round(6 * density), 0, Math.round(8 * density));
-        adView.setBodyView(bodyView);
-        container.addView(bodyView);
-
-        if (hDp >= 220 && nativeAd.getMediaContent() != null) {
-            MediaView mediaView = new MediaView(activity);
-            LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    Math.round(84 * density)
-            );
-            mediaLp.bottomMargin = Math.round(8 * density);
+        // MediaView (image / video — minimum 120dp height per AdMob Native policy)
+        boolean hasMedia = nativeAd.getMediaContent() != null
+                && (nativeAd.getMediaContent().hasVideoContent()
+                || nativeAd.getMediaContent().getMainImage() != null);
+        if (hasMedia) {
+            mediaView.setImageScaleType(ImageView.ScaleType.CENTER_CROP);
             mediaView.setMediaContent(nativeAd.getMediaContent());
+            mediaView.setVisibility(View.VISIBLE);
             adView.setMediaView(mediaView);
-            container.addView(mediaView, mediaLp);
+        } else {
+            mediaView.setVisibility(View.GONE);
+            adView.setMediaView(null);
         }
 
-        Button ctaView = new Button(activity);
-        ctaView.setText(nativeAd.getCallToAction() != null ? nativeAd.getCallToAction() : "Install / Open");
-        ctaView.setTextSize(12);
-        ctaView.setTypeface(Typeface.DEFAULT_BOLD);
-        ctaView.setAllCaps(false);
-        ctaView.setTextColor(Color.WHITE);
-        GradientDrawable ctaBg = new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#EA580C"), Color.parseColor("#DC2626")}
-        );
-        ctaBg.setCornerRadius(10 * density);
-        ctaView.setBackground(ctaBg);
-        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.round(36 * density)
-        );
-        adView.setCallToActionView(ctaView);
-        container.addView(ctaView, ctaLp);
+        // Call-To-Action (optional — strictly from real ad payload)
+        String cta = trimOrNull(nativeAd.getCallToAction());
+        if (cta != null) {
+            ctaView.setText(cta);
+            ctaView.setVisibility(View.VISIBLE);
+            adView.setCallToActionView(ctaView);
+        } else {
+            ctaView.setVisibility(View.GONE);
+            adView.setCallToActionView(null);
+        }
 
+        // Explicit AdChoices container inside NativeAdView
+        adView.setAdChoicesView(adChoicesView);
+
+        // Bind NativeAd ONLY after all asset views are populated inside NativeAdView
         adView.setNativeAd(nativeAd);
 
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                Math.round(wDp * density),
-                Math.round(hDp * density)
+        int rootWidthPx = contentRoot.getWidth() > 0
+                ? contentRoot.getWidth()
+                : activity.getResources().getDisplayMetrics().widthPixels;
+        int rootHeightPx = contentRoot.getHeight() > 0
+                ? contentRoot.getHeight()
+                : activity.getResources().getDisplayMetrics().heightPixels;
+
+        contentRoot.addView(adView);
+        int measuredHeightDp = applyNativeRectToView(
+                adView,
+                xDp,
+                yDp,
+                wDp,
+                rootWidthPx,
+                rootHeightPx,
+                density,
+                initialVisible
         );
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.leftMargin = Math.round(xDp * density);
-        lp.topMargin = Math.round(yDp * density);
 
         NativeSlotHolder holder = new NativeSlotHolder();
         holder.nativeAd = nativeAd;
         holder.adView = adView;
+        holder.measuredHeightDp = measuredHeightDp;
         nativeSlots.put(adId, holder);
-        contentRoot.addView(adView, lp);
+
+        return measuredHeightDp;
     }
 
     @Override
@@ -1006,14 +1214,19 @@ public class AdMobPlugin extends Plugin {
         if (activity != null) {
             activity.runOnUiThread(() -> {
                 if (bannerAdView != null) {
+                    ViewGroup parent = (ViewGroup) bannerAdView.getParent();
+                    if (parent != null) parent.removeView(bannerAdView);
                     bannerAdView.destroy();
                     bannerAdView = null;
                 }
                 for (String key : new ArrayList<>(nativeSlots.keySet())) {
-                    removeNativeSlotInternal(key);
+                    removeNativeSlotInternal(key, true);
                 }
             });
         }
+        interstitialAd = null;
+        rewardedAd = null;
+        rewardedInterstitialAd = null;
         super.handleOnDestroy();
     }
 }

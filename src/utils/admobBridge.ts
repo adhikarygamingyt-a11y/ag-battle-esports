@@ -66,23 +66,26 @@ interface AGAdMobPlugin {
     x: number;
     y: number;
     width: number;
-    height: number;
+    height?: number;
     isAppPromo?: boolean;
+    visible?: boolean;
   }): Promise<{
     loaded: boolean;
     adId: string;
+    heightDp?: number;
     headline?: string;
     callToAction?: string;
     advertiser?: string;
+    hasMedia?: boolean;
   }>;
   updateNativeAdRect(options: {
     adId: string;
     x: number;
     y: number;
     width: number;
-    height: number;
+    height?: number;
     visible: boolean;
-  }): Promise<void>;
+  }): Promise<{ heightDp?: number } | void>;
   destroyNativeAd(options: { adId: string }): Promise<void>;
   addListener(
     eventName: 'adMobLoaded' | 'adMobFailed' | 'adMobImpression' | 'adMobClicked',

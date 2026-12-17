@@ -2698,6 +2698,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     cameraControl.recordingStatus === 'Recording' ||
     Boolean(slotModalTournament) ||
     rulesModalOpen ||
+    activitySheetOpen ||
     (matchView.open && matchView.tab === 'ongoing');
 
   return (

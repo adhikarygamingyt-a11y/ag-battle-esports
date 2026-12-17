@@ -1,0 +1,1 @@
+import{jn as e}from"./src-CD1Bfnnc.js";var t=class extends e{async show(e){}async hide(e){}};export{t as SplashScreenWeb};
