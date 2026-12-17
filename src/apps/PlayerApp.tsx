@@ -1,10 +1,16 @@
 import {
+  AuthCredential,
+  FacebookAuthProvider,
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  OAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
   User,
+  UserCredential,
 } from 'firebase/auth';
 import {
   collection,
@@ -144,7 +150,17 @@ import {
   showInterstitialIfEligible,
 } from '../utils/admobBridge';
 import { ApkNavigateDetail, initApkConnectorBridge } from '../utils/apkConnector';
-import { initCapacitorNativeBridge, resolveApiUrl } from '../utils/capacitorBridge';
+import {
+  clearPendingCapacitorAuth,
+  initCapacitorNativeBridge,
+  isCapacitorNative,
+  NativeAuthCallbackPayload,
+  NativeAuthProvider,
+  openCapacitorAuthBridge,
+  readPendingCapacitorAuth,
+  resolveApiUrl,
+  syncCapacitorFcmToken,
+} from '../utils/capacitorBridge';
 import { modeToBannerId } from '../utils/imageUtils';
 
 type BottomTab = 'earn' | 'home' | 'account';
@@ -170,6 +186,43 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [canAccessAdmin, setCanAccessAdmin] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [regBlocked, setRegBlocked] = useState(false);
+
+  const [capRelay] = useState<{ provider: NativeAuthProvider; state: string } | null>(() => {
+    if (typeof window === 'undefined' || isCapacitorNative()) return null;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qProvider = params.get('capAuth');
+      const qState = params.get('capState') || '';
+      if (qProvider === 'google' || qProvider === 'facebook' || qProvider === 'discord') {
+        const relay = { provider: qProvider as NativeAuthProvider, state: qState };
+        try {
+          sessionStorage.setItem('ag_cap_web_relay_v1', JSON.stringify(relay));
+        } catch {
+          // Ignore storage error
+        }
+        return relay;
+      }
+      const saved = sessionStorage.getItem('ag_cap_web_relay_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as { provider?: NativeAuthProvider; state?: string };
+        if (
+          parsed?.provider === 'google' ||
+          parsed?.provider === 'facebook' ||
+          parsed?.provider === 'discord'
+        ) {
+          return { provider: parsed.provider, state: parsed.state || '' };
+        }
+      }
+    } catch {
+      // Ignore parse error
+    }
+    return null;
+  });
+  const [capRelayStatus, setCapRelayStatus] = useState<'ready' | 'authenticating' | 'returning'>('ready');
+  const [capRelayError, setCapRelayError] = useState<string | null>(null);
+  const [capRelayCallbackUrl, setCapRelayCallbackUrl] = useState<string | null>(null);
+  const fbUserRef = useRef<User | null>(null);
+  fbUserRef.current = fbUser;
 
   const [pubSet, setPubSet] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const [paySet, setPaySet] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
@@ -456,16 +509,70 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     [pubSet.appVersion, showToast]
   );
 
+  const completeCapRelayWithResult = useCallback(
+    (provider: NativeAuthProvider, res: UserCredential, stateValue: string) => {
+      let idToken = '';
+      let accessToken = '';
+      if (provider === 'google') {
+        const cred = GoogleAuthProvider.credentialFromResult(res);
+        idToken = cred?.idToken || '';
+        accessToken = cred?.accessToken || '';
+      } else if (provider === 'facebook') {
+        const cred = FacebookAuthProvider.credentialFromResult(res);
+        accessToken = cred?.accessToken || '';
+      } else {
+        const cred = OAuthProvider.credentialFromResult(res);
+        idToken = cred?.idToken || '';
+        accessToken = cred?.accessToken || '';
+      }
+
+      if (!idToken && !accessToken) {
+        setCapRelayStatus('ready');
+        setCapRelayError('Sign-in token was not returned. Please tap the button below to try again.');
+        return;
+      }
+
+      try {
+        sessionStorage.removeItem('ag_cap_web_relay_v1');
+      } catch {
+        // Ignore
+      }
+
+      const callback = new URL('agbattle://auth');
+      callback.searchParams.set('provider', provider);
+      if (stateValue) callback.searchParams.set('state', stateValue);
+      if (idToken) callback.searchParams.set('idToken', idToken);
+      if (accessToken) callback.searchParams.set('accessToken', accessToken);
+      const deepLink = callback.toString();
+
+      setCapRelayCallbackUrl(deepLink);
+      setCapRelayStatus('returning');
+      if (typeof window !== 'undefined') {
+        window.location.href = deepLink;
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     void getRedirectResult(auth)
       .then((res) => {
         if (res?.user) {
+          if (capRelay) {
+            completeCapRelayWithResult(capRelay.provider, res, capRelay.state);
+            return;
+          }
           const eventId = createLoginEventId('redirect');
           pendingExplicitLoginEventIdRef.current = eventId;
           void syncSignedInUser(res.user, eventId);
         }
       })
       .catch((err) => {
+        if (capRelay) {
+          setCapRelayStatus('ready');
+          setCapRelayError(formatAuthError(err));
+          return;
+        }
         const code = (err as { code?: string })?.code || '';
         const actionableRedirectCodes = new Set([
           'auth/account-exists-with-different-credential',
@@ -903,6 +1010,121 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     }
   };
 
+  const triggerCapRelayLogin = async () => {
+    if (!capRelay) return;
+    setCapRelayError(null);
+    setCapRelayStatus('authenticating');
+    const providerObj =
+      capRelay.provider === 'facebook'
+        ? facebookProvider
+        : capRelay.provider === 'discord'
+        ? discordProvider
+        : googleProvider;
+    const providerLabel =
+      capRelay.provider === 'facebook'
+        ? 'Facebook'
+        : capRelay.provider === 'discord'
+        ? 'Discord'
+        : 'Google';
+    try {
+      const res = await signInWithPopup(auth, providerObj);
+      if (res?.user) {
+        completeCapRelayWithResult(capRelay.provider, res, capRelay.state);
+      } else {
+        setCapRelayStatus('ready');
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, providerObj);
+          return;
+        } catch (redirectErr) {
+          setCapRelayStatus('ready');
+          setCapRelayError(formatAuthError(redirectErr, { isAdminContext: false, providerLabel }));
+          return;
+        }
+      }
+      setCapRelayStatus('ready');
+      setCapRelayError(formatAuthError(err, { isAdminContext: false, providerLabel }));
+    }
+  };
+
+  const handleNativeAuthCallback = useCallback(
+    async (payload: NativeAuthCallbackPayload) => {
+      const pending = readPendingCapacitorAuth();
+      clearPendingCapacitorAuth();
+      if (pending && payload.state && pending.state !== payload.state) {
+        setAuthError('Sign-in session expired or mismatched. Please tap Sign in with Google again.');
+        return;
+      }
+      if (payload.error) {
+        setAuthError(payload.error);
+        return;
+      }
+      const providerLabel =
+        payload.provider === 'facebook'
+          ? 'Facebook'
+          : payload.provider === 'discord'
+          ? 'Discord'
+          : 'Google';
+
+      let credential: AuthCredential | null = null;
+      if (payload.provider === 'google') {
+        if (payload.idToken || payload.accessToken) {
+          credential = GoogleAuthProvider.credential(
+            payload.idToken || null,
+            payload.accessToken || null
+          );
+        }
+      } else if (payload.provider === 'facebook') {
+        if (payload.accessToken) {
+          credential = FacebookAuthProvider.credential(payload.accessToken);
+        }
+      } else if (payload.idToken || payload.accessToken) {
+        credential = discordProvider.credential({
+          idToken: payload.idToken,
+          accessToken: payload.accessToken,
+        });
+      }
+
+      if (!credential) {
+        setAuthError(`${providerLabel} sign-in did not include a valid token. Please try again.`);
+        return;
+      }
+
+      setAuthError(null);
+      setBusyAuth(true);
+      const loginEventId = createLoginEventId(payload.provider);
+      pendingExplicitLoginEventIdRef.current = loginEventId;
+      try {
+        const res = await signInWithCredential(auth, credential);
+        if (res.user) {
+          await res.user.getIdToken(true).catch(() => {});
+          await syncSignedInUser(res.user, loginEventId);
+        } else {
+          pendingExplicitLoginEventIdRef.current = null;
+        }
+      } catch (err) {
+        pendingExplicitLoginEventIdRef.current = null;
+        setAuthError(formatAuthError(err, { isAdminContext: false, providerLabel }));
+      } finally {
+        setBusyAuth(false);
+      }
+    },
+    [syncSignedInUser]
+  );
+
+  const handleNativeAuthCallbackRef = useRef(handleNativeAuthCallback);
+  handleNativeAuthCallbackRef.current = handleNativeAuthCallback;
+  const activitySheetOpenRef = useRef(activitySheetOpen);
+  activitySheetOpenRef.current = activitySheetOpen;
+  const matchViewOpenRef = useRef(matchView.open);
+  matchViewOpenRef.current = matchView.open;
+
   const signInWithProvider = async (
     provider: typeof googleProvider | typeof facebookProvider | typeof discordProvider,
     prefix: string
@@ -914,6 +1136,19 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const loginEventId = createLoginEventId(prefix);
     pendingExplicitLoginEventIdRef.current = loginEventId;
     try {
+      if (isCapacitorNative()) {
+        const nativeProvider: NativeAuthProvider =
+          prefix === 'fb' ? 'facebook' : prefix === 'discord' ? 'discord' : 'google';
+        const opened = await openCapacitorAuthBridge(nativeProvider);
+        if (!opened) {
+          pendingExplicitLoginEventIdRef.current = null;
+          setAuthError(
+            `Unable to launch Chrome verification for ${providerLabel}. Please use Email & Password below.`
+          );
+        }
+        return;
+      }
+
       const res = await signInWithPopup(auth, provider);
       if (res.user) {
         await res.user.getIdToken(true).catch(() => {});
@@ -1847,13 +2082,15 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     navigateToPushDestination,
   ]);
 
-  // Capacitor Native Android Bridge (Back button, Deep links, FCM Push Notifications)
+  // Capacitor Native Android Bridge (Back button, Deep-link Auth, FCM Push Notifications)
   useEffect(() => {
-    if (!fbUser || !profile?.uid) return undefined;
     const appName = pubSet.appName || 'AG BATTLE';
     return initCapacitorNativeBridge({
-      getIdToken: () => fbUser.getIdToken().catch(() => null),
+      getIdToken: () => fbUserRef.current?.getIdToken().catch(() => null) ?? Promise.resolve(null),
       onNavigate: (dest) => navigateToPushDestination(dest),
+      onNativeAuthCallback: (payload) => {
+        void handleNativeAuthCallbackRef.current(payload);
+      },
       onSilentPushReceived: (payload) => {
         if (!payload.body) return;
         recordActivityAlert({
@@ -1875,31 +2112,24 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         });
       },
       onBackAtRoot: () => {
-        if (activitySheetOpen) {
+        if (activitySheetOpenRef.current) {
           setActivitySheetOpen(false);
           return true;
         }
-        if (matchView.open) {
+        if (matchViewOpenRef.current) {
           setMatchView((v) => ({ ...v, open: false }));
           return true;
         }
         return false;
       },
     });
-  }, [
-    fbUser,
-    profile?.uid,
-    pubSet.appName,
-    activitySheetOpen,
-    matchView.open,
-    recordActivityAlert,
-    navigateToPushDestination,
-  ]);
+  }, [pubSet.appName, recordActivityAlert, navigateToPushDestination]);
 
-  // Initialize Google AdMob + UMP Consent SDK when signed in on Android APK
+  // Initialize Google AdMob + UMP Consent SDK & sync Capacitor FCM token when signed in on Android APK
   useEffect(() => {
     if (!fbUser || !profile?.uid) return;
     void ensureAdMobReady(pubSet);
+    void syncCapacitorFcmToken(() => fbUser.getIdToken().catch(() => null));
   }, [fbUser, profile?.uid, pubSet]);
 
   const handleEnablePushAlerts = async () => {
@@ -2121,6 +2351,74 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         />
         <ToastBar message={toastMsg} />
       </>
+    );
+  }
+
+  // Chrome Custom Tab OAuth Bridge Screen (returns signed-in token directly to Android APK via agbattle://auth)
+  if (capRelay) {
+    const providerLabel =
+      capRelay.provider === 'facebook'
+        ? 'Facebook'
+        : capRelay.provider === 'discord'
+        ? 'Discord'
+        : 'Google';
+    return (
+      <div className="min-h-screen bg-[#040917] text-[#f1f5f9] flex flex-col items-center justify-center px-5 py-10">
+        <div className="w-full max-w-[420px] rounded-2xl border border-[#1d2d53] bg-[#0b142b] p-6 text-center space-y-5 shadow-[0_20px_50px_rgba(0,0,0,0.65)]">
+          <div className="flex flex-col items-center">
+            <img
+              src={pubSet.logoUrl || DEFAULT_LOGO_URL}
+              alt={`${pubSet.appName} logo`}
+              className="w-16 h-16 rounded-2xl object-cover border border-sky-400/50 mb-3"
+              referrerPolicy="no-referrer"
+            />
+            <h1 className="text-xl font-extrabold text-white">
+              {capRelayStatus === 'returning'
+                ? 'Returning to AG BATTLE...'
+                : `Verify ${providerLabel} Account`}
+            </h1>
+            <p className="text-xs text-[#94a3b8] mt-1.5 leading-relaxed">
+              {capRelayStatus === 'returning'
+                ? 'Account verified! Switching back to the AG BATTLE Android app automatically.'
+                : `Tap below to choose your ${providerLabel} account in Chrome. You will return straight inside AG BATTLE.`}
+            </p>
+          </div>
+
+          {capRelayError ? (
+            <div className="rounded-xl border border-red-800/70 bg-red-950/60 px-3.5 py-2.5 text-xs text-red-100">
+              {capRelayError}
+            </div>
+          ) : null}
+
+          {capRelayStatus === 'returning' && capRelayCallbackUrl ? (
+            <a
+              href={capRelayCallbackUrl}
+              className="w-full h-12 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-sm font-extrabold text-slate-950 inline-flex items-center justify-center transition-colors"
+            >
+              Open AG BATTLE App
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled={capRelayStatus === 'authenticating'}
+              onClick={() => void triggerCapRelayLogin()}
+              className="w-full h-12 rounded-xl bg-white hover:bg-slate-100 text-sm font-extrabold text-slate-900 inline-flex items-center justify-center gap-2 shadow-sm transition-colors disabled:opacity-60"
+            >
+              {capRelayStatus === 'authenticating'
+                ? `Opening ${providerLabel}...`
+                : `Continue with ${providerLabel}`}
+            </button>
+          )}
+
+          <a
+            href={`agbattle://auth?provider=${encodeURIComponent(capRelay.provider)}&error=${encodeURIComponent('Sign-in cancelled.')}`}
+            className="block text-xs font-semibold text-[#7d8db0] hover:text-white"
+          >
+            Cancel &amp; Return to App
+          </a>
+        </div>
+        <ToastBar message={toastMsg} />
+      </div>
     );
   }
 

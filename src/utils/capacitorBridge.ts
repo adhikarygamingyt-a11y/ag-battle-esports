@@ -36,6 +36,128 @@ export function resolveApiUrl(path: string): string {
   return path;
 }
 
+export type NativeAuthProvider = 'google' | 'facebook' | 'discord';
+
+export interface NativeAuthCallbackPayload {
+  provider: NativeAuthProvider;
+  state?: string;
+  idToken?: string;
+  accessToken?: string;
+  error?: string;
+}
+
+const CAP_OAUTH_PENDING_KEY = 'ag_cap_oauth_pending_v1';
+const CAP_OAUTH_TTL_MS = 10 * 60 * 1000;
+
+export function generateCapOAuthState(): string {
+  try {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
+export function readPendingCapacitorAuth(): {
+  state: string;
+  provider: NativeAuthProvider;
+  createdAtMs: number;
+} | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(CAP_OAUTH_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      state?: string;
+      provider?: NativeAuthProvider;
+      createdAtMs?: number;
+    };
+    if (!parsed?.state || !parsed?.createdAtMs) return null;
+    if (Date.now() - parsed.createdAtMs > CAP_OAUTH_TTL_MS) {
+      localStorage.removeItem(CAP_OAUTH_PENDING_KEY);
+      return null;
+    }
+    return {
+      state: parsed.state,
+      provider: parsed.provider || 'google',
+      createdAtMs: parsed.createdAtMs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingCapacitorAuth(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(CAP_OAUTH_PENDING_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function openCapacitorAuthBridge(
+  provider: NativeAuthProvider,
+  originOverride?: string
+): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  try {
+    const state = generateCapOAuthState();
+    try {
+      localStorage.setItem(
+        CAP_OAUTH_PENDING_KEY,
+        JSON.stringify({ state, provider, createdAtMs: Date.now() })
+      );
+    } catch {
+      // Non-fatal if storage unavailable
+    }
+    const baseOrigin =
+      originOverride ||
+      (typeof window !== 'undefined' && window.location.origin.startsWith('http')
+        ? window.location.origin
+        : DEFAULT_LIVE_ORIGIN);
+    const targetUrl = `${baseOrigin}/?capAuth=${encodeURIComponent(provider)}&capState=${encodeURIComponent(state)}`;
+    await Browser.open({ url: targetUrl, presentationStyle: 'popover' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseNativeAuthDeepLink(rawUrl: string): NativeAuthCallbackPayload | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'agbattle:') return null;
+    const host = (parsed.hostname || '').toLowerCase();
+    const path = (parsed.pathname || '').replace(/^\/+/, '').toLowerCase();
+    if (host !== 'auth' && path !== 'auth') return null;
+
+    const params = new URLSearchParams(parsed.search);
+    if (parsed.hash && parsed.hash.length > 1) {
+      const hashParams = new URLSearchParams(parsed.hash.slice(1));
+      hashParams.forEach((v, k) => {
+        if (!params.has(k)) params.set(k, v);
+      });
+    }
+
+    const rawProvider = (params.get('provider') || 'google').toLowerCase();
+    const provider: NativeAuthProvider =
+      rawProvider === 'facebook' || rawProvider === 'discord' ? rawProvider : 'google';
+
+    return {
+      provider,
+      state: params.get('state') || undefined,
+      idToken: params.get('idToken') || undefined,
+      accessToken: params.get('accessToken') || undefined,
+      error: params.get('error') || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function openCapacitorExternalUrl(url: string): Promise<boolean> {
   if (!url) return false;
   if (!isCapacitorNative()) return false;
@@ -47,9 +169,36 @@ export async function openCapacitorExternalUrl(url: string): Promise<boolean> {
   }
 }
 
+let lastCapacitorFcmToken = '';
+
+export async function syncCapacitorFcmToken(
+  getIdToken: () => Promise<string | null>
+): Promise<boolean> {
+  if (!isCapacitorNative() || !lastCapacitorFcmToken) return false;
+  try {
+    const idToken = await getIdToken();
+    if (!idToken) return false;
+    const resp = await fetch(resolveApiUrl('/api/push/fcm-register'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        token: lastCapacitorFcmToken,
+        platform: Capacitor.getPlatform(),
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 export interface CapacitorBridgeOptions {
   getIdToken: () => Promise<string | null>;
   onNavigate: (dest: { url?: string; destination?: string; category?: string }) => void;
+  onNativeAuthCallback?: (payload: NativeAuthCallbackPayload) => void;
   onSilentPushReceived?: (payload: {
     id: string;
     title: string;
@@ -67,6 +216,30 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
 
   let disposed = false;
   const handles: PluginListenerHandle[] = [];
+  let lastHandledAuthKey = '';
+
+  const dispatchIncomingUrl = (rawUrl: string) => {
+    const authPayload = parseNativeAuthDeepLink(rawUrl);
+    if (authPayload) {
+      const dedupeKey = `${authPayload.state || ''}:${authPayload.idToken || authPayload.accessToken || authPayload.error || ''}`;
+      if (dedupeKey && dedupeKey === lastHandledAuthKey) return;
+      lastHandledAuthKey = dedupeKey;
+      void Browser.close().catch(() => {});
+      options.onNativeAuthCallback?.(authPayload);
+      return;
+    }
+
+    try {
+      const parsed = new URL(rawUrl);
+      const dest = parsed.searchParams.get('dest') || undefined;
+      options.onNavigate({
+        url: `${parsed.pathname}${parsed.search}`,
+        destination: dest,
+      });
+    } catch {
+      // Ignore malformed deep links
+    }
+  };
 
   const setup = async () => {
     try {
@@ -75,17 +248,15 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
       await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
       await SplashScreen.hide({ fadeOutDuration: 300 }).catch(() => {});
 
+      const launch = await App.getLaunchUrl().catch(() => null);
+      if (!disposed && launch?.url) {
+        dispatchIncomingUrl(launch.url);
+      }
+
       handles.push(
         await App.addListener('appUrlOpen', (event) => {
-          try {
-            const parsed = new URL(event.url);
-            const dest = parsed.searchParams.get('dest') || undefined;
-            options.onNavigate({
-              url: `${parsed.pathname}${parsed.search}`,
-              destination: dest,
-            });
-          } catch {
-            // Ignore malformed deep links
+          if (!disposed && event?.url) {
+            dispatchIncomingUrl(event.url);
           }
         })
       );
@@ -113,23 +284,8 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
       handles.push(
         await PushNotifications.addListener('registration', async (token) => {
           if (disposed || !token?.value) return;
-          try {
-            const idToken = await options.getIdToken();
-            if (!idToken) return;
-            await fetch(resolveApiUrl('/api/push/fcm-register'), {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify({
-                token: token.value,
-                platform: Capacitor.getPlatform(),
-              }),
-            }).catch(() => {});
-          } catch {
-            // Non-blocking registration sync
-          }
+          lastCapacitorFcmToken = token.value;
+          await syncCapacitorFcmToken(options.getIdToken);
         })
       );
 
@@ -160,6 +316,9 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
       let currentBuildId: string | null = null;
       const checkForPublishedUpdate = async (reloadOnChange: boolean) => {
         try {
+          if (reloadOnChange && readPendingCapacitorAuth()) {
+            return;
+          }
           const resp = await fetch(resolveApiUrl(`/api/app/version?t=${Date.now()}`), {
             cache: 'no-store',
           });
@@ -172,6 +331,7 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
             return;
           }
           if (reloadOnChange && latestBuildId !== currentBuildId) {
+            if (readPendingCapacitorAuth()) return;
             currentBuildId = latestBuildId;
             if (typeof window !== 'undefined') {
               if ('caches' in window) {

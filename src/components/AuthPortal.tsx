@@ -12,7 +12,7 @@ import {
 } from '../services/agBattleService';
 import { PublicSettings } from '../types/ag';
 import { detectAndroidWebView, detectApkRuntimeMode } from '../utils/apkConnector';
-import { isCapacitorNative, openCapacitorExternalUrl } from '../utils/capacitorBridge';
+import { isCapacitorNative } from '../utils/capacitorBridge';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface AuthPortalProps {
@@ -207,7 +207,9 @@ export function AuthPortal({
             Boolean(window.Android?.openExternalUrl || window.ApkConnector?.openExternalUrl)) ? (
           <div className="mb-4 rounded-xl border border-sky-500/40 bg-sky-950/50 px-4 py-3 text-xs text-sky-100 space-y-2">
             <p>
-              Running inside {isCapacitorNative() ? 'Capacitor Android' : 'an embedded Android WebView'}. Use Email &amp; Password below, or continue in Chrome if Google Sign-In prompts a WebView restriction.
+              {isCapacitorNative()
+                ? 'Google login opens secure Chrome verification and returns automatically into AG BATTLE.'
+                : 'Running inside an embedded Android WebView. Use Email & Password below, or continue in Chrome if Google Sign-In prompts a WebView restriction.'}
             </p>
             {isCapacitorNative() ||
             window.Android?.openExternalUrl ||
@@ -216,7 +218,7 @@ export function AuthPortal({
                 type="button"
                 onClick={() => {
                   if (isCapacitorNative()) {
-                    void openCapacitorExternalUrl(window.location.href);
+                    onGoogleSignIn();
                     return;
                   }
                   const opener =

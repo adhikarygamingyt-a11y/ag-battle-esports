@@ -1,0 +1,1 @@
+import{Zr as e,mn as t,n,t as r}from"./src-CIzm3gok.js";var i=e(),a=t(),o=`/app/applet/src/admin-main.tsx`;(0,i.createRoot)(document.getElementById(`root`)).render((0,a.jsxDEV)(r,{children:(0,a.jsxDEV)(n,{},void 0,!1,{fileName:o,lineNumber:8,columnNumber:5},void 0)},void 0,!1,{fileName:o,lineNumber:7,columnNumber:3},void 0));
