@@ -872,7 +872,7 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   admobAppPromoEnabled: true,
   admobBannerUnitId: 'ca-app-pub-3940256099942544/9214589741',
   admobInterstitialUnitId: 'ca-app-pub-3940256099942544/1033173712',
-  admobRewardedUnitId: 'ca-app-pub-3940256099942544/5224354917',
+  admobRewardedUnitId: 'ca-app-pub-1024293863647092/2458044195',
   admobRewardedInterstitialUnitId: 'ca-app-pub-3940256099942544/5354046379',
   admobNativeUnitId: 'ca-app-pub-3940256099942544/2247696110',
   admobAppPromoUnitId: 'ca-app-pub-3940256099942544/2247696110',

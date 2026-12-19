@@ -60734,11 +60734,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-JO-ru78v.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-CnsICEaX.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-DotvCgJY.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BBxGqwCs.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-nzkIa8Mo.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-FD0iObGB.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -65775,7 +65775,7 @@ var DEFAULT_PUBLIC_SETTINGS = {
 	admobAppPromoEnabled: true,
 	admobBannerUnitId: "ca-app-pub-3940256099942544/9214589741",
 	admobInterstitialUnitId: "ca-app-pub-3940256099942544/1033173712",
-	admobRewardedUnitId: "ca-app-pub-3940256099942544/5224354917",
+	admobRewardedUnitId: "ca-app-pub-1024293863647092/2458044195",
 	admobRewardedInterstitialUnitId: "ca-app-pub-3940256099942544/5354046379",
 	admobNativeUnitId: "ca-app-pub-3940256099942544/2247696110",
 	admobAppPromoUnitId: "ca-app-pub-3940256099942544/2247696110",

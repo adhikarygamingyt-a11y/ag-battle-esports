@@ -1,4 +1,4 @@
-import { yr as WebPlugin } from "./src-LRKepCaK.js";
+import { yr as WebPlugin } from "./src-DmIGW_2-.js";
 // node_modules/@capacitor/browser/dist/esm/web.js
 var BrowserWeb = class extends WebPlugin {
 	constructor() {
