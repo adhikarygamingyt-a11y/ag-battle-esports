@@ -874,6 +874,9 @@
         "storageProvider": { "type": "string", "enum": ["github_release", "server_vault", "firebase_storage", "external_https"] },
         "storagePath": { "type": "string", "maxLength": 300 },
         "sha256": { "type": "string", "maxLength": 128 },
+        "signingCertSha256": { "type": "string", "maxLength": 128 },
+        "sourceUrl": { "type": "string", "maxLength": 600 },
+        "releaseType": { "type": "string", "enum": ["release", "bugfix", "security"] },
         "sizeBytes": { "type": "number" },
         "releaseNotes": { "type": "string", "maxLength": 4000 },
         "published": { "type": "boolean" },
@@ -890,6 +893,40 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "versionName", "versionCode", "downloadUrl", "fileName", "storageProvider", "sizeBytes", "releaseNotes", "published", "releasedAtMs", "publishedByEmail", "createdAt", "updatedAt"]
+    },
+    "ApkPublishJob": {
+      "title": "ApkPublishJob",
+      "description": "Immutable-history audit and status tracking record for automated APK URL publishing and rollback jobs.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["auto_publish", "rollback", "github_actions_publish"] },
+        "status": { "type": "string", "enum": ["queued", "validating", "downloading", "verifying", "uploading", "publishing", "notifying", "published", "failed", "rolled_back"] },
+        "releaseType": { "type": "string", "enum": ["release", "bugfix", "security"] },
+        "sourceUrl": { "type": "string", "maxLength": 600 },
+        "releaseId": { "type": "string", "maxLength": 128 },
+        "versionName": { "type": "string", "maxLength": 32 },
+        "versionCode": { "type": "number" },
+        "packageName": { "type": "string", "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "signingCertSha256": { "type": "string", "maxLength": 128 },
+        "downloadUrl": { "type": "string", "maxLength": 600 },
+        "releaseNotes": { "type": "string", "maxLength": 4000 },
+        "forceUpdate": { "type": "boolean" },
+        "notifyUsers": { "type": "boolean" },
+        "vercelDeployTriggered": { "type": "boolean" },
+        "githubReleaseUrl": { "type": "string", "maxLength": 600 },
+        "errorMessage": { "type": "string", "maxLength": 1000 },
+        "steps": { "type": "array" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "status", "createdByEmail", "createdAtMs", "updatedAtMs", "createdAt", "updatedAt"]
     },
     "ApkVersionCodeClaim": {
       "title": "ApkVersionCodeClaim",
@@ -1164,6 +1201,7 @@
     "/cameraSignals/{userId}": { "schema": { "$ref": "#/entities/CameraSignalSession" }, "description": "Live fair-play WebRTC camera signaling session doc." },
     "/cameraSignals/{userId}/peers/{viewerId}": { "schema": { "$ref": "#/entities/CameraSignalPeer" }, "description": "WebRTC SDP and ICE candidate exchange between player publisher and authorized admin viewer." },
     "/apkReleases/{releaseId}": { "schema": { "$ref": "#/entities/ApkRelease" }, "description": "Permanent non-overwriting Android APK release archive." },
+    "/apkPublishJobs/{jobId}": { "schema": { "$ref": "#/entities/ApkPublishJob" }, "description": "Admin-only audit trail and status log for automated APK URL publish and rollback jobs." },
     "/apkVersionCodes/{codeId}": { "schema": { "$ref": "#/entities/ApkVersionCodeClaim" }, "description": "Unique versionCode lock preventing duplicate APK releases." },
     "/admobEvents/{eventId}": { "schema": { "$ref": "#/entities/AdMobEvent" }, "description": "Immutable Google AdMob impression, click, load, and rewarded completion records." }
   }

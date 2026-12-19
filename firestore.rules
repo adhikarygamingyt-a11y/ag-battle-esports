@@ -2083,7 +2083,7 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'id', 'versionName', 'versionCode', 'downloadUrl', 'fileName',
-        'storageProvider', 'storagePath', 'sha256', 'sizeBytes',
+        'storageProvider', 'storagePath', 'sha256', 'signingCertSha256', 'sourceUrl', 'releaseType', 'sizeBytes',
         'releaseNotes', 'published', 'isForceUpdate',
         'minSupportedVersion', 'minSupportedVersionCode', 'packageName',
         'releasedAtMs', 'publishedByEmail', 'publishedByUid',
@@ -2098,6 +2098,9 @@ service cloud.firestore {
       && data.storageProvider in ['github_release', 'server_vault', 'firebase_storage', 'external_https']
       && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
       && (!('sha256' in data) || (data.sha256 is string && data.sha256.size() <= 128))
+      && (!('signingCertSha256' in data) || (data.signingCertSha256 is string && data.signingCertSha256.size() <= 128))
+      && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600 && (data.sourceUrl == '' || data.sourceUrl.matches('^https://.+'))))
+      && (!('releaseType' in data) || data.releaseType in ['release', 'bugfix', 'security'])
       && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 500000000
       && data.releaseNotes is string && data.releaseNotes.size() <= 4000
       && data.published is bool
@@ -2155,6 +2158,60 @@ service cloud.firestore {
         && isValidApkVersionCodeClaim(incoming(), codeId)
         && existsAfter(/databases/$(database)/documents/apkReleases/$(incoming().releaseId));
       allow update, delete: if false;
+    }
+
+    function isValidApkPublishJob(data, jobId) {
+      return data.keys().hasAll(['id', 'action', 'status', 'createdByEmail', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'id', 'action', 'status', 'releaseType', 'sourceUrl', 'releaseId',
+        'versionName', 'versionCode', 'packageName', 'sizeBytes',
+        'sha256', 'signingCertSha256', 'downloadUrl', 'releaseNotes',
+        'forceUpdate', 'notifyUsers', 'vercelDeployTriggered', 'githubReleaseUrl',
+        'errorMessage', 'steps', 'createdByUid', 'createdByEmail',
+        'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == jobId && isValidId(jobId)
+      && data.action in ['auto_publish', 'rollback', 'github_actions_publish']
+      && data.status in ['queued', 'validating', 'downloading', 'verifying', 'uploading', 'publishing', 'notifying', 'published', 'failed', 'rolled_back']
+      && (!('releaseType' in data) || data.releaseType in ['release', 'bugfix', 'security'])
+      && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 600))
+      && (!('releaseId' in data) || (data.releaseId is string && data.releaseId.size() <= 128))
+      && (!('versionName' in data) || (data.versionName is string && data.versionName.size() <= 32))
+      && (!('versionCode' in data) || (data.versionCode is number && data.versionCode >= 0 && data.versionCode <= 999999))
+      && (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 120))
+      && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 500000000))
+      && (!('sha256' in data) || (data.sha256 is string && data.sha256.size() <= 128))
+      && (!('signingCertSha256' in data) || (data.signingCertSha256 is string && data.signingCertSha256.size() <= 128))
+      && (!('downloadUrl' in data) || (data.downloadUrl is string && data.downloadUrl.size() <= 600))
+      && (!('releaseNotes' in data) || (data.releaseNotes is string && data.releaseNotes.size() <= 4000))
+      && (!('forceUpdate' in data) || data.forceUpdate is bool)
+      && (!('notifyUsers' in data) || data.notifyUsers is bool)
+      && (!('vercelDeployTriggered' in data) || data.vercelDeployTriggered is bool)
+      && (!('githubReleaseUrl' in data) || (data.githubReleaseUrl is string && data.githubReleaseUrl.size() <= 600))
+      && (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 1000))
+      && (!('steps' in data) || (data.steps is list && data.steps.size() <= 30))
+      && (!('createdByUid' in data) || (data.createdByUid is string && data.createdByUid.size() <= 128))
+      && data.createdByEmail is string && data.createdByEmail.size() >= 3 && data.createdByEmail.size() <= 120
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    match /apkPublishJobs/{jobId} {
+      allow get: if isValidId(jobId) && canManageSettings();
+      allow list: if canManageSettings();
+      allow create: if isValidId(jobId) && canManageSettings()
+        && isValidApkPublishJob(incoming(), jobId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(jobId) && canManageSettings()
+        && isValidApkPublishJob(incoming(), jobId)
+        && incoming().id == existing().id
+        && incoming().action == existing().action
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdAtMs == existing().createdAtMs
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
     }
 
     function isValidAdMobEvent(data) {

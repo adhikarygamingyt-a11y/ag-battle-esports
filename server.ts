@@ -24,6 +24,16 @@ import {
   normalizeUnifiedApkRelease,
   sanitizeApkFileName as sanitizeApkFileNameShared,
 } from './src/utils/apkVersionUtils';
+import {
+  inspectApkBuffer,
+  isValidVercelDeployHookUrl,
+  normalizeCertFingerprint,
+  safeDownloadApkBuffer,
+  safeFetchApkHead,
+  triggerVercelDeployHook,
+  validatePublicHttpsUrl,
+  verifyHmacSha256Signature,
+} from './server/apkAutomation';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -109,6 +119,7 @@ const APK_DIR = path.resolve(DATA_DIR, 'apk');
 const APK_RELEASES_DIR = path.resolve(APK_DIR, 'releases');
 const APK_CONFIG_FILE = path.resolve(DATA_DIR, 'apk-release.json');
 const APK_RELEASES_INDEX_FILE = path.resolve(DATA_DIR, 'apk-releases.json');
+const APK_PUBLISH_JOBS_FILE = path.resolve(DATA_DIR, 'apk-publish-jobs.json');
 const APK_BINARY_FILE = path.resolve(APK_DIR, 'ag-battle-latest.apk');
 const VAPID_FILE = path.resolve(DATA_DIR, 'vapid-keys.json');
 const SUBS_FILE = path.resolve(DATA_DIR, 'push-subscriptions.json');
@@ -358,6 +369,9 @@ interface StoredVaultApkRelease {
   downloadUrl: string;
   sizeBytes: number;
   sha256: string;
+  signingCertSha256?: string;
+  sourceUrl?: string;
+  releaseType?: 'release' | 'bugfix' | 'security';
   releaseNotes: string;
   published: boolean;
   isForceUpdate: boolean;
@@ -365,6 +379,50 @@ interface StoredVaultApkRelease {
   minSupportedVersionCode?: number;
   releasedAtMs: number;
   publishedByEmail: string;
+}
+
+interface StoredApkPublishJobStep {
+  step: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+  detail: string;
+  atMs: number;
+}
+
+interface StoredApkPublishJob {
+  id: string;
+  action: 'auto_publish' | 'rollback' | 'github_actions_publish';
+  status:
+    | 'queued'
+    | 'validating'
+    | 'downloading'
+    | 'verifying'
+    | 'uploading'
+    | 'publishing'
+    | 'notifying'
+    | 'published'
+    | 'failed'
+    | 'rolled_back';
+  releaseType?: 'release' | 'bugfix' | 'security';
+  sourceUrl?: string;
+  releaseId?: string;
+  versionName?: string;
+  versionCode?: number;
+  packageName?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  signingCertSha256?: string;
+  downloadUrl?: string;
+  releaseNotes?: string;
+  forceUpdate?: boolean;
+  notifyUsers?: boolean;
+  vercelDeployTriggered?: boolean;
+  githubReleaseUrl?: string;
+  errorMessage?: string;
+  steps: StoredApkPublishJobStep[];
+  createdByUid?: string;
+  createdByEmail: string;
+  createdAtMs: number;
+  updatedAtMs: number;
 }
 
 interface GithubApkReleaseInfo {
@@ -903,6 +961,421 @@ function writeStoredApkReleases(list: StoredVaultApkRelease[]): void {
   const tmp = `${APK_RELEASES_INDEX_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(list, null, 2), { mode: 0o600 });
   fs.renameSync(tmp, APK_RELEASES_INDEX_FILE);
+}
+
+function readStoredApkPublishJobs(): StoredApkPublishJob[] {
+  try {
+    if (!fs.existsSync(APK_PUBLISH_JOBS_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(APK_PUBLISH_JOBS_FILE, 'utf8'));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((j) => j && typeof j.id === 'string' && typeof j.status === 'string')
+      .slice(0, 100) as StoredApkPublishJob[];
+  } catch {
+    return [];
+  }
+}
+
+function upsertStoredApkPublishJob(job: StoredApkPublishJob): void {
+  ensureDataDir();
+  const list = readStoredApkPublishJobs().filter((j) => j.id !== job.id);
+  list.unshift(job);
+  const tmp = `${APK_PUBLISH_JOBS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(list.slice(0, 100), null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, APK_PUBLISH_JOBS_FILE);
+}
+
+function getOfficialApkCertFingerprints(): string[] {
+  const cfg = readStoredApkConfig();
+  const fromEnv = String(process.env.OFFICIAL_APK_CERT_SHA256 || '')
+    .split(/[\n,;]+/)
+    .map(normalizeCertFingerprint)
+    .filter((s) => s.length === 64);
+  const fromCfg = (cfg.sha256Fingerprints || [])
+    .map(normalizeCertFingerprint)
+    .filter((s) => s.length === 64);
+  return Array.from(new Set([...fromEnv, ...fromCfg]));
+}
+
+function encodeFirestoreValue(val: unknown): Record<string, unknown> | null {
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return Number.isInteger(val)
+      ? { integerValue: String(val) }
+      : { doubleValue: val };
+  }
+  if (Array.isArray(val)) {
+    const values = val
+      .map((item) => encodeFirestoreValue(item))
+      .filter((item): item is Record<string, unknown> => item !== null);
+    return { arrayValue: { values } };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, Record<string, unknown>> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      const encoded = encodeFirestoreValue(v);
+      if (encoded) fields[k] = encoded;
+    }
+    return { mapValue: { fields } };
+  }
+  return null;
+}
+
+async function patchFirestorePublicApkSettings(
+  bearerToken: string,
+  patch: {
+    appVersion: string;
+    latestVersionCode: number;
+    apkDownloadUrl: string;
+    apkFileSizeBytes: number;
+    releaseNotes: string;
+    releaseDate: string;
+    forceUpdate: boolean;
+    updateAvailable: boolean;
+    minSupportedVersion?: string;
+    minSupportedVersionCode?: number;
+  }
+): Promise<boolean> {
+  if (!bearerToken) return false;
+  const fields: Record<string, Record<string, unknown>> = {
+    appVersion: { stringValue: patch.appVersion.slice(0, 32) },
+    latestVersionCode: { integerValue: String(Math.max(1, Math.min(999999, Math.floor(patch.latestVersionCode)))) },
+    apkDownloadUrl: { stringValue: patch.apkDownloadUrl.slice(0, 600) },
+    apkFileSizeBytes: { integerValue: String(Math.max(0, Math.floor(patch.apkFileSizeBytes || 0))) },
+    releaseNotes: { stringValue: patch.releaseNotes.slice(0, 2000) },
+    releaseDate: { stringValue: patch.releaseDate.slice(0, 40) },
+    forceUpdate: { booleanValue: Boolean(patch.forceUpdate) },
+    updateAvailable: { booleanValue: Boolean(patch.updateAvailable) },
+  };
+  const mask = [
+    'appVersion',
+    'latestVersionCode',
+    'apkDownloadUrl',
+    'apkFileSizeBytes',
+    'releaseNotes',
+    'releaseDate',
+    'forceUpdate',
+    'updateAvailable',
+    'updatedAt',
+  ];
+  if (patch.minSupportedVersion) {
+    fields.minSupportedVersion = { stringValue: patch.minSupportedVersion.slice(0, 32) };
+    mask.push('minSupportedVersion');
+  }
+  if (patch.minSupportedVersionCode && patch.minSupportedVersionCode > 0) {
+    fields.minSupportedVersionCode = {
+      integerValue: String(Math.max(1, Math.min(999999, Math.floor(patch.minSupportedVersionCode)))),
+    };
+    mask.push('minSupportedVersionCode');
+  }
+  const maskQs = mask.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join('&');
+  try {
+    const resp = await fetch(`${getFirestoreRestDocsBase()}/settings/public?${maskQs}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields,
+        // Use Firestore REST server transform for updatedAt == request.time rule
+      }),
+    });
+    if (resp.ok) {
+      firestoreApkReleasesCache = null;
+      return true;
+    }
+  } catch {
+    // Fallback to commit API with serverTimestamp transform below
+  }
+  try {
+    const docPath = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId || '(default)'}/documents/settings/public`;
+    const commitResp = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId || '(default)'}/documents:commit`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docPath, fields },
+              updateMask: { fieldPaths: mask.filter((k) => k !== 'updatedAt') },
+              updateTransforms: [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }],
+            },
+          ],
+        }),
+      }
+    );
+    if (commitResp.ok) {
+      firestoreApkReleasesCache = null;
+      return true;
+    }
+  } catch {
+    // Non-fatal
+  }
+  return false;
+}
+
+async function writeFirestoreApkReleaseCommit(
+  bearerToken: string,
+  rel: {
+    id: string;
+    versionName: string;
+    versionCode: number;
+    downloadUrl: string;
+    fileName: string;
+    storageProvider: 'github_release' | 'server_vault' | 'firebase_storage' | 'external_https';
+    sha256?: string;
+    signingCertSha256?: string;
+    sourceUrl?: string;
+    releaseType?: 'release' | 'bugfix' | 'security';
+    sizeBytes: number;
+    releaseNotes: string;
+    published: boolean;
+    isForceUpdate?: boolean;
+    minSupportedVersion?: string;
+    minSupportedVersionCode?: number;
+    packageName?: string;
+    releasedAtMs: number;
+    publishedByEmail: string;
+    publishedByUid?: string;
+    htmlUrl?: string;
+    checksumUrl?: string;
+  }
+): Promise<boolean> {
+  if (!bearerToken) return false;
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const docName = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/apkReleases/${rel.id}`;
+  const rawObj: Record<string, unknown> = {
+    id: rel.id,
+    versionName: rel.versionName.slice(0, 32),
+    versionCode: Math.floor(rel.versionCode),
+    downloadUrl: rel.downloadUrl.slice(0, 600),
+    fileName: rel.fileName.slice(0, 140),
+    storageProvider: rel.storageProvider,
+    sizeBytes: Math.max(0, Math.floor(rel.sizeBytes)),
+    releaseNotes: rel.releaseNotes.slice(0, 4000),
+    published: Boolean(rel.published),
+    isForceUpdate: Boolean(rel.isForceUpdate),
+    packageName: (rel.packageName || 'com.agbattle.app').slice(0, 120),
+    releasedAtMs: Math.floor(rel.releasedAtMs),
+    publishedByEmail: (rel.publishedByEmail || SUPER_ADMIN_EMAIL).slice(0, 120),
+  };
+  if (rel.sha256) rawObj.sha256 = rel.sha256.slice(0, 128);
+  if (rel.signingCertSha256) rawObj.signingCertSha256 = rel.signingCertSha256.slice(0, 128);
+  if (rel.sourceUrl && rel.sourceUrl.startsWith('https://')) rawObj.sourceUrl = rel.sourceUrl.slice(0, 600);
+  if (rel.releaseType) rawObj.releaseType = rel.releaseType;
+  if (rel.minSupportedVersion) rawObj.minSupportedVersion = rel.minSupportedVersion.slice(0, 32);
+  if (rel.minSupportedVersionCode && rel.minSupportedVersionCode > 0) {
+    rawObj.minSupportedVersionCode = Math.floor(rel.minSupportedVersionCode);
+  }
+  if (rel.publishedByUid) rawObj.publishedByUid = rel.publishedByUid.slice(0, 128);
+  if (rel.htmlUrl) rawObj.htmlUrl = rel.htmlUrl.slice(0, 600);
+  if (rel.checksumUrl) rawObj.checksumUrl = rel.checksumUrl.slice(0, 600);
+
+  const fields: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    const enc = encodeFirestoreValue(v);
+    if (enc) fields[k] = enc;
+  }
+
+  try {
+    const resp = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${dbId}/documents:commit`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields },
+              currentDocument: { exists: false },
+              updateTransforms: [
+                { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+              ],
+            },
+          ],
+        }),
+      }
+    );
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function writeFirestoreApkPublishJobCommit(
+  bearerToken: string,
+  job: StoredApkPublishJob,
+  isCreate: boolean
+): Promise<boolean> {
+  if (!bearerToken) return false;
+  const dbId = firebaseConfig.firestoreDatabaseId || '(default)';
+  const docName = `projects/${firebaseConfig.projectId}/databases/${dbId}/documents/apkPublishJobs/${job.id}`;
+  const rawObj: Record<string, unknown> = {
+    id: job.id,
+    action: job.action,
+    status: job.status,
+    steps: job.steps.slice(0, 25),
+    createdByEmail: (job.createdByEmail || SUPER_ADMIN_EMAIL).slice(0, 120),
+    createdAtMs: Math.floor(job.createdAtMs),
+    updatedAtMs: Math.floor(job.updatedAtMs),
+  };
+  if (job.releaseType) rawObj.releaseType = job.releaseType;
+  if (job.sourceUrl) rawObj.sourceUrl = job.sourceUrl.slice(0, 600);
+  if (job.releaseId) rawObj.releaseId = job.releaseId.slice(0, 128);
+  if (job.versionName) rawObj.versionName = job.versionName.slice(0, 32);
+  if (typeof job.versionCode === 'number') rawObj.versionCode = Math.floor(job.versionCode);
+  if (job.packageName) rawObj.packageName = job.packageName.slice(0, 120);
+  if (typeof job.sizeBytes === 'number') rawObj.sizeBytes = Math.floor(job.sizeBytes);
+  if (job.sha256) rawObj.sha256 = job.sha256.slice(0, 128);
+  if (job.signingCertSha256) rawObj.signingCertSha256 = job.signingCertSha256.slice(0, 128);
+  if (job.downloadUrl) rawObj.downloadUrl = job.downloadUrl.slice(0, 600);
+  if (job.releaseNotes) rawObj.releaseNotes = job.releaseNotes.slice(0, 4000);
+  if (typeof job.forceUpdate === 'boolean') rawObj.forceUpdate = job.forceUpdate;
+  if (typeof job.notifyUsers === 'boolean') rawObj.notifyUsers = job.notifyUsers;
+  if (typeof job.vercelDeployTriggered === 'boolean') rawObj.vercelDeployTriggered = job.vercelDeployTriggered;
+  if (job.githubReleaseUrl) rawObj.githubReleaseUrl = job.githubReleaseUrl.slice(0, 600);
+  if (job.errorMessage) rawObj.errorMessage = job.errorMessage.slice(0, 1000);
+  if (job.createdByUid) rawObj.createdByUid = job.createdByUid.slice(0, 128);
+
+  const fields: Record<string, Record<string, unknown>> = {};
+  for (const [k, v] of Object.entries(rawObj)) {
+    const enc = encodeFirestoreValue(v);
+    if (enc) fields[k] = enc;
+  }
+
+  const transforms = isCreate
+    ? [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ]
+    : [{ fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' }];
+
+  try {
+    const resp = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${dbId}/documents:commit`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          writes: [
+            {
+              update: { name: docName, fields },
+              updateTransforms: transforms,
+            },
+          ],
+        }),
+      }
+    );
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function uploadApkToGithubReleaseApi(options: {
+  repo: string;
+  token: string;
+  tag: string;
+  fileName: string;
+  buffer: Buffer;
+  title: string;
+  body: string;
+  sha256: string;
+}): Promise<{
+  downloadUrl: string;
+  checksumUrl: string;
+  htmlUrl: string;
+}> {
+  const headers = {
+    Authorization: `Bearer ${options.token}`,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'AG-BATTLE-Updater/1.0',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+
+  // Refuse to overwrite an existing tag
+  const existingResp = await fetch(
+    `https://api.github.com/repos/${options.repo}/releases/tags/${encodeURIComponent(options.tag)}`,
+    { headers }
+  );
+  if (existingResp.ok) {
+    throw new Error(`GitHub Release tag "${options.tag}" already exists. Refusing to overwrite.`);
+  }
+
+  const createResp = await fetch(`https://api.github.com/repos/${options.repo}/releases`, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tag_name: options.tag,
+      name: options.title,
+      body: options.body,
+      draft: false,
+      prerelease: false,
+    }),
+  });
+  if (!createResp.ok) {
+    const errText = await createResp.text().catch(() => '');
+    throw new Error(`GitHub Release creation failed (HTTP ${createResp.status}): ${errText.slice(0, 180)}`);
+  }
+  const created = (await createResp.json()) as {
+    upload_url?: string;
+    html_url?: string;
+  };
+  const uploadBase = String(created.upload_url || '').replace(/\{.*$/, '');
+  if (!uploadBase) throw new Error('GitHub Release response missing upload_url.');
+
+  const apkUploadResp = await fetch(
+    `${uploadBase}?name=${encodeURIComponent(options.fileName)}`,
+    {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Length': String(options.buffer.length),
+      },
+      body: new Uint8Array(options.buffer),
+    }
+  );
+  if (!apkUploadResp.ok) {
+    throw new Error(`GitHub APK asset upload failed (HTTP ${apkUploadResp.status}).`);
+  }
+  const apkAsset = (await apkUploadResp.json()) as { browser_download_url?: string };
+
+  const checksumBody = `${options.sha256}  ${options.fileName}\n`;
+  let checksumUrl = '';
+  const sumResp = await fetch(`${uploadBase}?name=SHA256SUMS.txt`, {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': String(Buffer.byteLength(checksumBody)),
+    },
+    body: checksumBody,
+  });
+  if (sumResp.ok) {
+    const sumAsset = (await sumResp.json()) as { browser_download_url?: string };
+    checksumUrl = sumAsset.browser_download_url || '';
+  }
+
+  return {
+    downloadUrl: apkAsset.browser_download_url || '',
+    checksumUrl,
+    htmlUrl: created.html_url || '',
+  };
 }
 
 function resolveApkReleaseFilePath(storedFileName: string): string | null {
@@ -2315,7 +2788,7 @@ async function startServer(): Promise<void> {
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-Recording-Id, X-Recording-Mime'
+        'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-Recording-Id, X-Recording-Mime, X-AG-Publish-Signature'
       );
       if (req.method === 'OPTIONS') {
         res.status(204).end();
@@ -2324,6 +2797,93 @@ async function startServer(): Promise<void> {
     }
     next();
   });
+
+  // HMAC-verified webhook callback for GitHub Actions automated APK publishing
+  app.post(
+    '/api/webhooks/apk-publish',
+    express.raw({ type: 'application/json', limit: '1mb' }),
+    (req: Request, res: Response) => {
+      const secret = String(process.env.APK_PUBLISH_WEBHOOK_SECRET || '').trim();
+      if (!secret) {
+        res.status(503).json({ error: 'APK_PUBLISH_WEBHOOK_SECRET is not configured on this server.' });
+        return;
+      }
+      const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+      const sigHeader = String(req.headers['x-ag-publish-signature'] || '');
+      if (!verifyHmacSha256Signature(rawBuf, sigHeader, secret)) {
+        res.status(401).json({ error: 'Invalid webhook signature.' });
+        return;
+      }
+      let payload: Partial<StoredApkPublishJob> & { jobId?: string; checksumUrl?: string; htmlUrl?: string } = {};
+      try {
+        payload = JSON.parse(rawBuf.toString('utf8'));
+      } catch {
+        res.status(400).json({ error: 'Invalid JSON payload.' });
+        return;
+      }
+      const jobId = String(payload.jobId || payload.id || '').trim();
+      const now = Date.now();
+      const existing = readStoredApkPublishJobs().find((j) => j.id === jobId);
+      const status = payload.status === 'published' ? 'published' : 'failed';
+      const nextJob: StoredApkPublishJob = existing
+        ? {
+            ...existing,
+            status,
+            versionName: payload.versionName || existing.versionName,
+            versionCode: payload.versionCode || existing.versionCode,
+            packageName: payload.packageName || existing.packageName,
+            sizeBytes: payload.sizeBytes || existing.sizeBytes,
+            sha256: payload.sha256 || existing.sha256,
+            signingCertSha256: payload.signingCertSha256 || existing.signingCertSha256,
+            downloadUrl: payload.downloadUrl || existing.downloadUrl,
+            githubReleaseUrl: payload.htmlUrl || payload.githubReleaseUrl || existing.githubReleaseUrl,
+            vercelDeployTriggered: Boolean(payload.vercelDeployTriggered ?? existing.vercelDeployTriggered),
+            updatedAtMs: now,
+            steps: [
+              ...(existing.steps || []),
+              {
+                step: 'github_actions_callback',
+                status: (status === 'published' ? 'done' : 'failed') as StoredApkPublishJobStep['status'],
+                detail:
+                  status === 'published'
+                    ? `Verified & published v${payload.versionName || ''} (#${payload.versionCode || ''})`
+                    : 'GitHub Actions workflow failed verification or publish.',
+                atMs: now,
+              },
+            ].slice(-25),
+          }
+        : {
+            id: jobId || `job_gh_${now}`,
+            action: 'github_actions_publish',
+            status,
+            versionName: payload.versionName,
+            versionCode: payload.versionCode,
+            packageName: payload.packageName,
+            sizeBytes: payload.sizeBytes,
+            sha256: payload.sha256,
+            signingCertSha256: payload.signingCertSha256,
+            downloadUrl: payload.downloadUrl,
+            githubReleaseUrl: payload.htmlUrl || payload.githubReleaseUrl,
+            vercelDeployTriggered: Boolean(payload.vercelDeployTriggered),
+            steps: [
+              {
+                step: 'github_actions_callback',
+                status: status === 'published' ? 'done' : 'failed',
+                detail: `Webhook callback received (${status}).`,
+                atMs: now,
+              },
+            ],
+            createdByEmail: SUPER_ADMIN_EMAIL,
+            createdAtMs: now,
+            updatedAtMs: now,
+          };
+      upsertStoredApkPublishJob(nextJob);
+      firestoreApkReleasesCache = null;
+      githubReleaseCache.clear();
+      res.json({ ok: true, jobId: nextJob.id, status: nextJob.status });
+    }
+  );
+
   app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
@@ -5173,29 +5733,578 @@ async function startServer(): Promise<void> {
     }
     const body = (req.body || {}) as { url?: unknown };
     const candidate = typeof body.url === 'string' ? body.url.trim() : '';
-    if (!isValidExternalApkUrl(candidate)) {
-      res.status(400).json({ error: 'APK URL must be a valid public HTTPS URL.' });
-      return;
-    }
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), 7000);
     try {
-      const headRes = await fetch(candidate, { method: 'HEAD', redirect: 'follow', signal: ac.signal });
-      const sizeHeader = Number(headRes.headers.get('content-length') || 0);
+      const head = await safeFetchApkHead(candidate, 8000);
       res.json({
-        ok: headRes.ok,
-        status: headRes.status,
-        sizeBytes: Number.isFinite(sizeHeader) && sizeHeader > 0 ? sizeHeader : 0,
-        contentType: headRes.headers.get('content-type') || '',
+        ok: head.ok,
+        status: head.status,
+        finalUrl: head.finalUrl,
+        sizeBytes: head.sizeBytes,
+        contentType: head.contentType,
+        redirects: head.redirects,
       });
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Could not reach APK download URL',
+        error: err instanceof Error ? err.message : 'Could not validate or reach APK URL',
       });
-    } finally {
-      clearTimeout(timer);
     }
+  });
+
+  app.get('/api/admin/apk-automation-status', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'get');
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Settings permission required' });
+      return;
+    }
+    const cfg = readStoredApkConfig();
+    const certs = getOfficialApkCertFingerprints();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      directVaultAvailable: true,
+      githubRepoConfigured: Boolean(cfg.githubRepo || process.env.GITHUB_REPO),
+      githubRepo: cfg.githubRepo || String(process.env.GITHUB_REPO || '').trim(),
+      githubTokenConfigured: Boolean(String(process.env.GITHUB_TOKEN || '').trim()),
+      vercelHookConfigured: isValidVercelDeployHookUrl(String(process.env.VERCEL_DEPLOY_HOOK_URL || '')),
+      webhookSecretConfigured: Boolean(String(process.env.APK_PUBLISH_WEBHOOK_SECRET || '').trim()),
+      certPinningConfigured: certs.length > 0,
+      officialCertCount: certs.length,
+    });
+  });
+
+  app.get('/api/admin/apk-jobs', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'get');
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Settings permission required' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ jobs: readStoredApkPublishJobs() });
+  });
+
+  app.post('/api/admin/apk-auto-publish', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'set');
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Settings permission required to publish APK updates' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      apkUrl?: unknown;
+      releaseNotes?: unknown;
+      releaseType?: unknown;
+      forceUpdate?: unknown;
+      notifyUsers?: unknown;
+      minSupportedVersion?: unknown;
+      minSupportedVersionCode?: unknown;
+      mode?: unknown;
+    };
+
+    const rawUrl = typeof body.apkUrl === 'string' ? body.apkUrl.trim() : '';
+    const releaseNotes =
+      typeof body.releaseNotes === 'string' ? body.releaseNotes.trim().slice(0, 4000) : '';
+    const releaseType: 'release' | 'bugfix' | 'security' =
+      body.releaseType === 'bugfix' || body.releaseType === 'security' ? body.releaseType : 'release';
+    const forceUpdate = Boolean(body.forceUpdate);
+    const notifyUsers = body.notifyUsers !== false;
+    const minSupportedVersion =
+      typeof body.minSupportedVersion === 'string' && body.minSupportedVersion.trim()
+        ? body.minSupportedVersion.trim().slice(0, 32)
+        : undefined;
+    const minSupportedVersionCode = normalizeApkVersionCode(body.minSupportedVersionCode, 0);
+    const requestedMode = body.mode === 'github_actions' ? 'github_actions' : 'direct';
+
+    const nowStart = Date.now();
+    const jobId = `job_${nowStart}_${crypto.randomBytes(3).toString('hex')}`;
+    const actorEmail = (authResult.decoded.email || SUPER_ADMIN_EMAIL).trim().toLowerCase();
+    const job: StoredApkPublishJob = {
+      id: jobId,
+      action: requestedMode === 'github_actions' ? 'github_actions_publish' : 'auto_publish',
+      status: 'validating',
+      releaseType,
+      sourceUrl: rawUrl.slice(0, 600),
+      releaseNotes,
+      forceUpdate,
+      notifyUsers,
+      steps: [],
+      createdByUid: authResult.decoded.uid,
+      createdByEmail: actorEmail,
+      createdAtMs: nowStart,
+      updatedAtMs: nowStart,
+    };
+
+    const pushStep = (
+      step: string,
+      status: StoredApkPublishJobStep['status'],
+      detail: string,
+      jobStatus?: StoredApkPublishJob['status']
+    ) => {
+      job.steps.push({ step, status, detail: detail.slice(0, 260), atMs: Date.now() });
+      job.updatedAtMs = Date.now();
+      if (jobStatus) job.status = jobStatus;
+      upsertStoredApkPublishJob(job);
+    };
+
+    try {
+      // Step 1: SSRF-safe URL validation
+      pushStep('validating', 'running', 'Validating HTTPS URL and blocking private network addresses', 'validating');
+      const validated = await validatePublicHttpsUrl(rawUrl);
+      pushStep('validating', 'done', `Validated public HTTPS host ${validated.hostname}`);
+
+      const cfg = readStoredApkConfig();
+      const effectiveRepo = sanitizeGithubRepo(cfg.githubRepo || process.env.GITHUB_REPO || '');
+      const ghToken = String(process.env.GITHUB_TOKEN || '').trim();
+
+      // Optional GitHub Actions Runner mode
+      if (requestedMode === 'github_actions') {
+        if (!effectiveRepo || !ghToken) {
+          throw new Error(
+            'GitHub Actions mode requires both GITHUB_REPO and GITHUB_TOKEN environment secrets on the server.'
+          );
+        }
+        const appUrl = String(process.env.APP_URL || '').trim().replace(/\/$/, '');
+        const callbackUrl = appUrl.startsWith('https://') ? `${appUrl}/api/webhooks/apk-publish` : '';
+        pushStep('uploading', 'running', `Dispatching auto-publish-apk.yml on ${effectiveRepo}`, 'queued');
+        const dispatchResp = await fetch(
+          `https://api.github.com/repos/${effectiveRepo}/actions/workflows/auto-publish-apk.yml/dispatches`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${ghToken}`,
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'AG-BATTLE-Updater/1.0',
+              'X-GitHub-Api-Version': '2022-11-28',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              ref: 'main',
+              inputs: {
+                apk_url: validated.url.toString(),
+                release_type: releaseType,
+                release_notes: releaseNotes.slice(0, 1000),
+                force_update: String(forceUpdate),
+                min_version_code: String(minSupportedVersionCode || 0),
+                notify_users: String(notifyUsers),
+                job_id: jobId,
+                publish_callback_url: callbackUrl,
+              },
+            }),
+          }
+        );
+        if (!dispatchResp.ok) {
+          const errText = await dispatchResp.text().catch(() => '');
+          throw new Error(`GitHub Actions dispatch failed (HTTP ${dispatchResp.status}): ${errText.slice(0, 180)}`);
+        }
+        pushStep('uploading', 'done', `Workflow queued on ${effectiveRepo}. Waiting for verification callback.`, 'queued');
+        void writeFirestoreApkPublishJobCommit(authResult.token, job, true);
+        res.status(202).json({ ok: true, mode: 'github_actions', job });
+        return;
+      }
+
+      // Step 2: Secure APK Download
+      pushStep('downloading', 'running', 'Downloading APK securely (max 150 MB, redirect checks enabled)', 'downloading');
+      const downloaded = await safeDownloadApkBuffer(validated.url.toString(), {
+        maxBytes: 150 * 1024 * 1024,
+        timeoutMs: 90000,
+      });
+      job.sizeBytes = downloaded.sizeBytes;
+      job.sha256 = downloaded.sha256;
+      pushStep(
+        'downloading',
+        'done',
+        `Downloaded ${(downloaded.sizeBytes / (1024 * 1024)).toFixed(2)} MB (SHA-256 ${downloaded.sha256.slice(0, 12)}...)`
+      );
+
+      // Step 3: Integrity, Manifest & Signing Certificate Verification
+      pushStep('verifying', 'running', 'Verifying ZIP/APK integrity, packageName, version & signing certificate', 'verifying');
+      const officialCerts = getOfficialApkCertFingerprints();
+      const expectedPkg = cfg.packageName || 'com.agbattle.app';
+      const inspected = inspectApkBuffer(downloaded.buffer, {
+        expectedPackageName: expectedPkg,
+        allowedCertSha256: officialCerts,
+      });
+      job.packageName = inspected.packageName || expectedPkg;
+      job.versionName = inspected.versionName;
+      job.versionCode = inspected.versionCode;
+      job.signingCertSha256 = inspected.signingCertSha256;
+
+      if (!inspected.valid) {
+        throw new Error(inspected.errors.join(' '));
+      }
+      if (!inspected.versionName || inspected.versionCode < 1) {
+        throw new Error('Could not extract versionName and versionCode from APK AndroidManifest.xml.');
+      }
+
+      // Check duplicate versionCode so existing releases are never overwritten
+      const existingVault = readStoredApkReleases();
+      const existingFs = await fetchFirestoreApkReleases(true, authResult.token);
+      const dupVault = existingVault.find((r) => r.versionCode === inspected.versionCode);
+      const dupFs = existingFs.find((r) => r.versionCode === inspected.versionCode);
+      if (dupVault || dupFs) {
+        throw new Error(
+          `Version Code #${inspected.versionCode} already exists (v${(dupVault || dupFs)?.versionName}). Release history is immutable — upload a build with a higher versionCode.`
+        );
+      }
+
+      const certNote = inspected.signingCertSha256
+        ? officialCerts.length > 0
+          ? 'official signing key verified'
+          : `signer ${inspected.signingCertSha256.slice(0, 14)}...`
+        : 'no signature detected';
+      pushStep(
+        'verifying',
+        'done',
+        `Verified ${inspected.packageName} v${inspected.versionName} (#${inspected.versionCode}), ${certNote}`
+      );
+
+      // Step 4: Upload to Permanent Storage (Local Vault + optional GitHub Releases)
+      pushStep('uploading', 'running', 'Archiving APK into permanent version vault', 'uploading');
+      ensureDataDir();
+      if (!fs.existsSync(APK_DIR)) fs.mkdirSync(APK_DIR, { recursive: true, mode: 0o700 });
+      if (!fs.existsSync(APK_RELEASES_DIR)) fs.mkdirSync(APK_RELEASES_DIR, { recursive: true, mode: 0o700 });
+
+      const safeVerSlug = inspected.versionName.replace(/^v/i, '').replace(/[^a-zA-Z0-9._-]/g, '_') || '1_0_0';
+      const uniqueSuffix = crypto.randomBytes(3).toString('hex');
+      const releaseId = `rel_v${safeVerSlug}_c${inspected.versionCode}_${uniqueSuffix}`.slice(0, 96);
+      const storedFileName = buildVersionedApkFileName(inspected.versionName, inspected.versionCode, uniqueSuffix);
+      const displayFileName = buildVersionedApkFileName(inspected.versionName, inspected.versionCode);
+      const finalPath = path.resolve(APK_RELEASES_DIR, storedFileName);
+      if (!finalPath.startsWith(APK_RELEASES_DIR + path.sep)) {
+        throw new Error('Invalid target APK storage path.');
+      }
+      if (fs.existsSync(finalPath)) {
+        throw new Error('Target release file already exists. Refusing to overwrite.');
+      }
+
+      const tmpPath = path.resolve(APK_RELEASES_DIR, `.${storedFileName}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+      try {
+        fs.writeFileSync(tmpPath, downloaded.buffer, { mode: 0o600 });
+        fs.renameSync(tmpPath, finalPath);
+      } catch (writeErr) {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        throw writeErr;
+      }
+
+      let publicDownloadUrl = `/api/app/releases/${releaseId}/download.apk`;
+      let storageProvider: 'github_release' | 'server_vault' = 'server_vault';
+      let githubHtmlUrl = '';
+      let githubChecksumUrl = '';
+
+      if (effectiveRepo && ghToken) {
+        try {
+          const tag = `v${inspected.versionName}-c${inspected.versionCode}`;
+          const ghRes = await uploadApkToGithubReleaseApi({
+            repo: effectiveRepo,
+            token: ghToken,
+            tag,
+            fileName: displayFileName,
+            buffer: downloaded.buffer,
+            title: `AG BATTLE v${inspected.versionName} (Code #${inspected.versionCode})`,
+            body: `${releaseNotes || `AG BATTLE ${releaseType} update`}\n\nSHA-256: ${downloaded.sha256}\nSigner: ${inspected.signingCertSha256 || 'n/a'}`,
+            sha256: downloaded.sha256,
+          });
+          if (ghRes.downloadUrl) {
+            publicDownloadUrl = ghRes.downloadUrl;
+            storageProvider = 'github_release';
+            githubHtmlUrl = ghRes.htmlUrl;
+            githubChecksumUrl = ghRes.checksumUrl;
+            job.githubReleaseUrl = ghRes.htmlUrl;
+          }
+        } catch (ghErr) {
+          pushStep(
+            'uploading',
+            'done',
+            `Vault saved; GitHub Release upload skipped (${ghErr instanceof Error ? ghErr.message.slice(0, 90) : 'error'})`
+          );
+        }
+      }
+
+      const releasedAtMs = Date.now();
+      const effectiveNotes =
+        releaseNotes ||
+        (releaseType === 'bugfix'
+          ? `Bug fixes and stability improvements in AG BATTLE v${inspected.versionName}.`
+          : releaseType === 'security'
+          ? `Security update for AG BATTLE v${inspected.versionName}.`
+          : `New AG BATTLE v${inspected.versionName} update is now available.`);
+
+      const newVaultEntry: StoredVaultApkRelease = {
+        releaseId,
+        versionName: inspected.versionName,
+        versionCode: inspected.versionCode,
+        fileName: displayFileName,
+        storedFileName,
+        downloadUrl: publicDownloadUrl,
+        sizeBytes: downloaded.sizeBytes,
+        sha256: downloaded.sha256,
+        signingCertSha256: inspected.signingCertSha256,
+        sourceUrl: validated.url.toString(),
+        releaseType,
+        releaseNotes: effectiveNotes,
+        published: true,
+        isForceUpdate: forceUpdate,
+        ...(minSupportedVersion ? { minSupportedVersion } : {}),
+        ...(minSupportedVersionCode > 0 ? { minSupportedVersionCode } : {}),
+        releasedAtMs,
+        publishedByEmail: actorEmail,
+      };
+      writeStoredApkReleases([newVaultEntry, ...existingVault]);
+
+      job.releaseId = releaseId;
+      job.downloadUrl = publicDownloadUrl;
+      pushStep(
+        'uploading',
+        'done',
+        storageProvider === 'github_release'
+          ? `Archived permanently to GitHub Releases & local vault (${displayFileName})`
+          : `Archived permanently to server release vault (${displayFileName})`
+      );
+
+      // Step 5: Publish to Website + Firestore + optional Vercel Deploy Hook
+      pushStep('publishing', 'running', 'Updating live download page metadata & Firestore pointer', 'publishing');
+      const nextCfg: StoredApkConfig = {
+        externalUrl: publicDownloadUrl,
+        githubRepo: cfg.githubRepo,
+        fileName: displayFileName,
+        version: inspected.versionName,
+        notes: effectiveNotes.slice(0, 240),
+        packageName: inspected.packageName || cfg.packageName,
+        sha256Fingerprints: cfg.sha256Fingerprints,
+        connectorType: cfg.connectorType,
+        updatedAtMs: releasedAtMs,
+      };
+      fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+      firestoreApkReleasesCache = null;
+      githubReleaseCache.clear();
+
+      await writeFirestoreApkReleaseCommit(authResult.token, {
+        id: releaseId,
+        versionName: inspected.versionName,
+        versionCode: inspected.versionCode,
+        downloadUrl: publicDownloadUrl,
+        fileName: displayFileName,
+        storageProvider,
+        sha256: downloaded.sha256,
+        signingCertSha256: inspected.signingCertSha256,
+        sourceUrl: validated.url.toString(),
+        releaseType,
+        sizeBytes: downloaded.sizeBytes,
+        releaseNotes: effectiveNotes,
+        published: true,
+        isForceUpdate: forceUpdate,
+        minSupportedVersion,
+        minSupportedVersionCode: minSupportedVersionCode > 0 ? minSupportedVersionCode : undefined,
+        packageName: inspected.packageName || 'com.agbattle.app',
+        releasedAtMs,
+        publishedByEmail: actorEmail,
+        publishedByUid: authResult.decoded.uid,
+        htmlUrl: githubHtmlUrl || undefined,
+        checksumUrl: githubChecksumUrl || undefined,
+      });
+
+      const fsSettingsUpdated = await patchFirestorePublicApkSettings(authResult.token, {
+        appVersion: inspected.versionName,
+        latestVersionCode: inspected.versionCode,
+        apkDownloadUrl: publicDownloadUrl,
+        apkFileSizeBytes: downloaded.sizeBytes,
+        releaseNotes: effectiveNotes,
+        releaseDate: new Date(releasedAtMs).toISOString().slice(0, 10),
+        forceUpdate,
+        updateAvailable: true,
+        minSupportedVersion,
+        minSupportedVersionCode: minSupportedVersionCode > 0 ? minSupportedVersionCode : undefined,
+      });
+
+      const hookRes = await triggerVercelDeployHook(String(process.env.VERCEL_DEPLOY_HOOK_URL || ''));
+      job.vercelDeployTriggered = hookRes.triggered;
+      pushStep(
+        'publishing',
+        'done',
+        `Live site updated${fsSettingsUpdated ? ' (Firestore synced)' : ''}${hookRes.triggered ? ' + Vercel redeploy triggered' : ''}`
+      );
+
+      // Step 6: Notify Existing Users
+      if (notifyUsers) {
+        pushStep('notifying', 'running', 'Sending update alert to existing AG BATTLE devices', 'notifying');
+        try {
+          const pushResult = await dispatchPushJob(
+            {
+              id: `push_apk_${inspected.versionCode}_${Date.now()}`,
+              notificationId: `apk_${inspected.versionCode}`,
+              title: forceUpdate
+                ? `Required Update: AG BATTLE v${inspected.versionName}`
+                : releaseType === 'bugfix'
+                ? `Bug Fix Update: AG BATTLE v${inspected.versionName}`
+                : `New Update Available: AG BATTLE v${inspected.versionName}`,
+              message: effectiveNotes.slice(0, 260),
+              category: 'app_update',
+              priority: forceUpdate ? 'urgent' : 'normal',
+              targetType: 'all',
+              icon: '/assets/aistudio/pwa-maskable-512x512_0957547c.png',
+              url: '/ag-battle-apk-download',
+              createdAtMs: Date.now(),
+            },
+            authResult.token
+          );
+          pushStep('notifying', 'done', `Notified ${pushResult.sent}/${pushResult.totalTargets} registered devices`);
+        } catch {
+          pushStep('notifying', 'skipped', 'Push dispatch unavailable; in-app update check remains active.');
+        }
+      } else {
+        pushStep('notifying', 'skipped', 'User notification disabled for this publish.');
+      }
+
+      job.status = 'published';
+      job.updatedAtMs = Date.now();
+      upsertStoredApkPublishJob(job);
+      void writeFirestoreApkPublishJobCommit(authResult.token, job, true);
+
+      res.status(201).json({
+        ok: true,
+        mode: 'direct',
+        job,
+        release: {
+          ...newVaultEntry,
+          releaseDateIso: new Date(releasedAtMs).toISOString(),
+          storageProvider,
+          htmlUrl: githubHtmlUrl || undefined,
+          checksumUrl: githubChecksumUrl || undefined,
+        },
+        warnings: inspected.warnings,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Automated APK publish failed.';
+      job.status = 'failed';
+      job.errorMessage = msg.slice(0, 1000);
+      pushStep('error', 'failed', msg, 'failed');
+      void writeFirestoreApkPublishJobCommit(authResult.token, job, true);
+      res.status(400).json({ ok: false, error: msg, job });
+    }
+  });
+
+  app.post('/api/admin/apk-rollback', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = await isAuthorizedAdminCaller(authResult.token, authResult.decoded, 'settings', 'set');
+    if (!isAdmin) {
+      res.status(403).json({ error: 'Settings permission required to rollback APK version' });
+      return;
+    }
+
+    const body = (req.body || {}) as { releaseId?: unknown; versionCode?: unknown; notifyUsers?: unknown };
+    const releaseId = typeof body.releaseId === 'string' ? body.releaseId.trim() : '';
+    const versionCode = normalizeApkVersionCode(body.versionCode, 0);
+    const notifyUsers = Boolean(body.notifyUsers);
+
+    const { adminAll } = await resolveAllUnifiedApkReleases({
+      bypassCache: true,
+      adminToken: authResult.token,
+      includeUnpublished: true,
+    });
+    const target = adminAll.find(
+      (r) => (releaseId && r.releaseId === releaseId) || (versionCode > 0 && r.versionCode === versionCode)
+    );
+    if (!target) {
+      res.status(404).json({ error: 'Target archived APK release was not found.' });
+      return;
+    }
+
+    const now = Date.now();
+    const actorEmail = (authResult.decoded.email || SUPER_ADMIN_EMAIL).trim().toLowerCase();
+    const prevCfg = readStoredApkConfig();
+    const nextCfg: StoredApkConfig = {
+      ...prevCfg,
+      externalUrl: target.downloadUrl,
+      fileName: target.fileName,
+      version: target.versionName,
+      notes: (target.whatsNew || '').slice(0, 240),
+      updatedAtMs: now,
+    };
+    fs.writeFileSync(APK_CONFIG_FILE, JSON.stringify(nextCfg, null, 2), { mode: 0o600 });
+    firestoreApkReleasesCache = null;
+    githubReleaseCache.clear();
+
+    await patchFirestorePublicApkSettings(authResult.token, {
+      appVersion: target.versionName,
+      latestVersionCode: target.versionCode,
+      apkDownloadUrl: target.downloadUrl,
+      apkFileSizeBytes: target.sizeBytes || 0,
+      releaseNotes: target.whatsNew || `Rolled back to AG BATTLE v${target.versionName}.`,
+      releaseDate: (target.releaseDateIso || new Date(target.releasedAtMs || now).toISOString()).slice(0, 10),
+      forceUpdate: Boolean(target.isForceUpdate),
+      updateAvailable: true,
+      minSupportedVersion: target.minSupportedVersion,
+      minSupportedVersionCode: target.minSupportedVersionCode,
+    });
+
+    const hookRes = await triggerVercelDeployHook(String(process.env.VERCEL_DEPLOY_HOOK_URL || ''));
+
+    const job: StoredApkPublishJob = {
+      id: `job_rb_${now}_${crypto.randomBytes(3).toString('hex')}`,
+      action: 'rollback',
+      status: 'rolled_back',
+      releaseId: target.releaseId,
+      versionName: target.versionName,
+      versionCode: target.versionCode,
+      sizeBytes: target.sizeBytes,
+      sha256: target.sha256,
+      downloadUrl: target.downloadUrl,
+      releaseNotes: target.whatsNew,
+      notifyUsers,
+      vercelDeployTriggered: hookRes.triggered,
+      steps: [
+        {
+          step: 'rollback',
+          status: 'done',
+          detail: `Promoted archived release v${target.versionName} (#${target.versionCode}) to live download pointer. All releases preserved.`,
+          atMs: now,
+        },
+      ],
+      createdByUid: authResult.decoded.uid,
+      createdByEmail: actorEmail,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    upsertStoredApkPublishJob(job);
+    void writeFirestoreApkPublishJobCommit(authResult.token, job, true);
+
+    if (notifyUsers) {
+      void dispatchPushJob(
+        {
+          id: `push_rb_${target.versionCode}_${now}`,
+          notificationId: `apk_rb_${target.versionCode}_${now}`,
+          title: `AG BATTLE Version Updated: v${target.versionName}`,
+          message: `Download the active AG BATTLE v${target.versionName} release now.`,
+          category: 'app_update',
+          priority: 'normal',
+          targetType: 'all',
+          icon: '/assets/aistudio/pwa-maskable-512x512_0957547c.png',
+          url: '/ag-battle-apk-download',
+          createdAtMs: now,
+        },
+        authResult.token
+      ).catch(() => {});
+    }
+
+    res.json({ ok: true, target, job, vercelDeployTriggered: hookRes.triggered });
   });
 
   app.post('/api/admin/apk-config', async (req: Request, res: Response) => {

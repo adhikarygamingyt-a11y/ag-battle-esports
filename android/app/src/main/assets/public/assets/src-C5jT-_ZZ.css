@@ -2323,6 +2323,14 @@
     scroll-margin-top: calc(var(--spacing) * 20);
   }
 
+  .list-inside {
+    list-style-position: inside;
+  }
+
+  .list-decimal {
+    list-style-type: decimal;
+  }
+
   .list-disc {
     list-style-type: disc;
   }
@@ -4125,6 +4133,10 @@
     background-color: #050a18;
   }
 
+  .bg-\[\#050c1d\] {
+    background-color: #050c1d;
+  }
+
   .bg-\[\#060a14\] {
     background-color: #060a14;
   }
@@ -4257,6 +4269,10 @@
     background-color: #08132d;
   }
 
+  .bg-\[\#09152c\] {
+    background-color: #09152c;
+  }
+
   .bg-\[\#13234b\] {
     background-color: #13234b;
   }
@@ -4319,6 +4335,14 @@
 
   .bg-\[\#071026\] {
     background-color: #071026;
+  }
+
+  .bg-\[\#071026\]\/80 {
+    background-color: oklab(17.8834% -.0043164 -.0472131 / .8);
+  }
+
+  .bg-\[\#071126\] {
+    background-color: #071126;
   }
 
   .bg-\[\#071127\] {
@@ -7139,6 +7163,16 @@
     color: var(--color-emerald-200);
   }
 
+  .text-emerald-200\/80 {
+    color: #a4f4cfcc;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .text-emerald-200\/80 {
+      color: color-mix(in oklab, var(--color-emerald-200) 80%, transparent);
+    }
+  }
+
   .text-emerald-300 {
     color: var(--color-emerald-300);
   }
@@ -8582,6 +8616,10 @@
 
     .sm\:col-span-2 {
       grid-column: span 2 / span 2;
+    }
+
+    .sm\:col-span-3 {
+      grid-column: span 3 / span 3;
     }
 
     .sm\:hidden {

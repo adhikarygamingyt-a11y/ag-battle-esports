@@ -951,6 +951,8 @@ export type ApkReleaseStorageProvider =
   | 'firebase_storage'
   | 'external_https';
 
+export type ApkReleaseType = 'release' | 'bugfix' | 'security';
+
 export interface ApkReleaseRecord {
   id: string;
   versionName: string;
@@ -960,6 +962,9 @@ export interface ApkReleaseRecord {
   storageProvider: ApkReleaseStorageProvider;
   storagePath?: string;
   sha256?: string;
+  signingCertSha256?: string;
+  sourceUrl?: string;
+  releaseType?: ApkReleaseType;
   sizeBytes: number;
   releaseNotes: string;
   published: boolean;
@@ -972,6 +977,54 @@ export interface ApkReleaseRecord {
   publishedByUid?: string;
   htmlUrl?: string;
   checksumUrl?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type ApkPublishJobStatus =
+  | 'queued'
+  | 'validating'
+  | 'downloading'
+  | 'verifying'
+  | 'uploading'
+  | 'publishing'
+  | 'notifying'
+  | 'published'
+  | 'failed'
+  | 'rolled_back';
+
+export interface ApkPublishStepLog {
+  step: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+  detail: string;
+  atMs: number;
+}
+
+export interface ApkPublishJobRecord {
+  id: string;
+  action: 'auto_publish' | 'rollback' | 'github_actions_publish';
+  status: ApkPublishJobStatus;
+  releaseType?: ApkReleaseType;
+  sourceUrl?: string;
+  releaseId?: string;
+  versionName?: string;
+  versionCode?: number;
+  packageName?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  signingCertSha256?: string;
+  downloadUrl?: string;
+  releaseNotes?: string;
+  forceUpdate?: boolean;
+  notifyUsers?: boolean;
+  vercelDeployTriggered?: boolean;
+  githubReleaseUrl?: string;
+  errorMessage?: string;
+  steps: ApkPublishStepLog[];
+  createdByUid?: string;
+  createdByEmail: string;
+  createdAtMs: number;
+  updatedAtMs: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -992,6 +1045,8 @@ export interface UnifiedApkReleaseItem {
   minSupportedVersion?: string;
   minSupportedVersionCode?: number;
   sha256?: string;
+  signingCertSha256?: string;
+  releaseType?: ApkReleaseType;
   htmlUrl?: string;
   debugApkUrl?: string;
   checksumUrl?: string;

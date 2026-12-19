@@ -324,10 +324,22 @@ export function ForceUpdateOverlay({
           ) : null}
         </div>
 
-        {/* Security Note */}
-        <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#94a3b8] text-center">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span>Download the latest official version of AG BATTLE.</span>
+        {/* Security Note & Install Instructions */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#94a3b8] text-center">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Download the latest official version of AG BATTLE.</span>
+          </div>
+          <details className="rounded-xl border border-[#1a2f5c] bg-[#071026]/80 px-3.5 py-2 text-[11px] text-[#cbd5e1]">
+            <summary className="cursor-pointer font-bold text-[#7dd3fc] select-none">
+              Need help installing this update?
+            </summary>
+            <ol className="mt-2 list-decimal list-inside space-y-1 text-[#94a3b8] leading-relaxed">
+              <li>Tap <strong>Update Now</strong> to download the verified APK file.</li>
+              <li>If Android asks, approve <strong>Install unknown apps</strong> for AG BATTLE or your browser.</li>
+              <li>Tap <strong>Update</strong> on the Android system prompt. Your account and coins stay safe.</li>
+            </ol>
+          </details>
         </div>
       </div>
     </div>

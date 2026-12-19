@@ -66,6 +66,7 @@ import { createSmartInboxAndPushAlerts } from '../services/pushNotificationServi
 import { readCompressedImage } from '../utils/imageUtils';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import { SocialMediaBannerManager } from './AdminBannerManager';
+import { AdminApkAutoPublishPanel } from './AdminApkAutoPublishPanel';
 
 type CustomizeSubTab =
   | 'brand'
@@ -128,6 +129,7 @@ export function AdminCustomizer({
   const [newRelProgress, setNewRelProgress] = useState<number>(0);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingNoteDraft, setEditingNoteDraft] = useState('');
+  const [confirmRollbackKey, setConfirmRollbackKey] = useState<string | null>(null);
 
   const loadApkInfo = async (bypassCache = false) => {
     try {
@@ -429,6 +431,69 @@ export function AdminCustomizer({
       showToast(`Updated release notes for v${rel.versionName}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not save release notes');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleRollbackRelease = async (rel: {
+    releaseId: string;
+    versionName: string;
+    versionCode: number;
+    downloadUrl: string;
+    sizeBytes: number;
+    whatsNew: string;
+    releaseDateIso: string;
+    isForceUpdate?: boolean;
+  }) => {
+    const user = auth.currentUser;
+    if (!user) return showToast('Admin login session required');
+    const rowKey = `${rel.releaseId}_${rel.versionCode}`;
+    if (confirmRollbackKey !== rowKey) {
+      setConfirmRollbackKey(rowKey);
+      window.setTimeout(() => {
+        setConfirmRollbackKey((prev) => (prev === rowKey ? null : prev));
+      }, 6000);
+      showToast(`Tap Rollback again to make v${rel.versionName} (#${rel.versionCode}) live.`);
+      return;
+    }
+    setConfirmRollbackKey(null);
+    setApkBusy(true);
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch(resolveApiUrl('/api/admin/apk-rollback'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          releaseId: rel.releaseId,
+          versionCode: rel.versionCode,
+          notifyUsers: false,
+        }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || 'Rollback failed.');
+      }
+      setSetDraft((s) => ({
+        ...s,
+        appVersion: rel.versionName,
+        latestVersionCode: rel.versionCode,
+        apkDownloadUrl: rel.downloadUrl,
+        apkFileSizeBytes: rel.sizeBytes,
+        releaseNotes: rel.whatsNew,
+        releaseDate: (rel.releaseDateIso || new Date().toISOString()).slice(0, 10),
+        forceUpdate: Boolean(rel.isForceUpdate),
+        updateAvailable: true,
+      }));
+      await loadApkInfo(true);
+      showToast(
+        `Rolled back live download pointer to v${rel.versionName} (#${rel.versionCode}). All releases preserved!`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not rollback APK release.');
     } finally {
       setApkBusy(false);
     }
@@ -2200,6 +2265,14 @@ export function AdminCustomizer({
             </div>
           </div>
 
+          {/* Fully Automatic APK URL Publishing Pipeline */}
+          <AdminApkAutoPublishPanel
+            setDraft={setDraft}
+            setSetDraft={setSetDraft}
+            onPublished={() => loadApkInfo(true)}
+            showToast={showToast}
+          />
+
           {/* Permanent APK Version Management & Release History (Append-Only — Never Overwrites or Deletes Previous Releases) */}
           <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2463,6 +2536,22 @@ export function AdminCustomizer({
                               <Download className="w-3 h-3" />
                               <span>APK</span>
                             </a>
+                            {!isLatest && rel.published !== false ? (
+                              <button
+                                type="button"
+                                disabled={apkBusy}
+                                onClick={() => void handleRollbackRelease(rel)}
+                                className="ag-btn sm ghost"
+                                title="Promote this archived release to become the live APK download pointer without deleting any release"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>
+                                  {confirmRollbackKey === `${rel.releaseId}_${rel.versionCode}`
+                                    ? 'Confirm Rollback'
+                                    : 'Rollback'}
+                                </span>
+                              </button>
+                            ) : null}
                             {fsMatch ? (
                               <>
                                 <button

@@ -75,8 +75,9 @@ interface ApkInfoResponse {
   checksumUrl?: string;
   packageName?: string;
   connectorType?: string;
-  previousReleases?: PreviousApkRelease[];
+  previousReleases?: Array<Record<string, unknown>>;
   releases?: Array<Record<string, unknown>>;
+  sha256?: string;
   updatedAtMs?: number;
 }
 
@@ -417,7 +418,15 @@ export function ApkDownloadPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeScreenIdx]);
 
-  const resolvedRelease = mergeRemoteApkRelease(apkInfo, pubSet, firestoreReleases);
+  const resolvedRelease = mergeRemoteApkRelease(
+    {
+      ...apkInfo,
+      previousReleases: apkInfo.previousReleases as never,
+    },
+    pubSet,
+    firestoreReleases
+  );
+  const latestArchiveItem = resolvedRelease.allReleases[0];
   const appName = resolvedRelease.appName || 'AG BATTLE';
   const logoSrc = '/assets/aistudio/pwa-maskable-512x512_0957547c.png';
   const telegramHandle = (pubSet.telegramHandle || DEFAULT_TELEGRAM_HANDLE).trim();
@@ -781,6 +790,26 @@ export function ApkDownloadPage() {
             <p className="mt-4 text-xs font-bold tracking-[0.2em] uppercase text-[#38bdf8]">
               Official Android Download
             </p>
+
+            {hasDirectApk ? (
+              <div className="mt-3 max-w-xl mx-auto rounded-2xl border border-emerald-500/35 bg-emerald-950/30 px-4 py-2.5 flex flex-wrap items-center justify-center gap-2 text-xs text-emerald-100">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="font-extrabold">
+                  {resolvedRelease.forceUpdate
+                    ? `Required Update Available: v${appVersion}`
+                    : latestArchiveItem?.releaseType === 'bugfix'
+                    ? `Bug Fix Update Available: v${appVersion}`
+                    : latestArchiveItem?.releaseType === 'security'
+                    ? `Security Update Available: v${appVersion}`
+                    : `Update Available: v${appVersion}`}
+                </span>
+                <span className="text-emerald-200/80">
+                  (#{appVersionCode}
+                  {sizeLabel ? ` · ${sizeLabel}` : ''}
+                  {releaseDateLabel ? ` · ${releaseDateLabel}` : ''})
+                </span>
+              </div>
+            ) : null}
 
             <h2
               className="mt-2 text-3xl sm:text-4xl font-black uppercase tracking-tight text-white leading-none"

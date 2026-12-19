@@ -54714,6 +54714,29 @@ var LayoutGrid = createLucideIcon("layout-grid", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Link2 = createLucideIcon("link-2", [
+	["path", {
+		d: "M9 17H7A5 5 0 0 1 7 7h2",
+		key: "8i5ue5"
+	}],
+	["path", {
+		d: "M15 7h2a5 5 0 1 1 0 10h-2",
+		key: "1b9ql8"
+	}],
+	["line", {
+		x1: "8",
+		x2: "16",
+		y1: "12",
+		y2: "12",
+		key: "1jonct"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var List = createLucideIcon("list", [
 	["path", {
 		d: "M3 5h.01",
@@ -55076,6 +55099,30 @@ var RefreshCw = createLucideIcon("refresh-cw", [
 	["path", {
 		d: "M8 16H3v5",
 		key: "1cv678"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Rocket = createLucideIcon("rocket", [
+	["path", {
+		d: "M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+		key: "m3kijz"
+	}],
+	["path", {
+		d: "m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z",
+		key: "1fmvmk"
+	}],
+	["path", {
+		d: "M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0",
+		key: "1f8sc4"
+	}],
+	["path", {
+		d: "M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5",
+		key: "qeys4"
 	}]
 ]);
 /**
@@ -60687,11 +60734,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DTJO3g5t.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-BIvfxZbP.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-COZP9NC9.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-DxkD7JRC.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-BrMft7of.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-DFQQqy3M.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -64796,6 +64843,8 @@ function normalizeUnifiedApkRelease(raw, fallbackOrigin = "firestore") {
 		minSupportedVersion: raw.minSupportedVersion,
 		minSupportedVersionCode: raw.minSupportedVersionCode,
 		sha256: raw.sha256,
+		signingCertSha256: raw.signingCertSha256,
+		releaseType: raw.releaseType,
 		htmlUrl: raw.htmlUrl,
 		debugApkUrl: raw.debugApkUrl,
 		checksumUrl: raw.checksumUrl,
@@ -68372,6 +68421,9 @@ function mapApkReleaseSnapshot(id, raw) {
 		storageProvider: raw.storageProvider || "external_https",
 		storagePath: typeof raw.storagePath === "string" ? raw.storagePath : void 0,
 		sha256: typeof raw.sha256 === "string" ? raw.sha256 : void 0,
+		signingCertSha256: typeof raw.signingCertSha256 === "string" ? raw.signingCertSha256 : void 0,
+		sourceUrl: typeof raw.sourceUrl === "string" ? raw.sourceUrl : void 0,
+		releaseType: raw.releaseType === "bugfix" || raw.releaseType === "security" || raw.releaseType === "release" ? raw.releaseType : void 0,
 		sizeBytes: Math.max(0, Math.floor(Number(raw.sizeBytes) || 0)),
 		releaseNotes: String(raw.releaseNotes || ""),
 		published: raw.published !== false,
@@ -68485,6 +68537,41 @@ async function updateApkReleaseEntry(releaseId, patch) {
 	} catch (error) {
 		handleFirestoreError(error, OperationType.UPDATE, path);
 	}
+}
+function subscribeApkPublishJobs(onData, onError) {
+	return onSnapshot(query(collection(db, "apkPublishJobs"), orderBy$1("createdAtMs", "desc"), limit(40)), (snap) => {
+		onData(snap.docs.map((d) => {
+			const raw = d.data();
+			return {
+				id: d.id,
+				action: raw.action || "auto_publish",
+				status: raw.status || "queued",
+				releaseType: raw.releaseType,
+				sourceUrl: typeof raw.sourceUrl === "string" ? raw.sourceUrl : void 0,
+				releaseId: typeof raw.releaseId === "string" ? raw.releaseId : void 0,
+				versionName: typeof raw.versionName === "string" ? raw.versionName : void 0,
+				versionCode: typeof raw.versionCode === "number" ? raw.versionCode : void 0,
+				packageName: typeof raw.packageName === "string" ? raw.packageName : void 0,
+				sizeBytes: typeof raw.sizeBytes === "number" ? raw.sizeBytes : void 0,
+				sha256: typeof raw.sha256 === "string" ? raw.sha256 : void 0,
+				signingCertSha256: typeof raw.signingCertSha256 === "string" ? raw.signingCertSha256 : void 0,
+				downloadUrl: typeof raw.downloadUrl === "string" ? raw.downloadUrl : void 0,
+				releaseNotes: typeof raw.releaseNotes === "string" ? raw.releaseNotes : void 0,
+				forceUpdate: Boolean(raw.forceUpdate),
+				notifyUsers: typeof raw.notifyUsers === "boolean" ? raw.notifyUsers : void 0,
+				vercelDeployTriggered: Boolean(raw.vercelDeployTriggered),
+				githubReleaseUrl: typeof raw.githubReleaseUrl === "string" ? raw.githubReleaseUrl : void 0,
+				errorMessage: typeof raw.errorMessage === "string" ? raw.errorMessage : void 0,
+				steps: Array.isArray(raw.steps) ? raw.steps : [],
+				createdByUid: typeof raw.createdByUid === "string" ? raw.createdByUid : void 0,
+				createdByEmail: String(raw.createdByEmail || "adhikarygamingyt@gmail.com"),
+				createdAtMs: Math.max(0, Number(raw.createdAtMs) || 0),
+				updatedAtMs: Math.max(0, Number(raw.updatedAtMs) || 0)
+			};
+		}));
+	}, (err) => {
+		onError?.(err);
+	});
 }
 // src/types/ag.ts
 var FEATURED_CATEGORIES = [
@@ -71688,6 +71775,464 @@ function RedeemCodePhoto({ src, alt = "Google Play Redeem Code", className = "",
 		})
 	});
 }
+// src/components/AdminApkAutoPublishPanel.tsx
+function getJobStatusBadgeClass(status) {
+	switch (status) {
+		case "published": return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+		case "rolled_back": return "bg-amber-500/20 text-amber-200 border-amber-500/40";
+		case "failed": return "bg-red-500/20 text-red-200 border-red-500/40";
+		default: return "bg-sky-500/20 text-sky-200 border-sky-500/40";
+	}
+}
+function AdminApkAutoPublishPanel({ setDraft, setSetDraft, onPublished, showToast }) {
+	const [apkUrl, setApkUrl] = (0, import_react.useState)("");
+	const [releaseType, setReleaseType] = (0, import_react.useState)("release");
+	const [releaseNotes, setReleaseNotes] = (0, import_react.useState)("");
+	const [forceUpdate, setForceUpdate] = (0, import_react.useState)(false);
+	const [notifyUsers, setNotifyUsers] = (0, import_react.useState)(true);
+	const [publishMode, setPublishMode] = (0, import_react.useState)("direct");
+	const [verifying, setVerifying] = (0, import_react.useState)(false);
+	const [publishing, setPublishing] = (0, import_react.useState)(false);
+	const [verifyInfo, setVerifyInfo] = (0, import_react.useState)(null);
+	const [status, setStatus] = (0, import_react.useState)(null);
+	const [apiJobs, setApiJobs] = (0, import_react.useState)([]);
+	const [fsJobs, setFsJobs] = (0, import_react.useState)([]);
+	const [activeJob, setActiveJob] = (0, import_react.useState)(null);
+	const loadStatusAndJobs = async () => {
+		const user = auth.currentUser;
+		if (!user) return;
+		try {
+			const headers = { Authorization: `Bearer ${await user.getIdToken()}` };
+			const [statusResp, jobsResp] = await Promise.all([fetch(resolveApiUrl("/api/admin/apk-automation-status"), {
+				headers,
+				cache: "no-store"
+			}), fetch(resolveApiUrl("/api/admin/apk-jobs"), {
+				headers,
+				cache: "no-store"
+			})]);
+			if (statusResp.ok) {
+				const s = await statusResp.json();
+				setStatus(s);
+				if (!s.directVaultAvailable && s.githubTokenConfigured && s.githubRepoConfigured) setPublishMode("github_actions");
+			}
+			if (jobsResp.ok) {
+				const j = await jobsResp.json();
+				if (Array.isArray(j.jobs)) setApiJobs(j.jobs);
+			}
+		} catch {}
+	};
+	(0, import_react.useEffect)(() => {
+		loadStatusAndJobs();
+		const unsub = subscribeApkPublishJobs((list) => setFsJobs(list), () => {});
+		return () => unsub();
+	}, []);
+	const mergedJobs = (0, import_react.useMemo)(() => {
+		const map = /* @__PURE__ */ new Map();
+		for (const j of [...apiJobs, ...fsJobs]) {
+			const existing = map.get(j.id);
+			if (!existing || (j.updatedAtMs || 0) >= (existing.updatedAtMs || 0)) map.set(j.id, j);
+		}
+		return Array.from(map.values()).sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, 20);
+	}, [apiJobs, fsJobs]);
+	const handleVerifyUrl = async () => {
+		const user = auth.currentUser;
+		if (!user) return showToast("Admin login required.");
+		const trimmed = apkUrl.trim();
+		if (!trimmed.startsWith("https://")) {
+			setVerifyInfo({
+				ok: false,
+				message: "APK URL must start with https://"
+			});
+			return;
+		}
+		setVerifying(true);
+		setVerifyInfo(null);
+		try {
+			const token = await user.getIdToken();
+			const resp = await fetch(resolveApiUrl("/api/admin/apk-verify-url"), {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json"
+				},
+				body: JSON.stringify({ url: trimmed })
+			});
+			const data = await resp.json().catch(() => ({}));
+			if (!resp.ok || !data.ok) {
+				setVerifyInfo({
+					ok: false,
+					message: data.error || `URL returned HTTP ${data.status || resp.status}`
+				});
+				return;
+			}
+			const sizeStr = data.sizeBytes ? ` · ${formatApkSizeLabel(data.sizeBytes)}` : "";
+			setVerifyInfo({
+				ok: true,
+				sizeBytes: data.sizeBytes,
+				message: `Reachable public HTTPS URL (HTTP ${data.status}${sizeStr})`
+			});
+		} catch (err) {
+			setVerifyInfo({
+				ok: false,
+				message: err instanceof Error ? err.message : "Could not verify URL."
+			});
+		} finally {
+			setVerifying(false);
+		}
+	};
+	const handleAutoPublish = async () => {
+		const user = auth.currentUser;
+		if (!user) return showToast("Admin login required.");
+		const trimmed = apkUrl.trim();
+		if (!trimmed.startsWith("https://")) return showToast("Enter a valid public HTTPS APK download URL.");
+		setPublishing(true);
+		setActiveJob({
+			id: "pending",
+			action: publishMode === "github_actions" ? "github_actions_publish" : "auto_publish",
+			status: "validating",
+			releaseType,
+			sourceUrl: trimmed,
+			steps: [{
+				step: "validating",
+				status: "running",
+				detail: "Submitting URL to secure verification & publishing pipeline...",
+				atMs: Date.now()
+			}],
+			createdByEmail: user.email || "",
+			createdAtMs: Date.now(),
+			updatedAtMs: Date.now()
+		});
+		try {
+			const token = await user.getIdToken();
+			const resp = await fetch(resolveApiUrl("/api/admin/apk-auto-publish"), {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json"
+				},
+				body: JSON.stringify({
+					apkUrl: trimmed,
+					releaseType,
+					releaseNotes,
+					forceUpdate,
+					notifyUsers,
+					minSupportedVersion: setDraft.minSupportedVersion || "2.0.0",
+					minSupportedVersionCode: setDraft.minSupportedVersionCode ?? 200,
+					mode: publishMode
+				})
+			});
+			const data = await resp.json().catch(() => ({}));
+			if (data.job) setActiveJob(data.job);
+			if (!resp.ok || !data.ok) throw new Error(data.error || "Automated APK publishing failed.");
+			if (data.release) setSetDraft((s) => ({
+				...s,
+				appVersion: data.release.versionName,
+				latestVersionCode: data.release.versionCode,
+				apkDownloadUrl: data.release.downloadUrl,
+				apkFileSizeBytes: data.release.sizeBytes,
+				releaseNotes: data.release.releaseNotes,
+				releaseDate: new Date(data.release.releasedAtMs).toISOString().slice(0, 10),
+				forceUpdate: Boolean(data.release.isForceUpdate),
+				updateAvailable: true
+			}));
+			setApkUrl("");
+			setReleaseNotes("");
+			setVerifyInfo(null);
+			await Promise.all([onPublished(), loadStatusAndJobs()]);
+			showToast(data.mode === "github_actions" ? "GitHub Actions verification & release pipeline started." : `Verified & published AG BATTLE v${data.release?.versionName || ""} (#${data.release?.versionCode || ""})!`);
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Auto-publish failed.");
+			await loadStatusAndJobs();
+		} finally {
+			setPublishing(false);
+		}
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "rounded-2xl border border-emerald-500/35 bg-[#09152c] p-5 space-y-4",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-start justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+					className: "text-sm font-extrabold text-white flex items-center gap-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Rocket, { className: "w-4 h-4 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Fully Automatic APK URL Publishing Pipeline" })]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+					className: "text-[11.5px] text-[#94a3b8] mt-0.5 max-w-2xl",
+					children: [
+						"Paste a new HTTPS APK URL. The backend securely downloads, verifies APK integrity, package ID (",
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "font-mono text-white",
+							children: "com.agbattle.app"
+						}),
+						"), version metadata, and signing key, archives permanently, updates",
+						" ",
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("a", {
+							href: "https://ag-battle.vercel.app/ag-battle-apk-download",
+							target: "_blank",
+							rel: "noopener noreferrer",
+							className: "text-[#38bdf8] hover:underline",
+							children: "ag-battle.vercel.app/ag-battle-apk-download"
+						}),
+						", and notifies players."
+					]
+				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => void loadStatusAndJobs(),
+					className: "ag-btn sm ghost",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Refresh Status" })]
+				})]
+			}),
+			status ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#071126] px-3 py-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "block text-[#7d8db0] uppercase font-bold text-[10px]",
+							children: "Permanent Vault"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `font-extrabold ${status.directVaultAvailable ? "text-emerald-300" : "text-amber-200"}`,
+							children: status.directVaultAvailable ? "Ready" : "Serverless (Use Actions)"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#071126] px-3 py-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "block text-[#7d8db0] uppercase font-bold text-[10px]",
+							children: "GitHub Releases"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `font-extrabold ${status.githubTokenConfigured && status.githubRepoConfigured ? "text-emerald-300" : "text-amber-200"}`,
+							children: status.githubTokenConfigured && status.githubRepoConfigured ? "Auto-Upload Ready" : "Add GITHUB_TOKEN"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#071126] px-3 py-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "block text-[#7d8db0] uppercase font-bold text-[10px]",
+							children: "Vercel Deploy Hook"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `font-extrabold ${status.vercelHookConfigured ? "text-emerald-300" : "text-slate-300"}`,
+							children: status.vercelHookConfigured ? "Configured" : "Live Sync Active"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#071126] px-3 py-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "block text-[#7d8db0] uppercase font-bold text-[10px]",
+							children: "Signing Key Lock"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: `font-extrabold ${status.certPinningConfigured ? "text-emerald-300" : "text-amber-200"}`,
+							children: status.certPinningConfigured ? `${status.officialCertCount} Official Key${status.officialCertCount === 1 ? "" : "s"}` : "Not Pinned Yet"
+						})]
+					})
+				]
+			}) : null,
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "rounded-xl border border-[#1a3466] bg-[#071024] p-4 space-y-3",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "grid grid-cols-1 sm:grid-cols-4 gap-2.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "sm:col-span-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "ag-lbl",
+								style: { marginTop: 0 },
+								children: "New APK Download URL (HTTPS only)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "url",
+									className: "ag-input font-mono text-xs flex-1",
+									value: apkUrl,
+									onChange: (e) => {
+										setApkUrl(e.target.value);
+										setVerifyInfo(null);
+									},
+									placeholder: "https://github.com/owner/repo/releases/download/.../AG-BATTLE.apk",
+									disabled: publishing
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									disabled: verifying || publishing || !apkUrl.trim(),
+									onClick: () => void handleVerifyUrl(),
+									className: "ag-btn sm ghost shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Link2, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: verifying ? "Checking..." : "Check URL" })]
+								})]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "ag-lbl",
+							style: { marginTop: 0 },
+							children: "Update Type"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+							className: "ag-input text-xs",
+							value: releaseType,
+							onChange: (e) => setReleaseType(e.target.value),
+							disabled: publishing,
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: "release",
+									children: "New Release"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: "bugfix",
+									children: "Bug Fix Update"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+									value: "security",
+									children: "Security Patch"
+								})
+							]
+						})] })]
+					}),
+					verifyInfo ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: `rounded-lg border px-3 py-2 text-xs flex items-center gap-2 ${verifyInfo.ok ? "border-emerald-500/40 bg-emerald-950/35 text-emerald-200" : "border-red-500/40 bg-red-950/35 text-red-200"}`,
+						children: [verifyInfo.ok ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: verifyInfo.message })]
+					}) : null,
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+						className: "ag-lbl",
+						style: { marginTop: 0 },
+						children: "What's New / Bug Fixes (Optional — shown on website & in-app dialog)"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("textarea", {
+						rows: 2,
+						className: "ag-input text-xs",
+						value: releaseNotes,
+						onChange: (e) => setReleaseNotes(e.target.value),
+						placeholder: "e.g. Fixed login crash, improved tournament lobby speed, updated push alerts...",
+						disabled: publishing
+					})] }),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-3 pt-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center gap-4 text-xs",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "inline-flex items-center gap-2 font-bold text-amber-200 cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "checkbox",
+										checked: forceUpdate,
+										onChange: (e) => setForceUpdate(e.target.checked),
+										disabled: publishing
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Force Update" })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
+									className: "inline-flex items-center gap-2 font-bold text-white cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "checkbox",
+										checked: notifyUsers,
+										onChange: (e) => setNotifyUsers(e.target.checked),
+										disabled: publishing
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Notify Existing Users" })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+									className: "rounded-lg border border-[#22417d] bg-[#0b1836] px-2.5 py-1 text-[11px] font-bold text-sky-200",
+									value: publishMode,
+									onChange: (e) => setPublishMode(e.target.value),
+									disabled: publishing,
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: "direct",
+										children: "Pipeline: Server Verify & Vault"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+										value: "github_actions",
+										children: "Pipeline: GitHub Actions (aapt2 + apksigner)"
+									})]
+								})
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							type: "button",
+							disabled: publishing || !apkUrl.trim(),
+							onClick: () => void handleAutoPublish(),
+							className: "ag-btn sm",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: publishing ? "Processing APK..." : "Validate, Verify & Auto-Publish" })]
+						})]
+					}),
+					activeJob ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1d3970] bg-[#050c1d] p-3.5 space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-between gap-2 text-xs",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "font-extrabold text-white uppercase tracking-wider",
+								children: "Live Pipeline Status"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: `rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase ${getJobStatusBadgeClass(activeJob.status)}`,
+								children: activeJob.status.replace("_", " ")
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "space-y-1.5",
+							children: (activeJob.steps || []).map((st, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-start gap-2 text-[11px]",
+								children: [st.status === "done" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" }) : st.status === "failed" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleX, { className: "w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5 animate-spin" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-[#cbd5e1]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", {
+										className: "uppercase text-[10px] text-white mr-1.5",
+										children: st.step
+									}), st.detail]
+								})]
+							}, `${st.step}_${idx}`))
+						})]
+					}) : null
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "space-y-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h4", {
+					className: "text-xs font-extrabold uppercase tracking-wider text-white flex items-center gap-1.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(History, { className: "w-3.5 h-3.5 text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+						"Update & Publishing Job History (",
+						mergedJobs.length,
+						")"
+					] })]
+				}), mergedJobs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-xs text-[#94a3b8] rounded-xl border border-[#1a2f5c] bg-[#071024] p-3",
+					children: "No automated publishing or rollback jobs recorded yet."
+				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "space-y-2 max-h-60 overflow-y-auto pr-1",
+					children: mergedJobs.map((job) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#071024] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "min-w-0 space-y-0.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center gap-2",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: `rounded border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${getJobStatusBadgeClass(job.status)}`,
+										children: job.status.replace("_", " ")
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-bold text-white",
+										children: job.action === "rollback" ? "Rollback" : job.action === "github_actions_publish" ? "GitHub Actions" : job.releaseType === "bugfix" ? "Bug Fix Publish" : job.releaseType === "security" ? "Security Publish" : "Auto-Publish"
+									}),
+									job.versionName ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-[#38bdf8] font-bold",
+										children: [
+											"v",
+											job.versionName,
+											job.versionCode ? ` (#${job.versionCode})` : ""
+										]
+									}) : null,
+									job.sizeBytes ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-[#94a3b8]",
+										children: formatApkSizeLabel(job.sizeBytes)
+									}) : null
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-[11px] text-[#94a3b8] truncate",
+								children: [
+									formatApkReleaseDateTime(job.createdAtMs),
+									job.sha256 ? ` · SHA-256 ${job.sha256.slice(0, 12)}...` : "",
+									job.errorMessage ? ` · ${job.errorMessage}` : ""
+								]
+							})]
+						}), job.githubReleaseUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+							href: job.githubReleaseUrl,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							className: "ag-btn sm ghost",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Release" })]
+						}) : null]
+					}, job.id))
+				})]
+			})
+		]
+	});
+}
 // src/components/AdminCustomizer.tsx
 var ACCENT_PRESETS = [
 	"#2f7bff",
@@ -71722,6 +72267,7 @@ function AdminCustomizer({ setDraft, setSetDraft, upiDraft, setUpiDraft, paySet,
 	const [newRelProgress, setNewRelProgress] = (0, import_react.useState)(0);
 	const [editingNoteId, setEditingNoteId] = (0, import_react.useState)(null);
 	const [editingNoteDraft, setEditingNoteDraft] = (0, import_react.useState)("");
+	const [confirmRollbackKey, setConfirmRollbackKey] = (0, import_react.useState)(null);
 	const loadApkInfo = async (bypassCache = false) => {
 		try {
 			const endpoint = bypassCache ? "/api/app/apk-info?refresh=1" : "/api/app/apk-info";
@@ -71937,6 +72483,55 @@ function AdminCustomizer({ setDraft, setSetDraft, upiDraft, setUpiDraft, paySet,
 			showToast(`Updated release notes for v${rel.versionName}`);
 		} catch (err) {
 			showToast(err instanceof Error ? err.message : "Could not save release notes");
+		} finally {
+			setApkBusy(false);
+		}
+	};
+	const handleRollbackRelease = async (rel) => {
+		const user = auth.currentUser;
+		if (!user) return showToast("Admin login session required");
+		const rowKey = `${rel.releaseId}_${rel.versionCode}`;
+		if (confirmRollbackKey !== rowKey) {
+			setConfirmRollbackKey(rowKey);
+			window.setTimeout(() => {
+				setConfirmRollbackKey((prev) => prev === rowKey ? null : prev);
+			}, 6e3);
+			showToast(`Tap Rollback again to make v${rel.versionName} (#${rel.versionCode}) live.`);
+			return;
+		}
+		setConfirmRollbackKey(null);
+		setApkBusy(true);
+		try {
+			const token = await user.getIdToken();
+			const resp = await fetch(resolveApiUrl("/api/admin/apk-rollback"), {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json"
+				},
+				body: JSON.stringify({
+					releaseId: rel.releaseId,
+					versionCode: rel.versionCode,
+					notifyUsers: false
+				})
+			});
+			const data = await resp.json().catch(() => ({}));
+			if (!resp.ok || !data.ok) throw new Error(data.error || "Rollback failed.");
+			setSetDraft((s) => ({
+				...s,
+				appVersion: rel.versionName,
+				latestVersionCode: rel.versionCode,
+				apkDownloadUrl: rel.downloadUrl,
+				apkFileSizeBytes: rel.sizeBytes,
+				releaseNotes: rel.whatsNew,
+				releaseDate: (rel.releaseDateIso || (/* @__PURE__ */ new Date()).toISOString()).slice(0, 10),
+				forceUpdate: Boolean(rel.isForceUpdate),
+				updateAvailable: true
+			}));
+			await loadApkInfo(true);
+			showToast(`Rolled back live download pointer to v${rel.versionName} (#${rel.versionCode}). All releases preserved!`);
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Could not rollback APK release.");
 		} finally {
 			setApkBusy(false);
 		}
@@ -73668,6 +74263,12 @@ function AdminCustomizer({ setDraft, setSetDraft, upiDraft, setUpiDraft, paySet,
 							})
 						]
 					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AdminApkAutoPublishPanel, {
+						setDraft,
+						setSetDraft,
+						onPublished: () => loadApkInfo(true),
+						showToast
+					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-5",
 						children: [
@@ -73936,6 +74537,14 @@ function AdminCustomizer({ setDraft, setSetDraft, upiDraft, setUpiDraft, paySet,
 																className: "ag-btn sm ghost",
 																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "APK" })]
 															}),
+															!isLatest && rel.published !== false ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+																type: "button",
+																disabled: apkBusy,
+																onClick: () => void handleRollbackRelease(rel),
+																className: "ag-btn sm ghost",
+																title: "Promote this archived release to become the live APK download pointer without deleting any release",
+																children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RotateCcw, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: confirmRollbackKey === `${rel.releaseId}_${rel.versionCode}` ? "Confirm Rollback" : "Rollback" })]
+															}) : null,
 															fsMatch ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 																type: "button",
 																disabled: apkBusy,

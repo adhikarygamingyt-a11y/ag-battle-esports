@@ -43,8 +43,10 @@ import {
   storage,
 } from '../firebase';
 import {
+  ApkPublishJobRecord,
   ApkReleaseRecord,
   ApkReleaseStorageProvider,
+  ApkReleaseType,
   AuthMethod,
   PaymentRequest,
   PaymentSettings,
@@ -4711,6 +4713,13 @@ function mapApkReleaseSnapshot(id: string, raw: Record<string, unknown>): ApkRel
     storageProvider: (raw.storageProvider as ApkReleaseStorageProvider) || 'external_https',
     storagePath: typeof raw.storagePath === 'string' ? raw.storagePath : undefined,
     sha256: typeof raw.sha256 === 'string' ? raw.sha256 : undefined,
+    signingCertSha256:
+      typeof raw.signingCertSha256 === 'string' ? raw.signingCertSha256 : undefined,
+    sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : undefined,
+    releaseType:
+      raw.releaseType === 'bugfix' || raw.releaseType === 'security' || raw.releaseType === 'release'
+        ? (raw.releaseType as ApkReleaseType)
+        : undefined,
     sizeBytes: Math.max(0, Math.floor(Number(raw.sizeBytes) || 0)),
     releaseNotes: String(raw.releaseNotes || ''),
     published: raw.published !== false,
@@ -4934,6 +4943,53 @@ export async function updateApkReleaseEntry(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export function subscribeApkPublishJobs(
+  onData: (jobs: ApkPublishJobRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, 'apkPublishJobs'), orderBy('createdAtMs', 'desc'), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: ApkPublishJobRecord[] = snap.docs.map((d) => {
+        const raw = d.data() as Record<string, unknown>;
+        return {
+          id: d.id,
+          action: (raw.action as ApkPublishJobRecord['action']) || 'auto_publish',
+          status: (raw.status as ApkPublishJobRecord['status']) || 'queued',
+          releaseType: raw.releaseType as ApkReleaseType | undefined,
+          sourceUrl: typeof raw.sourceUrl === 'string' ? raw.sourceUrl : undefined,
+          releaseId: typeof raw.releaseId === 'string' ? raw.releaseId : undefined,
+          versionName: typeof raw.versionName === 'string' ? raw.versionName : undefined,
+          versionCode: typeof raw.versionCode === 'number' ? raw.versionCode : undefined,
+          packageName: typeof raw.packageName === 'string' ? raw.packageName : undefined,
+          sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : undefined,
+          sha256: typeof raw.sha256 === 'string' ? raw.sha256 : undefined,
+          signingCertSha256:
+            typeof raw.signingCertSha256 === 'string' ? raw.signingCertSha256 : undefined,
+          downloadUrl: typeof raw.downloadUrl === 'string' ? raw.downloadUrl : undefined,
+          releaseNotes: typeof raw.releaseNotes === 'string' ? raw.releaseNotes : undefined,
+          forceUpdate: Boolean(raw.forceUpdate),
+          notifyUsers: typeof raw.notifyUsers === 'boolean' ? raw.notifyUsers : undefined,
+          vercelDeployTriggered: Boolean(raw.vercelDeployTriggered),
+          githubReleaseUrl:
+            typeof raw.githubReleaseUrl === 'string' ? raw.githubReleaseUrl : undefined,
+          errorMessage: typeof raw.errorMessage === 'string' ? raw.errorMessage : undefined,
+          steps: Array.isArray(raw.steps) ? (raw.steps as ApkPublishJobRecord['steps']) : [],
+          createdByUid: typeof raw.createdByUid === 'string' ? raw.createdByUid : undefined,
+          createdByEmail: String(raw.createdByEmail || ADMIN_EMAIL),
+          createdAtMs: Math.max(0, Number(raw.createdAtMs) || 0),
+          updatedAtMs: Math.max(0, Number(raw.updatedAtMs) || 0),
+        };
+      });
+      onData(items);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
 }
 
 

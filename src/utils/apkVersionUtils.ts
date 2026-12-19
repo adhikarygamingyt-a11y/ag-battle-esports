@@ -166,6 +166,8 @@ export interface LegacyOrExternalReleaseInput {
   minSupportedVersion?: string;
   minSupportedVersionCode?: number;
   sha256?: string;
+  signingCertSha256?: string;
+  releaseType?: 'release' | 'bugfix' | 'security';
   htmlUrl?: string;
   debugApkUrl?: string;
   checksumUrl?: string;
@@ -218,6 +220,8 @@ export function normalizeUnifiedApkRelease(
     minSupportedVersion: raw.minSupportedVersion,
     minSupportedVersionCode: raw.minSupportedVersionCode,
     sha256: raw.sha256,
+    signingCertSha256: raw.signingCertSha256,
+    releaseType: raw.releaseType,
     htmlUrl: raw.htmlUrl,
     debugApkUrl: raw.debugApkUrl,
     checksumUrl: raw.checksumUrl,
