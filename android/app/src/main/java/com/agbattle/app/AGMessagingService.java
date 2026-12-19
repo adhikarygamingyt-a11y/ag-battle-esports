@@ -7,7 +7,10 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
@@ -22,8 +25,13 @@ import com.getcapacitor.JSObject;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -36,9 +44,13 @@ public class AGMessagingService extends FirebaseMessagingService {
 
     public static final String CHANNEL_TOURNAMENTS = "ag_battle_tournaments";
     public static final String CHANNEL_REWARDS = "ag_battle_rewards";
+    public static final String CHANNEL_PAYMENTS = "ag_battle_payments";
+    public static final String CHANNEL_URGENT = "ag_battle_urgent";
     public static final String CHANNEL_ALERTS = "ag_battle_alerts";
 
-    private static final int MAX_RECENT_IDS = 64;
+    private static final String PREFS_DEDUPE = "ag_msg_dedupe_v1";
+    private static final String KEY_RECENT_IDS = "recent_ids_csv";
+    private static final int MAX_RECENT_IDS = 80;
     private static final Set<String> RECENT_MESSAGE_IDS =
             Collections.synchronizedSet(new LinkedHashSet<>());
 
@@ -64,7 +76,7 @@ public class AGMessagingService extends FirebaseMessagingService {
                     manager,
                     CHANNEL_TOURNAMENTS,
                     "Match & Room Alerts",
-                    "High-priority Room ID, password, match start, and schedule alerts.",
+                    "High-priority Room readiness, match start reminders, and tournament updates.",
                     NotificationManager.IMPORTANCE_HIGH,
                     accentColor,
                     soundUri,
@@ -74,8 +86,30 @@ public class AGMessagingService extends FirebaseMessagingService {
             createOrUpdateChannel(
                     manager,
                     CHANNEL_REWARDS,
-                    "Rewards & Coin Credits",
-                    "Tournament winnings, AG Coin drops, and payout status updates.",
+                    "Rewards & AG Coins",
+                    "Tournament winnings, AG Coin drops, and task bonus alerts.",
+                    NotificationManager.IMPORTANCE_HIGH,
+                    accentColor,
+                    soundUri,
+                    audioAttrs
+            );
+
+            createOrUpdateChannel(
+                    manager,
+                    CHANNEL_PAYMENTS,
+                    "Wallet & Payments",
+                    "Deposit approvals, withdrawal updates, refunds, and redeem code deliveries.",
+                    NotificationManager.IMPORTANCE_HIGH,
+                    accentColor,
+                    soundUri,
+                    audioAttrs
+            );
+
+            createOrUpdateChannel(
+                    manager,
+                    CHANNEL_URGENT,
+                    "Urgent & Important Updates",
+                    "Critical app updates, mandatory version notices, and urgent announcements.",
                     NotificationManager.IMPORTANCE_HIGH,
                     accentColor,
                     soundUri,
@@ -174,7 +208,7 @@ public class AGMessagingService extends FirebaseMessagingService {
                     "ag_" + System.currentTimeMillis()
             );
 
-            if (isDuplicateAndRecord(notificationId)) {
+            if (isDuplicateAndRecord(context, notificationId)) {
                 return;
             }
 
@@ -201,6 +235,23 @@ public class AGMessagingService extends FirebaseMessagingService {
                     data != null ? data.get("destination") : null,
                     ""
             );
+            String ticketId = safeFirstNonEmpty(
+                    data != null ? data.get("ticketId") : null,
+                    ""
+            );
+            String tournamentId = safeFirstNonEmpty(
+                    data != null ? data.get("tournamentId") : null,
+                    ""
+            );
+            String imageUrl = safeFirstNonEmpty(
+                    notif != null && notif.getImageUrl() != null ? notif.getImageUrl().toString() : null,
+                    data != null ? data.get("imageUrl") : null,
+                    ""
+            );
+            boolean isUrgent = "urgent".equalsIgnoreCase(safeFirstNonEmpty(
+                    data != null ? data.get("priority") : null,
+                    ""
+            ));
 
             // Forward to active in-app WebView banner/inbox if app is currently running
             JSObject jsPayload = new JSObject();
@@ -210,12 +261,28 @@ public class AGMessagingService extends FirebaseMessagingService {
             jsPayload.put("category", category);
             if (!url.isEmpty()) jsPayload.put("url", url);
             if (!destination.isEmpty()) jsPayload.put("destination", destination);
+            if (!ticketId.isEmpty()) jsPayload.put("ticketId", ticketId);
+            if (!tournamentId.isEmpty()) jsPayload.put("tournamentId", tournamentId);
+            if (!imageUrl.isEmpty()) jsPayload.put("imageUrl", imageUrl);
+            if (isUrgent) jsPayload.put("priority", "urgent");
             AGPushPlugin.notifyForegroundMessage(jsPayload);
 
             // Post Android status-bar / lockscreen notification safely if OS permission is granted
             if (!body.isEmpty() && hasPostNotificationPermission(context)) {
-                String channelId = resolveChannelForCategory(category, notif);
-                showTrayNotification(context, channelId, notificationId, title, body, category, url, destination);
+                String channelId = resolveChannelForCategory(category, isUrgent, notif);
+                showTrayNotification(
+                        context,
+                        channelId,
+                        notificationId,
+                        title,
+                        body,
+                        category,
+                        url,
+                        destination,
+                        ticketId,
+                        tournamentId,
+                        imageUrl
+                );
             }
         } catch (Throwable ignored) {
             // Protect background service from malformed payloads or OEM security exceptions
@@ -232,6 +299,34 @@ public class AGMessagingService extends FirebaseMessagingService {
             @NonNull String url,
             @NonNull String destination
     ) {
+        showTrayNotification(
+                context,
+                channelId,
+                notificationId,
+                title,
+                body,
+                category,
+                url,
+                destination,
+                "",
+                "",
+                ""
+        );
+    }
+
+    public static void showTrayNotification(
+            @NonNull Context context,
+            @NonNull String channelId,
+            @NonNull String notificationId,
+            @NonNull String title,
+            @NonNull String body,
+            @NonNull String category,
+            @NonNull String url,
+            @NonNull String destination,
+            @NonNull String ticketId,
+            @NonNull String tournamentId,
+            @NonNull String imageUrl
+    ) {
         if (!hasPostNotificationPermission(context)) {
             return;
         }
@@ -245,6 +340,8 @@ public class AGMessagingService extends FirebaseMessagingService {
             intent.putExtra("category", category);
             if (!url.isEmpty()) intent.putExtra("url", url);
             if (!destination.isEmpty()) intent.putExtra("destination", destination);
+            if (!ticketId.isEmpty()) intent.putExtra("ticketId", ticketId);
+            if (!tournamentId.isEmpty()) intent.putExtra("tournamentId", tournamentId);
 
             int notifNumericId = Math.abs(notificationId.hashCode());
             if (notifNumericId == 0) notifNumericId = (int) (System.currentTimeMillis() & 0x7fffffff);
@@ -257,7 +354,7 @@ public class AGMessagingService extends FirebaseMessagingService {
             );
 
             int accentColor = ContextCompat.getColor(context, R.color.ag_notification_accent);
-            Notification notification = new NotificationCompat.Builder(context, channelId)
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.drawable.ic_stat_ag_battle)
                     .setColor(accentColor)
                     .setContentTitle(title)
@@ -270,9 +367,19 @@ public class AGMessagingService extends FirebaseMessagingService {
                     .setAutoCancel(true)
                     .setShowWhen(true)
                     .setWhen(System.currentTimeMillis())
-                    .setContentIntent(contentIntent)
-                    .build();
+                    .setContentIntent(contentIntent);
 
+            Bitmap heroBitmap = fetchNotificationBitmapSafe(imageUrl);
+            if (heroBitmap != null) {
+                builder.setLargeIcon(heroBitmap);
+                builder.setStyle(
+                        new NotificationCompat.BigPictureStyle()
+                                .bigPicture(heroBitmap)
+                                .setSummaryText(body)
+                );
+            }
+
+            Notification notification = builder.build();
             NotificationManager manager =
                     (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager != null) {
@@ -282,26 +389,87 @@ public class AGMessagingService extends FirebaseMessagingService {
         }
     }
 
-    private static String resolveChannelForCategory(String category, RemoteMessage.Notification notif) {
+    private static Bitmap fetchNotificationBitmapSafe(String imageUrl) {
+        if (imageUrl == null || !imageUrl.startsWith("https://")) {
+            return null;
+        }
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(imageUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(1500);
+            conn.setInstanceFollowRedirects(false);
+            conn.connect();
+            if (conn.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                try (InputStream is = conn.getInputStream()) {
+                    return BitmapFactory.decodeStream(is);
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String resolveChannelForCategory(
+            String category,
+            boolean isUrgent,
+            RemoteMessage.Notification notif
+    ) {
         if (notif != null && notif.getChannelId() != null && !notif.getChannelId().trim().isEmpty()) {
             String requested = notif.getChannelId().trim();
-            if (CHANNEL_TOURNAMENTS.equals(requested) || CHANNEL_REWARDS.equals(requested) || CHANNEL_ALERTS.equals(requested)) {
+            if (CHANNEL_TOURNAMENTS.equals(requested)
+                    || CHANNEL_REWARDS.equals(requested)
+                    || CHANNEL_PAYMENTS.equals(requested)
+                    || CHANNEL_URGENT.equals(requested)
+                    || CHANNEL_ALERTS.equals(requested)) {
                 return requested;
             }
         }
+        if (isUrgent) {
+            return CHANNEL_URGENT;
+        }
         String c = category == null ? "" : category.toLowerCase();
-        if ("reward".equals(c) || "wallet".equals(c)) {
+        if ("payment".equals(c) || "wallet".equals(c)) {
+            return CHANNEL_PAYMENTS;
+        }
+        if ("reward".equals(c) || "coins".equals(c)) {
             return CHANNEL_REWARDS;
         }
-        if ("tournament".equals(c)) {
+        if ("tournament".equals(c) || "match_update".equals(c)) {
             return CHANNEL_TOURNAMENTS;
+        }
+        if ("app_update".equals(c) || "important".equals(c) || "maintenance".equals(c)) {
+            return CHANNEL_URGENT;
         }
         return CHANNEL_ALERTS;
     }
 
-    private static boolean isDuplicateAndRecord(String id) {
+    private static boolean isDuplicateAndRecord(@NonNull Context context, String id) {
         if (id == null || id.isEmpty()) return false;
         synchronized (RECENT_MESSAGE_IDS) {
+            if (RECENT_MESSAGE_IDS.isEmpty()) {
+                try {
+                    SharedPreferences prefs = context.getSharedPreferences(PREFS_DEDUPE, Context.MODE_PRIVATE);
+                    String csv = prefs.getString(KEY_RECENT_IDS, "");
+                    if (csv != null && !csv.isEmpty()) {
+                        for (String part : csv.split("\\|")) {
+                            if (!part.isEmpty()) {
+                                RECENT_MESSAGE_IDS.add(part);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+
             if (RECENT_MESSAGE_IDS.contains(id)) {
                 return true;
             }
@@ -310,6 +478,20 @@ public class AGMessagingService extends FirebaseMessagingService {
                 RECENT_MESSAGE_IDS.remove(oldest);
             }
             RECENT_MESSAGE_IDS.add(id);
+
+            try {
+                List<String> items = new ArrayList<>(RECENT_MESSAGE_IDS);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < items.size(); i++) {
+                    if (i > 0) sb.append('|');
+                    sb.append(items.get(i));
+                }
+                context.getSharedPreferences(PREFS_DEDUPE, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_RECENT_IDS, sb.toString())
+                        .apply();
+            } catch (Throwable ignored) {
+            }
             return false;
         }
     }

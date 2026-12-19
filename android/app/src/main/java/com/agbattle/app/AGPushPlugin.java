@@ -88,12 +88,16 @@ public class AGPushPlugin extends Plugin {
         Object category = extras.get("category");
         Object destination = extras.get("destination");
         Object url = extras.get("url");
+        Object ticketId = extras.get("ticketId");
+        Object tournamentId = extras.get("tournamentId");
 
         if (nid != null) payload.put("notificationId", String.valueOf(nid));
         else if (msgId != null) payload.put("notificationId", String.valueOf(msgId));
         if (category != null) payload.put("category", String.valueOf(category));
         if (destination != null) payload.put("destination", String.valueOf(destination));
         if (url != null) payload.put("url", String.valueOf(url));
+        if (ticketId != null) payload.put("ticketId", String.valueOf(ticketId));
+        if (tournamentId != null) payload.put("tournamentId", String.valueOf(tournamentId));
 
         // Clear marker so recreating activity does not replay same tap
         try {
@@ -212,6 +216,37 @@ public class AGPushPlugin extends Plugin {
             res.put("ok", false);
             res.put("error", t.getMessage() != null ? t.getMessage() : "FCM initialization unavailable");
             call.resolve(res);
+        }
+    }
+
+    @PluginMethod
+    public void getPushDiagnostics(PluginCall call) {
+        JSObject res = buildPermissionStatusJson();
+        try {
+            android.content.Context ctx = getContext().getApplicationContext();
+            res.put("packageName", ctx.getPackageName());
+            String senderId = readStringRes(ctx, "gcm_defaultSenderId");
+            String googleAppId = readStringRes(ctx, "google_app_id");
+            String projectId = readStringRes(ctx, "project_id");
+            res.put("gcmDefaultSenderId", senderId);
+            res.put("googleAppId", googleAppId);
+            res.put("projectId", projectId);
+
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Activity.MODE_PRIVATE);
+            String cachedToken = prefs.getString(KEY_LAST_TOKEN, "");
+            res.put("cachedTokenPresent", cachedToken != null && !cachedToken.isEmpty());
+            res.put("sdkInt", Build.VERSION.SDK_INT);
+        } catch (Throwable ignored) {
+        }
+        call.resolve(res);
+    }
+
+    private static String readStringRes(android.content.Context ctx, String name) {
+        try {
+            int id = ctx.getResources().getIdentifier(name, "string", ctx.getPackageName());
+            return id != 0 ? ctx.getString(id) : "";
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 

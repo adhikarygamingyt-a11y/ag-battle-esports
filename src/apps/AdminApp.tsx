@@ -118,6 +118,8 @@ import {
   seedInitialAdminData,
   updateTournamentDetails,
 } from '../services/agBattleService';
+import { normalizeTicketStatus } from '../services/supportService';
+import { createSmartInboxAndPushAlerts } from '../services/pushNotificationService';
 import {
   AdminActivityLog,
   AdminGrant,
@@ -817,11 +819,16 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         actorMeta
       );
       if (newInitialStatus === 'open' || newInitialStatus === 'upcoming') {
-        void dispatchAdminPushQuietly({
+        const slugId = `tour_new_${newTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32)}_${Date.now()}`;
+        void createSmartInboxAndPushAlerts({
+          notificationId: slugId,
           title: `New Tournament: ${newTitle.trim()} 🎮`,
-          message: `${newMode} (${newMatchType}) · Map: ${newMap.trim() || 'Bermuda'} · Prize ${newPrize} 𝐀𝐆 · Entry ${newFee} 𝐀𝐆. Join now!`,
+          message: `${newMode} (${newMatchType}) · Map: ${newMap.trim() || 'Bermuda'} · Prize ${newPrize} AG · Entry ${newFee} AG. Join now!`,
           category: 'tournament',
+          priority: 'normal',
           targetType: 'all',
+          actionLabel: 'View Tournaments',
+          actionUrl: '/?dest=home',
           url: '/?dest=home',
         });
       }
@@ -873,12 +880,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         const participantIds = Array.from(
           new Set((slotsByTournament[t.id] || []).map((s) => s.userId).filter(Boolean))
         );
-        void dispatchAdminPushQuietly({
+        void createSmartInboxAndPushAlerts({
+          notificationId: `tour_live_${t.id}`,
           title: `${draft.title} is LIVE Now 🔥`,
           message: `Match has started! Open AG BATTLE right now to check Room Details & Fair-Play screen sharing.`,
-          category: 'tournament',
+          category: 'match_update',
+          priority: 'urgent',
           targetType: participantIds.length > 0 ? 'users' : 'all',
           targetUserIds: participantIds.length > 0 ? participantIds : undefined,
+          targetTournamentId: t.id,
+          actionLabel: 'Open My Contests',
+          actionUrl: '/?dest=contests',
           url: '/?dest=contests',
         });
       }
@@ -908,12 +920,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           new Set((slotsByTournament[t.id] || []).map((s) => s.userId).filter(Boolean))
         );
         if (participantIds.length > 0) {
-          void dispatchAdminPushQuietly({
+          // SECURITY: Never include plaintext room password in push notification payload
+          void createSmartInboxAndPushAlerts({
+            notificationId: `room_live_${t.id}_${draft.room.trim().replace(/[^a-zA-Z0-9_-]/g, '')}`,
             title: `Room ID & Password Live 🔑`,
-            message: `${t.title} custom room credentials are now available in My Contests! Join 10 mins before start.`,
-            category: 'tournament',
+            message: `${t.title} custom room credentials are now live inside My Contests! Open the app to view & join 10 mins before start.`,
+            category: 'match_update',
+            priority: 'urgent',
             targetType: 'users',
             targetUserIds: participantIds,
+            targetTournamentId: t.id,
+            actionLabel: 'Open My Contests',
+            actionUrl: '/?dest=contests',
             url: '/?dest=contests',
           });
         }
@@ -949,12 +967,17 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         },
         actorMeta
       );
-      void dispatchAdminPushQuietly({
+      void createSmartInboxAndPushAlerts({
+        notificationId: `win_${winnerTarget.id}_${matched.uid}`,
         title: `Tournament Prize Won 🏆`,
-        message: `Congrats ${matched.ign}! You received ${totalCoins} 𝐀𝐆 prize coins for ${winnerTarget.title} (${kills} kills).`,
-        category: 'reward',
+        message: `Congrats ${matched.ign}! You received ${totalCoins} AG prize coins for ${winnerTarget.title} (${kills} kills).`,
+        category: 'coins',
+        priority: 'normal',
         targetType: 'user',
         targetUserId: matched.uid,
+        targetTournamentId: winnerTarget.id,
+        actionLabel: 'View Wallet',
+        actionUrl: '/?dest=wallet',
         url: '/?dest=wallet',
       });
       showToast(`${totalCoins} coins sent to ${matched.ign}`);
@@ -993,7 +1016,25 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const target = cancelTarget;
     const reason = cancelReason.trim() || 'Cancelled by organizer';
     requestReauth(`Cancel tournament "${target.title}" and refund all slots`, async () => {
+      const participantIds = Array.from(
+        new Set((slotsByTournament[target.id] || []).map((s) => s.userId).filter(Boolean))
+      );
       await adminCancelTournamentWithRefunds(target, reason, actorMeta);
+      if (participantIds.length > 0) {
+        void createSmartInboxAndPushAlerts({
+          notificationId: `tour_cancel_${target.id}`,
+          title: `Match Cancelled & Refunded · ${target.title}`,
+          message: `Reason: ${reason}. Any booked entry fee has been refunded to your AG BATTLE Wallet.`,
+          category: 'match_update',
+          priority: 'urgent',
+          targetType: 'users',
+          targetUserIds: participantIds,
+          targetTournamentId: target.id,
+          actionLabel: 'Check Wallet',
+          actionUrl: '/?dest=wallet',
+          url: '/?dest=wallet',
+        });
+      }
       showToast('Tournament marked cancelled & entry fees refunded');
       setCancelTarget(null);
     });
@@ -1014,14 +1055,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         actorMeta
       );
       const creditedCoins = Math.round(p.amount * (pubSet.coinRate || 1));
-      void dispatchAdminPushQuietly({
+      void createSmartInboxAndPushAlerts({
+        notificationId: `pay_${p.id}_${ok ? 'approved' : 'rejected'}`,
         title: ok ? `Deposit Approved ✅` : `Deposit Rejected ❌`,
         message: ok
-          ? `Your Rs. ${p.amount} deposit (UTR ${p.utr}) was approved and ${creditedCoins} 𝐀𝐆 coins were added to your wallet.`
+          ? `Your Rs. ${p.amount} deposit (UTR ${p.utr}) was approved and ${creditedCoins} AG coins were added to your wallet.`
           : `Your Rs. ${p.amount} deposit request (UTR ${p.utr}) was rejected. Open Wallet to check details.`,
-        category: 'reward',
+        category: 'payment',
+        priority: 'normal',
         targetType: 'user',
         targetUserId: p.userId,
+        actionLabel: 'Open Wallet',
+        actionUrl: '/?dest=wallet',
         url: '/?dest=wallet',
       });
       showToast(ok ? 'Approved. Coins added to player' : 'Payment rejected');
@@ -1037,6 +1082,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     const reason = refundReason.trim() || 'Refund issued by administrator';
     requestReauth(`Refund Rs. ${target.amount} (UTR ${target.utr}) and reverse coins`, async () => {
       await refundApprovedPayment(target, reason, pubSet.coinRate, actorMeta);
+      void createSmartInboxAndPushAlerts({
+        notificationId: `pay_${target.id}_refunded`,
+        title: `Payment Refunded · Rs. ${target.amount}`,
+        message: `Your payment (UTR ${target.utr}) has been marked refunded. Reason: ${reason}.`,
+        category: 'payment',
+        priority: 'urgent',
+        targetType: 'user',
+        targetUserId: target.userId,
+        actionLabel: 'Open Wallet',
+        actionUrl: '/?dest=wallet',
+        url: '/?dest=wallet',
+      });
       showToast('Payment marked refunded & coins reversed');
       setRefundTarget(null);
       setRefundReason('');
@@ -1061,7 +1118,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         },
         actorMeta
       );
-      void dispatchAdminPushQuietly({
+      void createSmartInboxAndPushAlerts({
+        notificationId: `wd_${w.id}_${ok ? 'approved' : 'rejected'}`,
         title: ok
           ? w.method === 'google_play'
             ? `Redeem Code Delivered 🎁`
@@ -1071,10 +1129,13 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           ? w.method === 'google_play'
             ? `Your Rs. ${w.amountRs} Google Play Redeem Code is ready in your AG BATTLE Wallet!`
             : `Your Rs. ${w.amountRs} UPI withdrawal has been approved and processed.`
-          : `Your Rs. ${w.amountRs} withdrawal was rejected and ${w.coinsRequested} 𝐀𝐆 coins were refunded to your wallet.`,
-        category: 'reward',
+          : `Your Rs. ${w.amountRs} withdrawal was rejected and ${w.coinsRequested} AG coins were refunded to your wallet.`,
+        category: 'payment',
+        priority: 'normal',
         targetType: 'user',
         targetUserId: w.userId,
+        actionLabel: 'Open Wallet',
+        actionUrl: '/?dest=wallet',
         url: '/?dest=wallet',
       });
       showToast(
@@ -1145,6 +1206,23 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         ...params,
         actor: actorMeta,
       });
+      if (params.mode !== 'fraud_remove') {
+        void createSmartInboxAndPushAlerts({
+          notificationId: `coins_${params.targetUser.uid}_${params.mode}_${Math.abs(Math.round(params.amount))}_${Date.now()}`,
+          title:
+            params.mode === 'deduct'
+              ? `AG Coins Adjusted (${params.amount})`
+              : `AG Coins Credited by Admin 🪙`,
+          message: `${params.mode === 'set' ? 'Balance set to' : params.mode === 'deduct' ? 'Deducted' : 'Added'} ${params.amount} AG Coins (${params.adjustWinning ? 'Winning' : 'Main'} Wallet). Reason: ${params.reason || 'Admin adjustment'}.`,
+          category: 'coins',
+          priority: 'normal',
+          targetType: 'user',
+          targetUserId: params.targetUser.uid,
+          actionLabel: 'Open Wallet',
+          actionUrl: '/?dest=wallet',
+          url: '/?dest=wallet',
+        });
+      }
       showToast(`Coins updated for ${params.targetUser.ign}`);
     };
     if (needsReauth) {
@@ -1304,7 +1382,10 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   );
 
   const pendingSupportCount = useMemo(
-    () => supportTickets.filter((t) => t.status === 'pending').length,
+    () =>
+      supportTickets.filter(
+        (t) => normalizeTicketStatus(t.status) === 'open' || (t.unreadAdminCount || 0) > 0
+      ).length,
     [supportTickets]
   );
 
@@ -2862,7 +2943,15 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
         {/* SUPPORT TICKETS & CHEAT REPORTS TAB */}
         {atab === 'support' && canAccessAdminTab(adminGrant, 'support') && (
-          <SupportManagementView tickets={supportTickets} actor={actorMeta} showToast={showToast} />
+          <SupportManagementView
+            tickets={supportTickets}
+            players={players}
+            adminsList={adminsList}
+            pubSet={pubSet}
+            actor={actorMeta}
+            onInspectUser={(uid) => setInspectedUserState({ uid, tab: 'overview' })}
+            showToast={showToast}
+          />
         )}
 
         {/* TARGETED PUSH NOTIFICATIONS TAB */}
@@ -2870,6 +2959,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           <NotificationsAdminView
             pubSet={pubSet}
             players={players}
+            tournaments={tournaments}
             notifications={notifications}
             actor={actorMeta}
             canDelete={

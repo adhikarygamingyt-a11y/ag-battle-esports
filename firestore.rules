@@ -173,7 +173,10 @@ service cloud.firestore {
       && (!('instagramBannerUrl' in data) || (data.instagramBannerUrl is string && data.instagramBannerUrl.size() <= 500000))
       && (!('instagramBannerEnabled' in data) || data.instagramBannerEnabled is bool)
       && (!('youtubeBannerUrl' in data) || (data.youtubeBannerUrl is string && data.youtubeBannerUrl.size() <= 500000))
-      && (!('youtubeBannerEnabled' in data) || data.youtubeBannerEnabled is bool);
+      && (!('youtubeBannerEnabled' in data) || data.youtubeBannerEnabled is bool)
+      && (!('supportAvailabilityText' in data) || (data.supportAvailabilityText is string && data.supportAvailabilityText.size() <= 140))
+      && (!('supportExpectedResponseText' in data) || (data.supportExpectedResponseText is string && data.supportExpectedResponseText.size() <= 140))
+      && (!('supportAcceptingChat' in data) || data.supportAcceptingChat is bool);
     }
 
     function isValidPublicSettingsAdMob(data) {
@@ -195,7 +198,37 @@ service cloud.firestore {
       && (!('admobInterstitialFrequency' in data) || (data.admobInterstitialFrequency is number && data.admobInterstitialFrequency >= 1 && data.admobInterstitialFrequency <= 20))
       && (!('admobBannerPositionsCsv' in data) || (data.admobBannerPositionsCsv is string && data.admobBannerPositionsCsv.size() <= 200))
       && (!('admobRewardedCoins' in data) || (data.admobRewardedCoins is number && data.admobRewardedCoins >= 0 && data.admobRewardedCoins <= 500))
-      && (!('admobRewardedInterstitialCoins' in data) || (data.admobRewardedInterstitialCoins is number && data.admobRewardedInterstitialCoins >= 0 && data.admobRewardedInterstitialCoins <= 500));
+      && (!('admobRewardedInterstitialCoins' in data) || (data.admobRewardedInterstitialCoins is number && data.admobRewardedInterstitialCoins >= 0 && data.admobRewardedInterstitialCoins <= 500))
+      && (!('admobAutoTimerEnabled' in data) || data.admobAutoTimerEnabled is bool)
+      && (!('admobAutoTimerMinutes' in data) || (data.admobAutoTimerMinutes is number && data.admobAutoTimerMinutes >= 1 && data.admobAutoTimerMinutes <= 60))
+      && (!('admobWatchJoinEnabled' in data) || data.admobWatchJoinEnabled is bool)
+      && (!('admobWatchJoinFreeEnabled' in data) || data.admobWatchJoinFreeEnabled is bool)
+      && (!('admobWatchJoinPaidEnabled' in data) || data.admobWatchJoinPaidEnabled is bool)
+      && (!('admobAppOpenEnabled' in data) || data.admobAppOpenEnabled is bool)
+      && (!('admobAppOpenUnitId' in data) || (data.admobAppOpenUnitId is string && data.admobAppOpenUnitId.size() <= 80))
+      && (!('admobAppOpenCooldownMinutes' in data) || (data.admobAppOpenCooldownMinutes is number && data.admobAppOpenCooldownMinutes >= 1 && data.admobAppOpenCooldownMinutes <= 120));
+    }
+
+    function isValidApkUrlOrReleasePath(val) {
+      return val is string && val.size() <= 600 && (
+        val == '' ||
+        val.matches('^https://.+') ||
+        val.matches('^/api/app/releases/[a-zA-Z0-9_-]+/download\\.apk$')
+      );
+    }
+
+    function isValidPublicSettingsAppUpdate(data) {
+      return (!('latestVersionCode' in data) || (data.latestVersionCode is number && data.latestVersionCode >= 1 && data.latestVersionCode <= 999999))
+      && (!('minSupportedVersionCode' in data) || (data.minSupportedVersionCode is number && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= 999999))
+      && (!('apkDownloadUrl' in data) || isValidApkUrlOrReleasePath(data.apkDownloadUrl))
+      && (!('updateTitle' in data) || (data.updateTitle is string && data.updateTitle.size() <= 100))
+      && (!('updateDescription' in data) || (data.updateDescription is string && data.updateDescription.size() <= 300))
+      && (!('releaseNotes' in data) || (data.releaseNotes is string && data.releaseNotes.size() <= 2000))
+      && (!('releaseDate' in data) || (data.releaseDate is string && data.releaseDate.size() <= 40))
+      && (!('forceUpdate' in data) || data.forceUpdate is bool)
+      && (!('updateAvailable' in data) || data.updateAvailable is bool)
+      && (!('apkGithubRepo' in data) || (data.apkGithubRepo is string && data.apkGithubRepo.size() <= 120))
+      && (!('apkFileSizeBytes' in data) || (data.apkFileSizeBytes is number && data.apkFileSizeBytes >= 0 && data.apkFileSizeBytes <= 500000000));
     }
 
     function isValidPublicSettings(data) {
@@ -219,7 +252,10 @@ service cloud.firestore {
         'watchAdBonusCoins', 'joinTaskCoins', 'playTaskCoins', 'spinsDailyLimit',
         'spinSlicesCsv', 'adDurationSeconds', 'maintenanceMessage', 'promoBannerUrl',
         'homeSectionTitle', 'hiddenModesCsv', 'quickTopupPresets', 'withdrawNoticeText',
-        'appVersion', 'minSupportedVersion', 'updateNoticeText', 'adminIdleTimeoutMinutes',
+        'appVersion', 'latestVersionCode', 'minSupportedVersion', 'minSupportedVersionCode',
+        'apkDownloadUrl', 'updateTitle', 'updateDescription', 'releaseNotes', 'releaseDate',
+        'forceUpdate', 'updateAvailable', 'apkGithubRepo', 'apkFileSizeBytes',
+        'updateNoticeText', 'adminIdleTimeoutMinutes',
         'whatsappBannerUrl', 'whatsappBannerEnabled', 'instagramBannerUrl', 'instagramBannerEnabled', 'youtubeBannerUrl', 'youtubeBannerEnabled',
         'admobEnabled', 'admobTestMode', 'admobAppId',
         'admobBannerEnabled', 'admobInterstitialEnabled', 'admobRewardedEnabled',
@@ -228,6 +264,10 @@ service cloud.firestore {
         'admobRewardedInterstitialUnitId', 'admobNativeUnitId', 'admobAppPromoUnitId',
         'admobInterstitialFrequency', 'admobBannerPositionsCsv',
         'admobRewardedCoins', 'admobRewardedInterstitialCoins',
+        'admobAutoTimerEnabled', 'admobAutoTimerMinutes',
+        'admobWatchJoinEnabled', 'admobWatchJoinFreeEnabled', 'admobWatchJoinPaidEnabled',
+        'admobAppOpenEnabled', 'admobAppOpenUnitId', 'admobAppOpenCooldownMinutes',
+        'supportAvailabilityText', 'supportExpectedResponseText', 'supportAcceptingChat',
         'updatedAt'
       ])
       && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 60
@@ -255,6 +295,7 @@ service cloud.firestore {
       && isValidPublicSettingsBranding(data)
       && isValidPublicSettingsContent(data)
       && isValidPublicSettingsAdMob(data)
+      && isValidPublicSettingsAppUpdate(data)
       && data.updatedAt == request.time;
     }
 
@@ -752,44 +793,341 @@ service cloud.firestore {
 
     function isValidSupportTicket(data) {
       return data.keys().hasAll(['userId', 'userIgn', 'userEmail', 'category', 'subject', 'description', 'status', 'createdAt', 'updatedAt'])
-      && data.keys().hasOnly(['userId', 'username', 'userIgn', 'userEmail', 'category', 'subject', 'description', 'reportedIgnOrUid', 'relatedTournamentId', 'status', 'replyText', 'assignedAdminEmail', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly([
+        'ticketNumber', 'userId', 'username', 'userIgn', 'userEmail', 'category', 'subject', 'description',
+        'reportedIgnOrUid', 'relatedTournamentId', 'status', 'priority', 'replyText',
+        'assignedAdminUid', 'assignedAdminName', 'assignedAdminEmail',
+        'firstResponseAtMs', 'resolvedAtMs', 'lastMessagePreview', 'lastMessageAtMs', 'lastSenderRole',
+        'unreadAdminCount', 'unreadUserCount', 'userTypingAtMs', 'adminTypingAtMs',
+        'reopenAllowed', 'reopenedCount', 'ratingScore', 'ratingComment', 'ratedAtMs',
+        'createdAtMs', 'createdAt', 'updatedAt'
+      ])
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24 && data.ticketNumber.matches('^AG-[0-9]{5,8}$')))
       && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
       && (!('username' in data) || (data.username is string && data.username.size() <= 60))
       && data.userIgn is string && data.userIgn.size() >= 1 && data.userIgn.size() <= 60
       && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 120
-      && data.category in ['account', 'tournament', 'payment', 'cheat_report', 'other']
+      && data.category in ['ag_coins', 'tournament', 'payment', 'withdrawal', 'account', 'registration', 'bug_report', 'technical', 'app_update', 'cheat_report', 'other']
       && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
       && data.description is string && data.description.size() >= 5 && data.description.size() <= 2500
       && (!('reportedIgnOrUid' in data) || (data.reportedIgnOrUid is string && data.reportedIgnOrUid.size() <= 80))
       && (!('relatedTournamentId' in data) || (data.relatedTournamentId is string && data.relatedTournamentId.size() <= 128))
-      && data.status in ['pending', 'resolved', 'rejected']
+      && data.status in ['open', 'in_progress', 'waiting_for_user', 'resolved', 'closed', 'pending', 'rejected']
+      && (!('priority' in data) || (data.priority in ['low', 'medium', 'high', 'urgent']))
       && (!('replyText' in data) || (data.replyText is string && data.replyText.size() <= 2500))
+      && (!('assignedAdminUid' in data) || (data.assignedAdminUid is string && data.assignedAdminUid.size() <= 128))
+      && (!('assignedAdminName' in data) || (data.assignedAdminName is string && data.assignedAdminName.size() <= 80))
       && (!('assignedAdminEmail' in data) || (data.assignedAdminEmail is string && data.assignedAdminEmail.size() <= 120))
+      && (!('firstResponseAtMs' in data) || (data.firstResponseAtMs is number && data.firstResponseAtMs >= 0 && data.firstResponseAtMs <= 9999999999999))
+      && (!('resolvedAtMs' in data) || (data.resolvedAtMs is number && data.resolvedAtMs >= 0 && data.resolvedAtMs <= 9999999999999))
+      && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 200))
+      && (!('lastMessageAtMs' in data) || (data.lastMessageAtMs is number && data.lastMessageAtMs >= 0 && data.lastMessageAtMs <= 9999999999999))
+      && (!('lastSenderRole' in data) || (data.lastSenderRole in ['user', 'admin', 'system']))
+      && (!('unreadAdminCount' in data) || (data.unreadAdminCount is number && data.unreadAdminCount >= 0 && data.unreadAdminCount <= 10000))
+      && (!('unreadUserCount' in data) || (data.unreadUserCount is number && data.unreadUserCount >= 0 && data.unreadUserCount <= 10000))
+      && (!('userTypingAtMs' in data) || (data.userTypingAtMs is number && data.userTypingAtMs >= 0 && data.userTypingAtMs <= 9999999999999))
+      && (!('adminTypingAtMs' in data) || (data.adminTypingAtMs is number && data.adminTypingAtMs >= 0 && data.adminTypingAtMs <= 9999999999999))
+      && (!('reopenAllowed' in data) || data.reopenAllowed is bool)
+      && (!('reopenedCount' in data) || (data.reopenedCount is number && data.reopenedCount >= 0 && data.reopenedCount <= 100))
+      && (!('ratingScore' in data) || (data.ratingScore is number && data.ratingScore >= 1 && data.ratingScore <= 5))
+      && (!('ratingComment' in data) || (data.ratingComment is string && data.ratingComment.size() <= 500))
+      && (!('ratedAtMs' in data) || (data.ratedAtMs is number && data.ratedAtMs >= 0 && data.ratedAtMs <= 9999999999999))
+      && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999))
       && data.createdAt is timestamp
       && data.updatedAt == request.time;
     }
 
     function isValidInternalNote(data, ticketId) {
       return data.keys().hasAll(['ticketId', 'note', 'adminId', 'adminEmail', 'createdAt'])
-      && data.keys().hasOnly(['ticketId', 'note', 'adminId', 'adminEmail', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'note', 'adminId', 'adminEmail', 'adminName', 'createdAtMs', 'createdAt'])
       && data.ticketId == ticketId
+      && isValidId(ticketId)
       && data.note is string && data.note.size() >= 1 && data.note.size() <= 1500
       && data.adminId is string && data.adminId == request.auth.uid && data.adminId.size() <= 128
       && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 120
+      && (!('adminName' in data) || (data.adminName is string && data.adminName.size() <= 80))
+      && (!('createdAtMs' in data) || (data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999))
       && data.createdAt == request.time;
+    }
+
+    function isSafeAttachmentUrl(val) {
+      return val is string && val.size() >= 5 && val.size() <= 360000 && (
+        val.matches('^https://.+') ||
+        val.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,.+')
+      );
+    }
+
+    function isValidCounterDoc(data) {
+      return data.keys().hasAll(['nextNumber', 'updatedAt'])
+      && data.keys().hasOnly(['nextNumber', 'updatedAt'])
+      && data.nextNumber is number
+      && data.nextNumber >= 10002
+      && data.nextNumber <= 99999999
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.keys().hasAll(['ticketId', 'userId', 'senderUid', 'senderRole', 'senderName', 'text', 'deliveryStatus', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'ticketNumber', 'userId', 'senderUid', 'senderRole', 'senderName', 'senderEmail', 'text', 'attachments', 'deliveryStatus', 'deliveredAtMs', 'readAtMs', 'clientNonce', 'createdAtMs', 'createdAt'])
+      && isValidId(data.ticketId)
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24))
+      && isValidId(data.userId)
+      && data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128
+      && data.senderRole in ['user', 'admin', 'system']
+      && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+      && (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 120))
+      && data.text is string && data.text.size() <= 2500
+      && (!('attachments' in data) || (
+        data.attachments is list
+        && data.attachments.size() <= 5
+        && (
+          data.attachments.size() == 0 || (
+            data.attachments[0] is map
+            && data.attachments[0].keys().hasAll(['id', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'url'])
+            && data.attachments[0].keys().hasOnly(['id', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'url', 'storagePath'])
+            && isSafeAttachmentUrl(data.attachments[0].url)
+            && data.attachments[0].kind in ['image', 'video']
+          )
+        )
+      ))
+      && data.deliveryStatus in ['sending', 'sent', 'delivered', 'read', 'failed']
+      && (!('deliveredAtMs' in data) || (data.deliveredAtMs is number && data.deliveredAtMs >= 0 && data.deliveredAtMs <= 9999999999999))
+      && (!('readAtMs' in data) || (data.readAtMs is number && data.readAtMs >= 0 && data.readAtMs <= 9999999999999))
+      && (!('clientNonce' in data) || (data.clientNonce is string && data.clientNonce.size() <= 80))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt is timestamp;
+    }
+
+    function isValidSupportAttachmentDoc(data) {
+      return data.keys().hasAll(['ticketId', 'userId', 'uploaderUid', 'uploaderRole', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'downloadUrl', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'messageId', 'userId', 'uploaderUid', 'uploaderRole', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'downloadUrl', 'storagePath', 'createdAtMs', 'createdAt'])
+      && isValidId(data.ticketId)
+      && (!('messageId' in data) || isValidId(data.messageId))
+      && isValidId(data.userId)
+      && data.uploaderUid is string && data.uploaderUid == request.auth.uid && data.uploaderUid.size() <= 128
+      && data.uploaderRole in ['user', 'admin']
+      && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+      && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 80
+      && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 26214400
+      && data.kind in ['image', 'video']
+      && isSafeAttachmentUrl(data.downloadUrl)
+      && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt == request.time;
+    }
+
+    function isValidSupportAssignment(data) {
+      return data.keys().hasAll(['ticketId', 'userId', 'assignedAdminUid', 'assignedAdminEmail', 'assignedAdminName', 'assignedByUid', 'assignedByEmail', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'ticketNumber', 'userId', 'assignedAdminUid', 'assignedAdminEmail', 'assignedAdminName', 'assignedByUid', 'assignedByEmail', 'createdAtMs', 'createdAt'])
+      && isValidId(data.ticketId)
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24))
+      && isValidId(data.userId)
+      && data.assignedAdminUid is string && data.assignedAdminUid.size() >= 1 && data.assignedAdminUid.size() <= 128
+      && data.assignedAdminEmail is string && data.assignedAdminEmail.size() >= 3 && data.assignedAdminEmail.size() <= 120
+      && data.assignedAdminName is string && data.assignedAdminName.size() >= 1 && data.assignedAdminName.size() <= 80
+      && data.assignedByUid is string && data.assignedByUid == request.auth.uid && data.assignedByUid.size() <= 128
+      && data.assignedByEmail is string && data.assignedByEmail.size() >= 3 && data.assignedByEmail.size() <= 120
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt == request.time;
+    }
+
+    function isValidSupportQuickReply(data) {
+      return data.keys().hasAll(['title', 'body', 'active', 'sortOrder', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['title', 'category', 'body', 'active', 'sortOrder', 'createdByEmail', 'updatedAtMs', 'createdAt', 'updatedAt'])
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+      && (!('category' in data) || (data.category is string && data.category.size() <= 40))
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+      && data.active is bool
+      && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+      && (!('createdByEmail' in data) || (data.createdByEmail is string && data.createdByEmail.size() <= 120))
+      && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999))
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSupportRating(data, ratingId) {
+      return data.keys().hasAll(['ticketId', 'userId', 'username', 'score', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'ticketNumber', 'userId', 'username', 'assignedAdminUid', 'assignedAdminEmail', 'score', 'comment', 'createdAtMs', 'createdAt'])
+      && data.ticketId == ratingId && isValidId(ratingId)
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24))
+      && data.userId == request.auth.uid
+      && data.username is string && data.username.size() >= 1 && data.username.size() <= 60
+      && (!('assignedAdminUid' in data) || (data.assignedAdminUid is string && data.assignedAdminUid.size() <= 128))
+      && (!('assignedAdminEmail' in data) || (data.assignedAdminEmail is string && data.assignedAdminEmail.size() <= 120))
+      && data.score is number && data.score >= 1 && data.score <= 5
+      && (!('comment' in data) || (data.comment is string && data.comment.size() <= 500))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt == request.time;
+    }
+
+    function isValidSupportNotification(data) {
+      return data.keys().hasAll(['ticketId', 'userId', 'recipientRole', 'type', 'title', 'body', 'read', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'ticketNumber', 'userId', 'recipientRole', 'type', 'title', 'body', 'read', 'readAtMs', 'createdAtMs', 'createdAt'])
+      && isValidId(data.ticketId)
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24))
+      && isValidId(data.userId)
+      && data.recipientRole in ['user', 'admin']
+      && data.type in ['new_ticket', 'user_message', 'admin_reply', 'status_change', 'assignment']
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 500
+      && data.read is bool
+      && (!('readAtMs' in data) || (data.readAtMs is number && data.readAtMs >= 0 && data.readAtMs <= 9999999999999))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt is timestamp;
+    }
+
+    function isValidSupportStaffDoc(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'active', 'canReply', 'canAssign', 'canCloseTickets', 'canManageFaqs', 'canManageQuickReplies', 'createdAtMs', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'online', 'lastActiveMs', 'canReply', 'canAssign', 'canCloseTickets', 'canManageFaqs', 'canManageQuickReplies', 'addedByEmail', 'createdAtMs', 'createdAt', 'updatedAt'])
+      && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+      && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.role in ['lead_agent', 'support_agent', 'viewer']
+      && data.active is bool
+      && (!('online' in data) || data.online is bool)
+      && (!('lastActiveMs' in data) || (data.lastActiveMs is number && data.lastActiveMs >= 0 && data.lastActiveMs <= 9999999999999))
+      && data.canReply is bool
+      && data.canAssign is bool
+      && data.canCloseTickets is bool
+      && data.canManageFaqs is bool
+      && data.canManageQuickReplies is bool
+      && (!('addedByEmail' in data) || (data.addedByEmail is string && data.addedByEmail.size() <= 120))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSupportAuditLog(data) {
+      return data.keys().hasAll(['action', 'actorUid', 'actorEmail', 'actorRole', 'details', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['ticketId', 'ticketNumber', 'action', 'actorUid', 'actorEmail', 'actorRole', 'details', 'createdAtMs', 'createdAt'])
+      && (!('ticketId' in data) || isValidId(data.ticketId))
+      && (!('ticketNumber' in data) || (data.ticketNumber is string && data.ticketNumber.size() <= 24))
+      && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+      && data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128
+      && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120
+      && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+      && data.details is string && data.details.size() >= 1 && data.details.size() <= 600
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt == request.time;
+    }
+
+    function isValidSupportFaq(data) {
+      return data.keys().hasAll(['question', 'answer', 'category', 'published', 'sortOrder', 'createdAt', 'updatedAt'])
+      && data.keys().hasOnly(['question', 'answer', 'category', 'published', 'sortOrder', 'updatedAtMs', 'createdAt', 'updatedAt'])
+      && data.question is string && data.question.size() >= 3 && data.question.size() <= 200
+      && data.answer is string && data.answer.size() >= 5 && data.answer.size() <= 3000
+      && data.category in ['general', 'ag_coins', 'tournament', 'payment', 'withdrawal', 'account', 'registration', 'bug_report', 'technical', 'app_update', 'cheat_report', 'other']
+      && data.published is bool
+      && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000
+      && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999))
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidSupportPresence(data, presenceId) {
+      return data.keys().hasAll(['id', 'onlineCount', 'anyOnline', 'lastUpdatedMs'])
+      && data.keys().hasOnly(['id', 'onlineCount', 'anyOnline', 'lastUpdatedMs', 'activeAgents'])
+      && data.id == presenceId && presenceId == 'global'
+      && data.onlineCount is number && data.onlineCount >= 0 && data.onlineCount <= 500
+      && data.anyOnline is bool
+      && data.lastUpdatedMs is number && data.lastUpdatedMs >= 0 && data.lastUpdatedMs <= 9999999999999
+      && (!('activeAgents' in data) || (
+        data.activeAgents is list
+        && data.activeAgents.size() <= 20
+        && (
+          data.activeAgents.size() == 0 || (
+            data.activeAgents[0] is map
+            && data.activeAgents[0].keys().hasOnly(['uid', 'name', 'lastSeenMs'])
+            && data.activeAgents[0].uid is string
+          )
+        )
+      ));
     }
 
     function isValidNotification(data) {
       return data.keys().hasAll(['title', 'message', 'category', 'targetType', 'sentByEmail', 'createdAt'])
-      && data.keys().hasOnly(['title', 'message', 'category', 'targetType', 'targetGroup', 'targetUserId', 'scheduledForMs', 'sentByEmail', 'createdAt'])
+      && data.keys().hasOnly([
+        'title', 'message', 'category', 'targetType', 'targetGroup', 'targetUserId',
+        'targetUserIds', 'targetTournamentId', 'priority', 'imageUrl', 'actionLabel',
+        'actionUrl', 'dispatchStatus', 'scheduledForMs', 'sentByEmail', 'createdAt'
+      ])
       && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
       && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
-      && data.category in ['push', 'tournament', 'maintenance', 'reward', 'app_update', 'personal']
-      && data.targetType in ['all', 'group', 'user']
+      && data.category in ['push', 'tournament', 'match_update', 'payment', 'coins', 'reward', 'announcement', 'important', 'maintenance', 'app_update', 'personal']
+      && data.targetType in ['all', 'group', 'user', 'users', 'tournament']
       && (!('targetGroup' in data) || (data.targetGroup in ['active', 'verified', 'participants']))
       && (!('targetUserId' in data) || (data.targetUserId is string && data.targetUserId.size() <= 128))
+      && (!('targetUserIds' in data) || (data.targetUserIds is list && data.targetUserIds.size() <= 500))
+      && (!('targetTournamentId' in data) || (data.targetTournamentId is string && data.targetTournamentId.size() <= 128))
+      && (!('priority' in data) || (data.priority in ['normal', 'urgent']))
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600 && (data.imageUrl == '' || data.imageUrl.matches('^https://.+'))))
+      && (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 40))
+      && (!('actionUrl' in data) || (data.actionUrl is string && data.actionUrl.size() <= 300))
+      && (!('dispatchStatus' in data) || (data.dispatchStatus in ['pending', 'scheduled', 'sent', 'failed']))
       && (!('scheduledForMs' in data) || (data.scheduledForMs is number && data.scheduledForMs >= 0 && data.scheduledForMs <= 9999999999999))
       && data.sentByEmail is string && data.sentByEmail.size() >= 3 && data.sentByEmail.size() <= 120
+      && data.createdAt == request.time;
+    }
+
+    function isValidInboxNotification(data, userId, notifId) {
+      return data.keys().hasAll([
+        'userId', 'notificationId', 'title', 'message', 'category',
+        'read', 'deleted', 'createdAtMs', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'notificationId', 'title', 'message', 'category',
+        'priority', 'imageUrl', 'actionLabel', 'actionUrl', 'tournamentId',
+        'source', 'read', 'readAtMs', 'deleted', 'deletedAtMs',
+        'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && data.userId == userId
+      && data.notificationId is string && data.notificationId == notifId && data.notificationId.size() <= 128
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+      && data.category in ['push', 'tournament', 'match_update', 'payment', 'coins', 'reward', 'announcement', 'important', 'maintenance', 'app_update', 'personal']
+      && (!('priority' in data) || (data.priority in ['normal', 'urgent']))
+      && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 600 && (data.imageUrl == '' || data.imageUrl.matches('^https://.+'))))
+      && (!('actionLabel' in data) || (data.actionLabel is string && data.actionLabel.size() <= 40))
+      && (!('actionUrl' in data) || (data.actionUrl is string && data.actionUrl.size() <= 300))
+      && (!('tournamentId' in data) || (data.tournamentId is string && data.tournamentId.size() <= 128))
+      && (!('source' in data) || (data.source in ['admin', 'smart', 'system']))
+      && data.read is bool
+      && (!('readAtMs' in data) || (data.readAtMs is number && data.readAtMs >= 0 && data.readAtMs <= 9999999999999))
+      && data.deleted is bool
+      && (!('deletedAtMs' in data) || (data.deletedAtMs is number && data.deletedAtMs >= 0 && data.deletedAtMs <= 9999999999999))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999))
+      && data.createdAt is timestamp
+      && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidNotificationState(data, userId, notifId) {
+      return data.keys().hasAll(['userId', 'notificationId', 'read', 'deleted', 'updatedAtMs', 'updatedAt'])
+      && data.keys().hasOnly(['userId', 'notificationId', 'read', 'readAtMs', 'deleted', 'deletedAtMs', 'updatedAtMs', 'updatedAt'])
+      && data.userId is string && data.userId == userId
+      && data.notificationId is string && data.notificationId == notifId && data.notificationId.size() <= 128
+      && data.read is bool
+      && (!('readAtMs' in data) || (data.readAtMs is number && data.readAtMs >= 0 && data.readAtMs <= 9999999999999))
+      && data.deleted is bool
+      && (!('deletedAtMs' in data) || (data.deletedAtMs is number && data.deletedAtMs >= 0 && data.deletedAtMs <= 9999999999999))
+      && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999
+      && data.updatedAt == request.time;
+    }
+
+    function isValidNotificationDeliveryLog(data) {
+      return data.keys().hasAll(['notificationId', 'totalTargets', 'sent', 'failed', 'status', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['notificationId', 'title', 'channel', 'targetType', 'totalTargets', 'sent', 'failed', 'pruned', 'status', 'errorSummary', 'createdAtMs', 'createdAt'])
+      && data.notificationId is string && data.notificationId.size() >= 1 && data.notificationId.size() <= 128
+      && (!('title' in data) || (data.title is string && data.title.size() <= 120))
+      && (!('channel' in data) || (data.channel in ['fcm', 'web_push', 'mixed']))
+      && (!('targetType' in data) || (data.targetType is string && data.targetType.size() <= 32))
+      && data.totalTargets is number && data.totalTargets >= 0 && data.totalTargets <= 100000
+      && data.sent is number && data.sent >= 0 && data.sent <= 100000
+      && data.failed is number && data.failed >= 0 && data.failed <= 100000
+      && (!('pruned' in data) || (data.pruned is number && data.pruned >= 0 && data.pruned <= 100000))
+      && data.status in ['sent', 'partial', 'failed', 'scheduled', 'no_tokens']
+      && (!('errorSummary' in data) || (data.errorSummary is string && data.errorSummary.size() <= 600))
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
       && data.createdAt == request.time;
     }
 
@@ -838,7 +1176,8 @@ service cloud.firestore {
       ])
       && data.keys().hasOnly([
         'tokenHash', 'uid', 'token', 'platform',
-        'active', 'verified', 'participant', 'importanceNotice', 'updatedAtMs', 'updatedAt'
+        'active', 'verified', 'participant', 'importanceNotice',
+        'deviceId', 'appVersion', 'senderId', 'updatedAtMs', 'updatedAt'
       ])
       && data.tokenHash is string && data.tokenHash == tokenId && data.tokenHash.matches('^[a-f0-9]{16,128}$')
       && data.uid is string && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128
@@ -848,6 +1187,9 @@ service cloud.firestore {
       && data.verified is bool
       && data.participant is bool
       && data.importanceNotice is bool
+      && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128))
+      && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 40))
+      && (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 40))
       && data.updatedAtMs is number && data.updatedAtMs >= 0 && data.updatedAtMs <= 9999999999999
       && data.updatedAt == request.time;
     }
@@ -1181,6 +1523,33 @@ service cloud.firestore {
           && isValidRewardLog(incoming(), userId, logId);
         allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(logId);
       }
+
+      match /inboxNotifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(notifId) && isSignedIn()
+          && (isOwner(userId) || isAdmin())
+          && isValidInboxNotification(incoming(), userId, notifId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(notifId) && isSignedIn()
+          && isValidInboxNotification(incoming(), userId, notifId)
+          && incoming().userId == existing().userId
+          && incoming().notificationId == existing().notificationId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAtMs', 'deleted', 'deletedAtMs', 'updatedAtMs', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+      }
+
+      match /notificationStates/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(notifId) && isOwner(userId)
+          && isValidNotificationState(incoming(), userId, notifId);
+        allow delete: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     match /leaderboard/{userId} {
@@ -1420,18 +1789,47 @@ service cloud.firestore {
     }
 
     match /supportTickets/{ticketId} {
-      allow get: if isValidId(ticketId) && (isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
-      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow get: if isValidId(ticketId) && (canManageSupport() || isAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageSupport() || isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
       allow create: if isValidId(ticketId) && isSignedIn() && isValidSupportTicket(incoming())
         && incoming().userId == request.auth.uid
-        && incoming().status == 'pending'
+        && incoming().status in ['open', 'pending']
         && !('replyText' in incoming())
         && !('assignedAdminEmail' in incoming())
+        && !('assignedAdminUid' in incoming())
+        && !('ratingScore' in incoming())
         && incoming().createdAt == request.time;
-      allow update: if isValidId(ticketId) && canManageSupport() && isValidSupportTicket(incoming())
+      allow update: if isValidId(ticketId) && isSignedIn() && isValidSupportTicket(incoming())
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'replyText', 'assignedAdminEmail', 'updatedAt']);
+        && (
+          (
+            canManageSupport()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'priority', 'replyText', 'assignedAdminUid', 'assignedAdminName', 'assignedAdminEmail',
+              'firstResponseAtMs', 'resolvedAtMs', 'lastMessagePreview', 'lastMessageAtMs', 'lastSenderRole',
+              'unreadAdminCount', 'unreadUserCount', 'adminTypingAtMs', 'reopenAllowed', 'reopenedCount', 'updatedAt'
+            ])
+          ) || (
+            existing().userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unreadUserCount', 'unreadAdminCount', 'userTypingAtMs', 'lastMessagePreview', 'lastMessageAtMs',
+              'lastSenderRole', 'status', 'reopenedCount', 'updatedAt'
+            ])
+            && (
+              incoming().status == existing().status ||
+              (existing().status == 'waiting_for_user' && incoming().status == 'open') ||
+              (existing().status in ['resolved', 'closed'] && (!('reopenAllowed' in existing()) || existing().reopenAllowed == true) && incoming().status == 'open')
+            )
+          ) || (
+            existing().userId == request.auth.uid
+            && existing().status in ['resolved', 'closed']
+            && !('ratingScore' in existing())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ratingScore', 'ratingComment', 'ratedAtMs', 'updatedAt'])
+            && incoming().ratingScore >= 1 && incoming().ratingScore <= 5
+            && existsAfter(/databases/$(database)/documents/support_ratings/$(ticketId))
+          )
+        );
       allow delete: if isSuperAdmin() && isValidId(ticketId);
 
       match /internalNotes/{noteId} {
@@ -1441,15 +1839,164 @@ service cloud.firestore {
       }
     }
 
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isSignedIn() && (counterId == 'supportTicketSeq' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(counterId) && counterId == 'supportTicketSeq' && isSignedIn()
+        && isValidCounterDoc(incoming())
+        && incoming().nextNumber == 10002;
+      allow update: if isValidId(counterId) && counterId == 'supportTicketSeq' && isSignedIn()
+        && isValidCounterDoc(incoming())
+        && existing().nextNumber is number
+        && incoming().nextNumber == existing().nextNumber + 1;
+      allow delete: if false;
+    }
+
+    match /support_messages/{messageId} {
+      allow get: if isValidId(messageId) && (canManageSupport() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageSupport() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(messageId) && isSignedIn() && isValidSupportMessage(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/supportTickets/$(incoming().ticketId))
+        && (
+          (
+            canManageSupport()
+            && incoming().userId == get(/databases/$(database)/documents/supportTickets/$(incoming().ticketId)).data.userId
+            && incoming().senderUid == request.auth.uid
+            && incoming().senderRole in ['admin', 'system']
+          ) || (
+            get(/databases/$(database)/documents/supportTickets/$(incoming().ticketId)).data.userId == request.auth.uid
+            && incoming().userId == request.auth.uid
+            && incoming().senderUid == request.auth.uid
+            && incoming().senderRole in ['user', 'system']
+          )
+        );
+      allow update: if isValidId(messageId) && isSignedIn() && isValidSupportMessage(incoming())
+        && incoming().ticketId == existing().ticketId
+        && incoming().userId == existing().userId
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderRole == existing().senderRole
+        && incoming().createdAt == existing().createdAt
+        && (canManageSupport() || existing().userId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'deliveredAtMs', 'readAtMs']);
+      allow delete: if false;
+    }
+
+    match /support_attachments/{attachmentId} {
+      allow get: if isValidId(attachmentId) && (canManageSupport() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageSupport() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(attachmentId) && isSignedIn() && isValidSupportAttachmentDoc(incoming())
+        && exists(/databases/$(database)/documents/supportTickets/$(incoming().ticketId))
+        && (
+          (canManageSupport() && incoming().uploaderRole == 'admin' && incoming().userId == get(/databases/$(database)/documents/supportTickets/$(incoming().ticketId)).data.userId) ||
+          (incoming().uploaderRole == 'user' && incoming().userId == request.auth.uid && get(/databases/$(database)/documents/supportTickets/$(incoming().ticketId)).data.userId == request.auth.uid)
+        );
+      allow update, delete: if false;
+    }
+
+    match /support_admin_assignments/{assignmentId} {
+      allow get, list: if canManageSupport();
+      allow create: if isValidId(assignmentId) && canManageSupport() && isValidSupportAssignment(incoming());
+      allow update, delete: if false;
+    }
+
+    match /support_internal_notes/{noteId} {
+      allow get, list: if canManageSupport();
+      allow create: if isValidId(noteId) && canManageSupport() && isValidInternalNote(incoming(), incoming().ticketId);
+      allow update, delete: if false;
+    }
+
+    match /support_quick_replies/{replyId} {
+      allow get, list: if canManageSupport();
+      allow create: if isValidId(replyId) && canManageSupport() && isValidSupportQuickReply(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(replyId) && canManageSupport() && isValidSupportQuickReply(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(replyId) && canManageSupport();
+    }
+
+    match /support_ratings/{ratingId} {
+      allow get: if isValidId(ratingId) && (canManageSupport() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if canManageSupport() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(ratingId) && isSignedIn() && isValidSupportRating(incoming(), ratingId)
+        && exists(/databases/$(database)/documents/supportTickets/$(ratingId))
+        && get(/databases/$(database)/documents/supportTickets/$(ratingId)).data.userId == request.auth.uid
+        && get(/databases/$(database)/documents/supportTickets/$(ratingId)).data.status in ['resolved', 'closed'];
+      allow update, delete: if false;
+    }
+
+    match /support_notifications/{notifId} {
+      allow get: if isValidId(notifId) && (canManageSupport() || (isSignedIn() && existing().userId == request.auth.uid && existing().recipientRole == 'user'));
+      allow list: if canManageSupport() || (isSignedIn() && resource.data.userId == request.auth.uid && resource.data.recipientRole == 'user');
+      allow create: if isValidId(notifId) && isSignedIn() && isValidSupportNotification(incoming())
+        && incoming().createdAt == request.time
+        && (
+          canManageSupport() ||
+          (incoming().userId == request.auth.uid && incoming().recipientRole == 'admin' && incoming().type in ['new_ticket', 'user_message'])
+        );
+      allow update: if isValidId(notifId) && isSignedIn() && isValidSupportNotification(incoming())
+        && incoming().ticketId == existing().ticketId
+        && incoming().userId == existing().userId
+        && incoming().recipientRole == existing().recipientRole
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAtMs'])
+        && (canManageSupport() || (existing().userId == request.auth.uid && existing().recipientRole == 'user'));
+      allow delete: if isSuperAdmin() && isValidId(notifId);
+    }
+
+    match /support_staff/{staffId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(staffId) && isSuperAdmin() && isValidSupportStaffDoc(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(staffId) && isValidSupportStaffDoc(incoming()) && incoming().createdAt == existing().createdAt && (
+        isSuperAdmin() ||
+        (canManageSupport() && (!('uid' in existing()) || existing().uid == request.auth.uid) && incoming().diff(existing()).affectedKeys().hasOnly(['online', 'lastActiveMs', 'updatedAt']))
+      );
+      allow delete: if isValidId(staffId) && isSuperAdmin();
+    }
+
+    match /support_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && canManageSupport() && isValidSupportAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /support_faqs/{faqId} {
+      allow get: if isValidId(faqId) && (canManageSupport() || (isSignedIn() && existing().published == true));
+      allow list: if canManageSupport() || (isSignedIn() && resource.data.published == true);
+      allow create: if isValidId(faqId) && canManageSupport() && isValidSupportFaq(incoming()) && incoming().createdAt == request.time;
+      allow update: if isValidId(faqId) && canManageSupport() && isValidSupportFaq(incoming()) && incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(faqId) && canManageSupport();
+    }
+
+    match /support_presence/{presenceId} {
+      allow get: if isValidId(presenceId) && (canManageSupport() || (isSignedIn() && presenceId == 'global'));
+      allow list: if canManageSupport();
+      allow create, update: if isValidId(presenceId) && canManageSupport() && isValidSupportPresence(incoming(), presenceId);
+      allow delete: if false;
+    }
+
     match /notifications/{notifId} {
       allow get: if isValidId(notifId) && (
         isAdmin() ||
-        (isSignedIn() && (existing().targetType in ['all', 'group'] || existing().targetUserId == request.auth.uid))
+        (isSignedIn() && (
+          existing().targetType in ['all', 'group', 'tournament'] ||
+          existing().targetUserId == request.auth.uid ||
+          (existing().targetType == 'users' && ('targetUserIds' in existing()) && request.auth.uid in existing().targetUserIds)
+        ))
       );
-      allow list: if isAdmin() || (isSignedIn() && (resource.data.targetType in ['all', 'group'] || resource.data.targetUserId == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && (
+        resource.data.targetType in ['all', 'group', 'tournament'] ||
+        resource.data.targetUserId == request.auth.uid ||
+        (resource.data.targetType == 'users' && ('targetUserIds' in resource.data) && request.auth.uid in resource.data.targetUserIds)
+      ));
       allow create: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications') && isValidNotification(incoming());
       allow update: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications') && isValidNotification(incoming()) && incoming().createdAt == existing().createdAt;
       allow delete: if isValidId(notifId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'support_manager'], 'notifications');
+    }
+
+    match /notificationDeliveryLogs/{logId} {
+      allow get, list: if hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications');
+      allow create: if isValidId(logId) && hasAdminAccess(['owner', 'super_admin', 'admin', 'tournament_manager', 'support_manager'], 'notifications') && isValidNotificationDeliveryLog(incoming());
+      allow update, delete: if false;
     }
 
     match /pushSubscriptions/{subId} {
@@ -1526,6 +2073,110 @@ service cloud.firestore {
           );
         allow delete: if isValidId(userId) && isValidId(viewerId) && (isOwner(userId) || isAdmin());
       }
+    }
+
+    function isValidApkReleasePayload(data, releaseId) {
+      return data.keys().hasAll([
+        'id', 'versionName', 'versionCode', 'downloadUrl', 'fileName',
+        'storageProvider', 'sizeBytes', 'releaseNotes', 'published',
+        'releasedAtMs', 'publishedByEmail', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'id', 'versionName', 'versionCode', 'downloadUrl', 'fileName',
+        'storageProvider', 'storagePath', 'sha256', 'sizeBytes',
+        'releaseNotes', 'published', 'isForceUpdate',
+        'minSupportedVersion', 'minSupportedVersionCode', 'packageName',
+        'releasedAtMs', 'publishedByEmail', 'publishedByUid',
+        'htmlUrl', 'checksumUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.id is string && data.id == releaseId && isValidId(releaseId)
+      && data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 32
+      && data.versionCode is number && data.versionCode >= 1 && data.versionCode <= 999999
+      && data.downloadUrl is string && data.downloadUrl.size() >= 5 && data.downloadUrl.size() <= 600
+      && (data.downloadUrl.matches('^https://.+') || data.downloadUrl.matches('^/api/app/releases/[a-zA-Z0-9_-]+/download\\.apk$'))
+      && data.fileName is string && data.fileName.size() >= 5 && data.fileName.size() <= 140
+      && data.storageProvider in ['github_release', 'server_vault', 'firebase_storage', 'external_https']
+      && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300))
+      && (!('sha256' in data) || (data.sha256 is string && data.sha256.size() <= 128))
+      && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 500000000
+      && data.releaseNotes is string && data.releaseNotes.size() <= 4000
+      && data.published is bool
+      && (!('isForceUpdate' in data) || data.isForceUpdate is bool)
+      && (!('minSupportedVersion' in data) || (data.minSupportedVersion is string && data.minSupportedVersion.size() <= 32))
+      && (!('minSupportedVersionCode' in data) || (data.minSupportedVersionCode is number && data.minSupportedVersionCode >= 1 && data.minSupportedVersionCode <= 999999))
+      && (!('packageName' in data) || (data.packageName is string && data.packageName.size() <= 120))
+      && data.releasedAtMs is number && data.releasedAtMs >= 0 && data.releasedAtMs <= 9999999999999
+      && data.publishedByEmail is string && data.publishedByEmail.size() >= 3 && data.publishedByEmail.size() <= 120
+      && (!('publishedByUid' in data) || (data.publishedByUid is string && data.publishedByUid.size() <= 128))
+      && (!('htmlUrl' in data) || (data.htmlUrl is string && data.htmlUrl.size() <= 600))
+      && (!('checksumUrl' in data) || (data.checksumUrl is string && data.checksumUrl.size() <= 600))
+      && data.createdAt is timestamp
+      && data.updatedAt == request.time;
+    }
+
+    function isValidApkVersionCodeClaim(data, codeId) {
+      return data.keys().hasAll(['versionCode', 'versionName', 'releaseId', 'createdAt'])
+      && data.keys().hasOnly(['versionCode', 'versionName', 'releaseId', 'createdAt'])
+      && codeId.matches('^vc_[0-9]{1,6}$')
+      && data.versionCode is number && data.versionCode >= 1 && data.versionCode <= 999999
+      && data.versionName is string && data.versionName.size() >= 1 && data.versionName.size() <= 32
+      && data.releaseId is string && isValidId(data.releaseId)
+      && data.createdAt == request.time;
+    }
+
+    match /apkReleases/{releaseId} {
+      allow get: if isValidId(releaseId) && (existing().published == true || canManageSettings());
+      allow list: if canManageSettings() || resource.data.published == true;
+      allow create: if isValidId(releaseId) && canManageSettings()
+        && isValidApkReleasePayload(incoming(), releaseId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(releaseId) && canManageSettings()
+        && isValidApkReleasePayload(incoming(), releaseId)
+        && incoming().id == existing().id
+        && incoming().versionName == existing().versionName
+        && incoming().versionCode == existing().versionCode
+        && incoming().downloadUrl == existing().downloadUrl
+        && incoming().fileName == existing().fileName
+        && incoming().storageProvider == existing().storageProvider
+        && incoming().releasedAtMs == existing().releasedAtMs
+        && incoming().publishedByEmail == existing().publishedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'published', 'releaseNotes', 'isForceUpdate',
+          'minSupportedVersion', 'minSupportedVersionCode', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /apkVersionCodes/{codeId} {
+      allow get: if isValidId(codeId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(codeId) && canManageSettings()
+        && isValidApkVersionCodeClaim(incoming(), codeId)
+        && existsAfter(/databases/$(database)/documents/apkReleases/$(incoming().releaseId));
+      allow update, delete: if false;
+    }
+
+    function isValidAdMobEvent(data) {
+      return data.keys().hasAll(['userId', 'eventType', 'format', 'coins', 'createdAtMs', 'createdAt'])
+      && data.keys().hasOnly(['userId', 'eventType', 'format', 'placement', 'coins', 'errorCode', 'errorMessage', 'isNoFill', 'createdAtMs', 'createdAt'])
+      && data.userId is string && data.userId == request.auth.uid
+      && data.eventType in ['impression', 'click', 'loaded', 'failed', 'rewarded']
+      && data.format in ['banner', 'interstitial', 'rewarded', 'rewarded_interstitial', 'native', 'app_promo', 'app_open']
+      && (!('placement' in data) || (data.placement is string && data.placement.size() <= 64))
+      && (!('errorCode' in data) || (data.errorCode is number && data.errorCode >= -1000 && data.errorCode <= 100000))
+      && (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 200))
+      && (!('isNoFill' in data) || data.isNoFill is bool)
+      && data.coins is number && data.coins >= 0 && data.coins <= 500
+      && data.createdAtMs is number && data.createdAtMs >= 0 && data.createdAtMs <= 9999999999999
+      && data.createdAt == request.time;
+    }
+
+    match /admobEvents/{eventId} {
+      allow get: if isValidId(eventId) && hasAdminAccess(['owner', 'super_admin', 'admin'], 'admob');
+      allow list: if hasAdminAccess(['owner', 'super_admin', 'admin'], 'admob');
+      allow create: if isValidId(eventId) && isSignedIn() && isValidAdMobEvent(incoming());
+      allow update, delete: if false;
     }
   }
 }

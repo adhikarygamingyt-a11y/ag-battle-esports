@@ -15,12 +15,14 @@ import {
 import {
   collection,
   doc,
+  DocumentData,
   getDoc,
   getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
   query,
+  QueryDocumentSnapshot,
   where,
 } from 'firebase/firestore';
 import {
@@ -49,6 +51,7 @@ import { AuthPortal } from '../components/AuthPortal';
 import { BrandHeader } from '../components/BrandHeader';
 import { FloatingCameraPreviewBar } from '../components/CameraConsentModal';
 import { EarnSubView, EarnViews } from '../components/EarnViews';
+import { ForceUpdateOverlay } from '../components/ForceUpdateOverlay';
 import { usePlayerCameraSharing } from '../hooks/usePlayerCameraSharing';
 import {
   HeadsUpKind,
@@ -60,6 +63,7 @@ import { MatchBrowser, MatchFilterTab } from '../components/MatchBrowser';
 import { ActivityFeedItem, NotificationActivitySheet } from '../components/NotificationActivitySheet';
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
 import { ToastBar } from '../components/ToastBar';
+import { WatchJoinAdModal } from '../components/WatchJoinAdModal';
 import {
   app,
   auth,
@@ -101,8 +105,13 @@ import {
   updateOnlinePresence,
 } from '../services/agBattleService';
 import {
+  clearInboxHistory,
+  deleteInboxNotification,
   deliverLocalOsNotification,
   ensureDevicePushSubscribed,
+  extractTicketIdFromPushInput,
+  fetchInboxNotificationsPage,
+  fetchUserNotificationStates,
   getDefaultPushDestinationUrl,
   getNotificationPermission,
   getNotificationPermissionAsync,
@@ -114,6 +123,8 @@ import {
   isPushSupported,
   loadReadNotificationIds,
   loadStoredActivityAlerts,
+  markAllInboxNotificationsRead,
+  markInboxNotificationRead,
   markNotificationBaselineInitialized,
   markNotificationDelivered,
   markPushPromptDismissed,
@@ -131,6 +142,7 @@ import {
   AnnouncementItem,
   AppNotification,
   CoinTransaction,
+  InboxNotificationItem,
   LeaderboardEntry,
   ModeBanner,
   PaymentRequest,
@@ -149,9 +161,15 @@ import {
 } from '../types/ag';
 import {
   ensureAdMobReady,
+  notifyNaturalScreenTransition,
+  recordSmartAdUserActivity,
+  setSmartAutoAdAppActive,
+  showAppOpenIfEligible,
   showInterstitialIfEligible,
+  tickSmartAutoAdTimer,
 } from '../utils/admobBridge';
 import { ApkNavigateDetail, initApkConnectorBridge } from '../utils/apkConnector';
+import { ApkUpdateEvaluation, checkForApkUpdate } from '../utils/appUpdateBridge';
 import {
   clearPendingCapacitorAuth,
   initCapacitorNativeBridge,
@@ -253,13 +271,21 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const handledInitialDestRef = useRef(false);
   const [activitySheetOpen, setActivitySheetOpen] = useState(false);
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
+  const [deletedNotifIds, setDeletedNotifIds] = useState<Set<string>>(() => new Set());
+  const [inboxItems, setInboxItems] = useState<InboxNotificationItem[]>([]);
+  const [inboxCursor, setInboxCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [inboxHasMore, setInboxHasMore] = useState(false);
+  const [inboxLoadingMore, setInboxLoadingMore] = useState(false);
   const [liveActivityAlerts, setLiveActivityAlerts] = useState<StoredActivityAlert[]>([]);
   const [myCoinTxs, setMyCoinTxs] = useState<CoinTransaction[]>([]);
   const [notifClockMs, setNotifClockMs] = useState(() => Date.now());
 
   const paymentsStatusRef = useRef<Map<string, string> | null>(null);
   const withdrawalsStatusRef = useRef<Map<string, string> | null>(null);
-  const ticketsStateRef = useRef<Map<string, { status: string; replyText: string }> | null>(null);
+  const ticketsStateRef = useRef<Map<
+    string,
+    { status: string; replyText: string; lastMessageAtMs: number }
+  > | null>(null);
   const announcementsIdsRef = useRef<Set<string> | null>(null);
   const coinTxIdsRef = useRef<Set<string> | null>(null);
   const credsSnapshotRef = useRef<Record<string, string>>({});
@@ -270,6 +296,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [bottomTab, setBottomTab] = useState<BottomTab>('home');
   const [earnSubView, setEarnSubView] = useState<EarnSubView>('hub');
   const [accountSubView, setAccountSubView] = useState<AccountSubView>('menu');
+  const [initialSupportTicketId, setInitialSupportTicketId] = useState<string>('');
   const [matchView, setMatchView] = useState<{
     open: boolean;
     mode: string;
@@ -294,8 +321,10 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   // Modals
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
-  // Slot picker modal state
+  // Slot picker & Watch & Join modal state
   const [slotModalTournament, setSlotModalTournament] = useState<Tournament | null>(null);
+  const [watchJoinModalTournament, setWatchJoinModalTournament] = useState<Tournament | null>(null);
+  const [joinViaAdVerified, setJoinViaAdVerified] = useState<boolean>(false);
   const [takenSlots, setTakenSlots] = useState<TournamentSlot[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [joiningSlot, setJoiningSlot] = useState(false);
@@ -305,6 +334,10 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [resetNewPass, setResetNewPass] = useState('');
   const [resetConfPass, setResetConfPass] = useState('');
   const [busyResetPass, setBusyResetPass] = useState(false);
+
+  // Native Android APK Auto-Update & Force Update state
+  const [apkUpdateEval, setApkUpdateEval] = useState<ApkUpdateEvaluation | null>(null);
+  const [dismissedOptionalVersionCode, setDismissedOptionalVersionCode] = useState<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     let cleanMsg = msg;
@@ -372,6 +405,45 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       unsub();
     };
   }, []);
+
+  const pubSetRef = useRef(pubSet);
+  pubSetRef.current = pubSet;
+
+  const refreshNativeApkUpdateStatus = useCallback(async (bypassCache = false) => {
+    if (!isCapacitorNative()) return;
+    try {
+      const evaluation = await checkForApkUpdate(pubSetRef.current, bypassCache);
+      setApkUpdateEval(evaluation);
+    } catch {
+      // Non-blocking when offline
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isCapacitorNative()) return undefined;
+    let cancelled = false;
+    void checkForApkUpdate(pubSet, false)
+      .then((evaluation) => {
+        if (!cancelled) setApkUpdateEval(evaluation);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    pubSet.appVersion,
+    pubSet.latestVersionCode,
+    pubSet.minSupportedVersion,
+    pubSet.minSupportedVersionCode,
+    pubSet.apkDownloadUrl,
+    pubSet.forceUpdate,
+    pubSet.updateAvailable,
+    pubSet.releaseNotes,
+    pubSet.releaseDate,
+    pubSet.updateTitle,
+    pubSet.updateDescription,
+    pubSet.apkGithubRepo,
+  ]);
 
   const syncSignedInUser = useCallback(
     async (user: User, explicitLoginEventId?: string) => {
@@ -1218,30 +1290,51 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     setMatchView({ open: false, mode: 'All', title: 'ALL MATCHES', tab: 'upcoming' });
   };
 
-  const openSlotPicker = (t: Tournament) => {
-    if (!profile) return;
+  const canOpenJoinSlotPicker = (t: Tournament): boolean => {
+    if (!profile) return false;
     if (profile.accountStatus === 'restricted') {
-      return showToast('Your account is temporarily restricted from joining tournaments.');
+      showToast('Your account is temporarily restricted from joining tournaments.');
+      return false;
     }
-    if (t.status !== 'open') return showToast('Registration is closed');
+    if (t.status !== 'open') {
+      showToast('Registration is closed');
+      return false;
+    }
     if (!/^\d{6,14}$/.test(profile.ffuid)) {
       showToast('Add your 6-14 digit Free Fire UID in My Profile first');
       setMatchView((v) => ({ ...v, open: false }));
       setBottomTab('account');
       setAccountSubView('edit_profile');
-      return;
+      return false;
     }
-    if (myRegistrations[t.id]) return showToast('Already registered');
-    if (t.filledSlots >= t.slots) return showToast('Match full');
+    if (myRegistrations[t.id]) {
+      showToast('Already registered');
+      return false;
+    }
+    if (t.filledSlots >= t.slots) {
+      showToast('Match full');
+      return false;
+    }
     if (profile.coins < t.fee) {
       showToast('Not enough coins. Add coins in Wallet');
       setMatchView((v) => ({ ...v, open: false }));
       setBottomTab('account');
       setAccountSubView('wallet');
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const openSlotPicker = (t: Tournament, viaAdVerified = false) => {
+    if (!canOpenJoinSlotPicker(t)) return;
+    setJoinViaAdVerified(viaAdVerified);
     setSelectedSlot(0);
     setSlotModalTournament(t);
+  };
+
+  const openWatchJoinFlow = (t: Tournament) => {
+    if (!canOpenJoinSlotPicker(t)) return;
+    setWatchJoinModalTournament(t);
   };
 
   const handleConfirmJoin = async () => {
@@ -1251,6 +1344,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       await joinTournamentSlot(profile, slotModalTournament, selectedSlot);
       showToast(`Registered in slot ${selectedSlot}`);
       setSlotModalTournament(null);
+      setJoinViaAdVerified(false);
       setSelectedSlot(0);
       await refreshMyRegistrations();
     } catch (err) {
@@ -1307,13 +1401,15 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         saveReadNotificationIds(uid, next);
         return next;
       });
+      void markInboxNotificationRead(uid, id);
     },
     [profile?.uid]
   );
 
   const navigateToPushDestination = useCallback(
-    (input?: { url?: string; destination?: string; category?: string }) => {
+    (input?: { url?: string; destination?: string; category?: string; ticketId?: string }) => {
       const dest = resolvePushDestination(input);
+      const ticketId = extractTicketIdFromPushInput(input);
       if (dest === 'contests') {
         setMatchView({
           open: true,
@@ -1329,7 +1425,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       } else if (dest === 'support') {
         setMatchView((v) => ({ ...v, open: false }));
         setBottomTab('account');
+        if (ticketId) {
+          setInitialSupportTicketId(ticketId);
+        }
         setAccountSubView('support');
+      } else if (dest === 'update') {
+        setMatchView((v) => ({ ...v, open: false }));
+        setBottomTab('account');
+        setAccountSubView('announcements');
       } else {
         setMatchView((v) => ({ ...v, open: false }));
         setBottomTab('account');
@@ -1374,7 +1477,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         body: string;
         senderLabel: string;
         kind: HeadsUpKind;
-        destination: 'contests' | 'wallet' | 'support' | 'announcements';
+        destination: 'contests' | 'wallet' | 'support' | 'announcements' | 'update';
         url?: string;
         category?: string;
         timestampMs?: number;
@@ -1419,21 +1522,87 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
     if (!uid) {
       setReadNotifIds(new Set());
+      setDeletedNotifIds(new Set());
+      setInboxItems([]);
+      setInboxCursor(null);
+      setInboxHasMore(false);
       setLiveActivityAlerts([]);
       setMyCoinTxs([]);
       setActivitySheetOpen(false);
       return undefined;
     }
 
-    setReadNotifIds(loadReadNotificationIds(uid));
+    const localReads = loadReadNotificationIds(uid);
+    setReadNotifIds(localReads);
     setLiveActivityAlerts(loadStoredActivityAlerts(uid));
     setNotifClockMs(Date.now());
+
+    // Hydrate cross-device Firestore inbox & notification states
+    let cancelled = false;
+    void fetchUserNotificationStates(uid).then((statesMap) => {
+      if (cancelled) return;
+      const readFromServer: string[] = [];
+      const deletedFromServer = new Set<string>();
+      Object.entries(statesMap).forEach(([id, st]) => {
+        if (st?.read) readFromServer.push(id);
+        if (st?.deleted) deletedFromServer.add(id);
+      });
+      if (readFromServer.length > 0) {
+        setReadNotifIds((prev) => {
+          const next = new Set(prev);
+          readFromServer.forEach((id) => next.add(id));
+          saveReadNotificationIds(uid, next);
+          return next;
+        });
+      }
+      if (deletedFromServer.size > 0) {
+        setDeletedNotifIds(deletedFromServer);
+      }
+    });
+
+    void fetchInboxNotificationsPage(uid, 25).then((page) => {
+      if (cancelled) return;
+      setInboxItems(page.items);
+      setInboxCursor(page.lastDoc);
+      setInboxHasMore(page.hasMore);
+    });
+
+    const unsubInbox = onSnapshot(
+      query(
+        collection(db, 'users', uid, 'inboxNotifications'),
+        orderBy('createdAtMs', 'desc'),
+        limit(25)
+      ),
+      (snap) => {
+        const liveRows: InboxNotificationItem[] = snap.docs.map((d) => ({
+          ...(d.data() as Omit<InboxNotificationItem, 'id'>),
+          id: d.id,
+        }));
+        setInboxItems((prev) => {
+          const map = new Map<string, InboxNotificationItem>();
+          liveRows.forEach((item) => map.set(item.id, item));
+          prev.forEach((item) => {
+            if (!map.has(item.id)) map.set(item.id, item);
+          });
+          return Array.from(map.values()).sort(
+            (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+          );
+        });
+      },
+      () => {
+        // Ignore transient permission errors
+      }
+    );
 
     const clockId = window.setInterval(() => {
       setNotifClockMs(Date.now());
     }, 15_000);
 
-    return () => window.clearInterval(clockId);
+    return () => {
+      cancelled = true;
+      unsubInbox();
+      window.clearInterval(clockId);
+    };
   }, [profile?.uid]);
 
   // Sync per-user prompt dismissal and handle notification launch query param (?dest=...)
@@ -1445,9 +1614,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     try {
       const params = new URLSearchParams(window.location.search);
       const dest = params.get('dest');
-      if (dest) {
-        navigateToPushDestination({ destination: dest });
+      const ticketId = params.get('ticketId') || undefined;
+      if (dest || ticketId) {
+        navigateToPushDestination({ destination: dest || (ticketId ? 'support' : undefined), ticketId });
         params.delete('dest');
+        params.delete('ticketId');
         const nextSearch = params.toString();
         window.history.replaceState(
           {},
@@ -1637,8 +1808,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
           const matchTitle =
             tournamentsRef.current.find((t) => t.id === tid)?.title || 'Joined Tournament';
-          const title = `Room ID & Password Ready · ${matchTitle}`;
-          const body = `Room ID: ${data.room}${data.rpass ? ` · Pass: ${data.rpass}` : ''}`;
+          const title = `Room ID & Password Live · ${matchTitle}`;
+          // SECURITY: Never expose plaintext custom room password in notification previews or OS tray
+          const body = `Room credentials for ${matchTitle} are live. Open My Contests inside AG BATTLE to view & join.`;
 
           recordActivityAlert({
             id: alertId,
@@ -1811,37 +1983,56 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     navigateToPushDestination,
   ]);
 
-  // Live activity diffing: Support ticket replies & resolutions
+  // Live activity diffing: Support ticket replies, live chat messages & status updates
   useEffect(() => {
     if (!profile?.uid) return;
     if (ticketsStateRef.current === null) {
-      const initMap = new Map<string, { status: string; replyText: string }>();
+      const initMap = new Map<
+        string,
+        { status: string; replyText: string; lastMessageAtMs: number }
+      >();
       mySupportTickets.forEach((t) =>
-        initMap.set(t.id, { status: t.status, replyText: (t.replyText || '').trim() })
+        initMap.set(t.id, {
+          status: t.status,
+          replyText: (t.lastMessagePreview || t.replyText || '').trim(),
+          lastMessageAtMs: Number(t.lastMessageAtMs || 0),
+        })
       );
       ticketsStateRef.current = initMap;
       return;
     }
 
     const prevMap = ticketsStateRef.current;
-    const nextMap = new Map<string, { status: string; replyText: string }>();
+    const nextMap = new Map<
+      string,
+      { status: string; replyText: string; lastMessageAtMs: number }
+    >();
     const appName = pubSet.appName || 'AG BATTLE';
 
     mySupportTickets.forEach((t) => {
-      const nextReply = (t.replyText || '').trim();
-      nextMap.set(t.id, { status: t.status, replyText: nextReply });
+      const nextReply = (t.lastMessagePreview || t.replyText || '').trim();
+      const nextMsgAt = Number(t.lastMessageAtMs || 0);
+      nextMap.set(t.id, {
+        status: t.status,
+        replyText: nextReply,
+        lastMessageAtMs: nextMsgAt,
+      });
       const prev = prevMap.get(t.id);
       if (!prev) return;
 
-      const replyUpdated = Boolean(nextReply) && nextReply !== prev.replyText;
-      const statusChanged = prev.status === 'pending' && t.status !== 'pending';
+      const replyUpdated =
+        t.lastSenderRole !== 'user' &&
+        ((nextMsgAt > prev.lastMessageAtMs && nextMsgAt > 0) ||
+          (Boolean(nextReply) && nextReply !== prev.replyText));
+      const statusChanged = prev.status !== t.status;
       if (!replyUpdated && !statusChanged) return;
 
-      const alertId = `ticket_${t.id}_${t.status}_${nextReply.length}`;
+      const alertId = `ticket_${t.id}_${t.status}_${nextMsgAt}_${nextReply.length}`;
+      const deepUrl = `/?dest=support&ticketId=${encodeURIComponent(t.id)}`;
       if (!hasDeliveredNotification(profile.uid, alertId)) {
         markNotificationDelivered(profile.uid, alertId);
-        const title = `Support Reply · ${t.subject}`;
-        const body = nextReply || `Your ticket was marked ${t.status}.`;
+        const title = `Support Reply · ${t.ticketNumber || t.subject}`;
+        const body = nextReply || `Your ticket status changed to ${t.status.replace(/_/g, ' ')}.`;
         recordActivityAlert({
           id: alertId,
           title,
@@ -1849,15 +2040,15 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           senderLabel: `${appName} · Support`,
           kind: 'support',
           destination: 'support',
-          url: '/?dest=support',
+          url: deepUrl,
         });
         void deliverLocalOsNotification({
           title,
           body,
           icon: pubSet.logoUrl || DEFAULT_LOGO_URL,
           tag: alertId,
-          data: { url: '/?dest=support' },
-          onTap: () => navigateToPushDestination({ destination: 'support' }),
+          data: { url: deepUrl, destination: 'support', ticketId: t.id },
+          onTap: () => navigateToPushDestination({ destination: 'support', ticketId: t.id }),
         });
       }
     });
@@ -2165,8 +2356,97 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         }
         return false;
       },
+      onAppResume: () => {
+        void refreshNativeApkUpdateStatus(true);
+      },
     });
-  }, [pubSet.appName, recordActivityAlert, navigateToPushDestination]);
+  }, [pubSet.appName, recordActivityAlert, navigateToPushDestination, refreshNativeApkUpdateStatus]);
+
+  const smartAdPubSetRef = useRef(pubSet);
+  smartAdPubSetRef.current = pubSet;
+  const smartAdSuppressRef = useRef(true);
+  smartAdSuppressRef.current =
+    !fbUser ||
+    !profile ||
+    Boolean(pubSet.maintenance) ||
+    Boolean(
+      apkUpdateEval &&
+        (apkUpdateEval.mode === 'force_update' ||
+          (apkUpdateEval.mode === 'optional_update' &&
+            dismissedOptionalVersionCode !== apkUpdateEval.release.versionCode))
+    ) ||
+    cameraControl.streaming ||
+    cameraControl.recordingStatus === 'Recording' ||
+    Boolean(slotModalTournament) ||
+    Boolean(watchJoinModalTournament) ||
+    rulesModalOpen ||
+    activitySheetOpen ||
+    (matchView.open && matchView.tab === 'ongoing') ||
+    (bottomTab === 'account' &&
+      (accountSubView === 'wallet' ||
+        accountSubView === 'withdrawal' ||
+        accountSubView === 'support' ||
+        accountSubView === 'edit_profile' ||
+        accountSubView === 'announcements'));
+
+  // Smart Automatic Ad Timer: counts active foreground usage, pauses on background/idle
+  useEffect(() => {
+    if (!fbUser || !profile?.uid) return undefined;
+    setSmartAutoAdAppActive(typeof document === 'undefined' ? true : !document.hidden);
+
+    const markActivity = () => recordSmartAdUserActivity();
+    const handleVisibility = () => {
+      const visible = !document.hidden;
+      setSmartAutoAdAppActive(visible);
+      if (visible) {
+        void showAppOpenIfEligible(smartAdPubSetRef.current, smartAdSuppressRef.current);
+      }
+    };
+    const handleBlur = () => setSmartAutoAdAppActive(false);
+    const handleFocus = () => setSmartAutoAdAppActive(true);
+
+    const startupAppOpenTimer = window.setTimeout(() => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        void showAppOpenIfEligible(smartAdPubSetRef.current, smartAdSuppressRef.current);
+      }
+    }, 1500);
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', handleBlur);
+      window.addEventListener('pagehide', handleBlur);
+      window.addEventListener('focus', handleFocus);
+      window.addEventListener('pointerdown', markActivity, { passive: true });
+      window.addEventListener('keydown', markActivity, { passive: true });
+      window.addEventListener('touchstart', markActivity, { passive: true });
+      window.addEventListener('scroll', markActivity, { passive: true });
+    }
+
+    const timerId = window.setInterval(() => {
+      tickSmartAutoAdTimer(smartAdPubSetRef.current, {
+        suppressAds: smartAdSuppressRef.current,
+      });
+    }, 1_000);
+
+    return () => {
+      window.clearInterval(timerId);
+      window.clearTimeout(startupAppOpenTimer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', handleBlur);
+        window.removeEventListener('pagehide', handleBlur);
+        window.removeEventListener('focus', handleFocus);
+        window.removeEventListener('pointerdown', markActivity);
+        window.removeEventListener('keydown', markActivity);
+        window.removeEventListener('touchstart', markActivity);
+        window.removeEventListener('scroll', markActivity);
+      }
+    };
+  }, [fbUser, profile?.uid]);
 
   // Initialize Google AdMob + UMP Consent SDK & sync Capacitor FCM token when signed in on Android APK
   useEffect(() => {
@@ -2283,13 +2563,51 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     const appName = pubSet.appName || 'AG BATTLE';
 
     const pushItem = (item: ActivityFeedItem) => {
-      if (seen.has(item.id)) return;
+      if (deletedNotifIds.has(item.id) || seen.has(item.id)) return;
       seen.add(item.id);
       items.push(item);
     };
 
-    liveActivityAlerts.forEach((a) => pushItem(a));
+    // Priority 1: Persistent per-user Firestore inbox items
+    inboxItems.forEach((docItem) => {
+      const cat = String(docItem.category || 'push');
+      const kind: HeadsUpKind =
+        cat === 'tournament'
+          ? 'tournament'
+          : cat === 'match_update' || cat === 'room'
+          ? 'room'
+          : cat === 'payment' || cat === 'wallet' || cat === 'withdrawal'
+          ? 'wallet'
+          : cat === 'ag_coins' || cat === 'reward'
+          ? 'reward'
+          : cat === 'support'
+          ? 'support'
+          : cat === 'maintenance' || cat === 'app_update' || cat === 'announcement'
+          ? 'announcement'
+          : 'push';
+      const destUrl = docItem.actionUrl || getDefaultPushDestinationUrl(docItem.category);
+      pushItem({
+        id: docItem.id,
+        title: docItem.title,
+        body: docItem.message,
+        senderLabel: `${appName} · ${cat.replace(/_/g, ' ').toUpperCase()}`,
+        timestampMs: docItem.createdAtMs || 0,
+        kind,
+        destination: resolvePushDestination({ url: destUrl, category: cat }),
+        category: cat,
+        url: destUrl,
+        priority: docItem.priority === 'urgent' ? 'urgent' : 'normal',
+        imageUrl: docItem.imageUrl,
+        actionLabel: docItem.actionLabel,
+        actionUrl: docItem.actionUrl,
+        source: 'inbox',
+      });
+    });
 
+    // Priority 2: Live in-app listener alerts
+    liveActivityAlerts.forEach((a) => pushItem({ ...a, source: 'live' }));
+
+    // Priority 3: Broadcast notifications
     mergedNotifications
       .filter((n) => isNotificationRelevantToUser(n, profile, hasAnyRegistration, notifClockMs))
       .forEach((n) => {
@@ -2297,21 +2615,31 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         const kind: HeadsUpKind =
           n.category === 'tournament'
             ? 'tournament'
-            : n.category === 'reward'
+            : n.category === 'match_update'
+            ? 'room'
+            : n.category === 'payment'
+            ? 'wallet'
+            : n.category === 'coins' || n.category === 'reward'
             ? 'reward'
-            : n.category === 'maintenance' || n.category === 'app_update'
+            : n.category === 'maintenance' || n.category === 'app_update' || n.category === 'announcement' || n.category === 'important'
             ? 'announcement'
             : 'push';
+        const destUrl = n.actionUrl || getDefaultPushDestinationUrl(n.category);
         pushItem({
           id: n.id,
           title: n.title,
           body: n.message,
-          senderLabel: `${appName} · ${n.category.toUpperCase()}`,
+          senderLabel: `${appName} · ${n.category.replace(/_/g, ' ').toUpperCase()}`,
           timestampMs: ts,
           kind,
-          destination: resolvePushDestination({ category: n.category }),
+          destination: resolvePushDestination({ url: destUrl, category: n.category }),
           category: n.category,
-          url: getDefaultPushDestinationUrl(n.category),
+          url: destUrl,
+          priority: n.priority === 'urgent' ? 'urgent' : 'normal',
+          imageUrl: n.imageUrl,
+          actionLabel: n.actionLabel,
+          actionUrl: n.actionUrl,
+          source: 'broadcast',
         });
       });
 
@@ -2323,7 +2651,9 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         senderLabel: `${appName} · Announcement`,
         timestampMs: ann.updatedAt?.toMillis() || ann.createdAt?.toMillis() || 0,
         kind: 'announcement',
+        category: 'announcement',
         destination: 'announcements',
+        source: 'broadcast',
       });
     });
 
@@ -2335,13 +2665,17 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         senderLabel: `${appName} · Notice`,
         timestampMs: 0,
         kind: 'announcement',
+        category: 'announcement',
         destination: 'announcements',
+        source: 'broadcast',
       });
     }
 
     return items.sort((a, b) => b.timestampMs - a.timestampMs);
   }, [
     profile,
+    deletedNotifIds,
+    inboxItems,
     liveActivityAlerts,
     mergedNotifications,
     hasAnyRegistration,
@@ -2359,13 +2693,80 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const markAllFeedRead = useCallback(() => {
     const uid = profile?.uid;
     if (!uid) return;
+    const entries = activityFeedItems.map((item) => ({
+      id: item.id,
+      isInboxDoc: item.source === 'inbox',
+    }));
     setReadNotifIds((prev) => {
       const next = new Set(prev);
-      activityFeedItems.forEach((item) => next.add(item.id));
+      entries.forEach((entry) => next.add(entry.id));
       saveReadNotificationIds(uid, next);
       return next;
     });
+    void markAllInboxNotificationsRead(uid, entries);
   }, [profile?.uid, activityFeedItems]);
+
+  const handleDeleteFeedItem = useCallback(
+    (item: ActivityFeedItem) => {
+      const uid = profile?.uid;
+      if (!uid) return;
+      setDeletedNotifIds((prev) => {
+        const next = new Set(prev);
+        next.add(item.id);
+        return next;
+      });
+      setInboxItems((prev) => prev.filter((row) => row.id !== item.id));
+      setLiveActivityAlerts((prev) => {
+        const next = prev.filter((row) => row.id !== item.id);
+        saveStoredActivityAlerts(uid, next);
+        return next;
+      });
+      void deleteInboxNotification(uid, item.id, item.source === 'inbox');
+    },
+    [profile?.uid]
+  );
+
+  const handleClearFeedHistory = useCallback(() => {
+    const uid = profile?.uid;
+    if (!uid) return;
+    const entries = activityFeedItems.map((item) => ({
+      id: item.id,
+      isInboxDoc: item.source === 'inbox',
+    }));
+    setDeletedNotifIds((prev) => {
+      const next = new Set(prev);
+      entries.forEach((entry) => next.add(entry.id));
+      return next;
+    });
+    setInboxItems([]);
+    setInboxHasMore(false);
+    setInboxCursor(null);
+    setLiveActivityAlerts([]);
+    saveStoredActivityAlerts(uid, []);
+    void clearInboxHistory(uid, entries);
+    showToast('Notification history cleared');
+  }, [profile?.uid, activityFeedItems]);
+
+  const handleLoadMoreInbox = useCallback(async () => {
+    const uid = profile?.uid;
+    if (!uid || !inboxCursor || inboxLoadingMore) return;
+    setInboxLoadingMore(true);
+    try {
+      const page = await fetchInboxNotificationsPage(uid, 25, inboxCursor);
+      setInboxItems((prev) => {
+        const map = new Map<string, InboxNotificationItem>();
+        prev.forEach((row) => map.set(row.id, row));
+        page.items.forEach((row) => map.set(row.id, row));
+        return Array.from(map.values()).sort(
+          (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
+        );
+      });
+      setInboxCursor(page.lastDoc);
+      setInboxHasMore(page.hasMore);
+    } finally {
+      setInboxLoadingMore(false);
+    }
+  }, [profile?.uid, inboxCursor, inboxLoadingMore]);
 
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
@@ -2421,6 +2822,32 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               showToast('Unable to refresh status right now.');
             }
           }}
+        />
+        <ToastBar message={toastMsg} />
+      </>
+    );
+  }
+
+  // Native Android APK Force / Optional Update Gate
+  const showApkUpdateModal = Boolean(
+    apkUpdateEval &&
+      (apkUpdateEval.mode === 'force_update' ||
+        (apkUpdateEval.mode === 'optional_update' &&
+          dismissedOptionalVersionCode !== apkUpdateEval.release.versionCode))
+  );
+
+  if (showApkUpdateModal && apkUpdateEval) {
+    return (
+      <>
+        <ForceUpdateOverlay
+          evaluation={apkUpdateEval}
+          logoUrl={pubSet.logoUrl}
+          onDismissOptional={
+            apkUpdateEval.mode === 'optional_update'
+              ? () => setDismissedOptionalVersionCode(apkUpdateEval.release.versionCode)
+              : undefined
+          }
+          onRecheckInstalledVersion={() => void refreshNativeApkUpdateStatus(true)}
         />
         <ToastBar message={toastMsg} />
       </>
@@ -2697,9 +3124,16 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     cameraControl.streaming ||
     cameraControl.recordingStatus === 'Recording' ||
     Boolean(slotModalTournament) ||
+    Boolean(watchJoinModalTournament) ||
     rulesModalOpen ||
     activitySheetOpen ||
-    (matchView.open && matchView.tab === 'ongoing');
+    (matchView.open && matchView.tab === 'ongoing') ||
+    (effectiveBottomTab === 'account' &&
+      (accountSubView === 'wallet' ||
+        accountSubView === 'withdrawal' ||
+        accountSubView === 'support' ||
+        accountSubView === 'edit_profile' ||
+        accountSubView === 'announcements'));
 
   return (
     <div className="min-h-screen bg-[#070d1d] text-[#f1f5f9] pb-20">
@@ -2781,8 +3215,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
                 void showInterstitialIfEligible(pubSet, suppressAds);
               }
             }}
-            onBack={() => setMatchView((v) => ({ ...v, open: false }))}
-            onJoinMatch={openSlotPicker}
+            onBack={() => {
+              void notifyNaturalScreenTransition(pubSet, suppressAds, 'close_matches');
+              setMatchView((v) => ({ ...v, open: false }));
+            }}
+            onJoinMatch={(t) => openSlotPicker(t, false)}
+            onWatchJoinMatch={openWatchJoinFlow}
             onCopyRoom={copyText}
             onOpenLeaderboard={openLeaderboardDirect}
             suppressAds={suppressAds}
@@ -3154,7 +3592,20 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             referralClaims={referralClaims}
             leaderboard={leaderboard}
             subView={accountSubView}
-            setSubView={setAccountSubView}
+            setSubView={(next) => {
+              if (
+                next !== 'wallet' &&
+                next !== 'withdrawal' &&
+                next !== 'support' &&
+                next !== 'edit_profile' &&
+                next !== 'announcements'
+              ) {
+                void notifyNaturalScreenTransition(pubSet, suppressAds, `account_${next}`);
+              }
+              setAccountSubView(next);
+            }}
+            initialSupportTicketId={initialSupportTicketId}
+            onClearInitialSupportTicket={() => setInitialSupportTicketId('')}
             onOpenAnnouncement={() => {
               markAllFeedRead();
               setAccountSubView('announcements');
@@ -3188,6 +3639,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             <button
               type="button"
               onClick={() => {
+                void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_earn');
                 setMatchView((v) => ({ ...v, open: false }));
                 setBottomTab('earn');
                 setEarnSubView('hub');
@@ -3206,6 +3658,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           <button
             type="button"
             onClick={() => {
+              void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_home');
               setMatchView((v) => ({ ...v, open: false }));
               setBottomTab('home');
             }}
@@ -3222,6 +3675,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           <button
             type="button"
             onClick={() => {
+              void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_account');
               setMatchView((v) => ({ ...v, open: false }));
               setBottomTab('account');
               setAccountSubView('menu');
@@ -3290,12 +3744,18 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           markItemRead(item.id);
           setActivitySheetOpen(false);
           navigateToPushDestination({
-            url: item.url,
+            url: item.actionUrl || item.url,
             destination: item.destination,
             category: item.category,
           });
         }}
+        onMarkRead={(item) => markItemRead(item.id)}
         onMarkAllRead={markAllFeedRead}
+        onDeleteItem={handleDeleteFeedItem}
+        onClearHistory={handleClearFeedHistory}
+        hasMore={inboxHasMore}
+        loadingMore={inboxLoadingMore}
+        onLoadMore={() => void handleLoadMoreInbox()}
         onOpenAnnouncementsPage={() => {
           markAllFeedRead();
           setMatchView((v) => ({ ...v, open: false }));
@@ -3304,12 +3764,31 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         }}
       />
 
+      {/* Watch & Join Rewarded Ad Modal */}
+      <WatchJoinAdModal
+        tournament={watchJoinModalTournament}
+        uid={profile.uid}
+        pubSet={pubSet}
+        onClose={() => setWatchJoinModalTournament(null)}
+        onAdVerifiedContinue={(target) => {
+          setWatchJoinModalTournament(null);
+          openSlotPicker(target, true);
+        }}
+        onFallbackContinueWithoutAd={(target) => {
+          setWatchJoinModalTournament(null);
+          openSlotPicker(target, false);
+        }}
+      />
+
       {/* Slot Selector Bottom Sheet */}
       {slotModalTournament ? (
         <div
           className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setSlotModalTournament(null);
+            if (e.target === e.currentTarget) {
+              setSlotModalTournament(null);
+              setJoinViaAdVerified(false);
+            }
           }}
         >
           <div className="bg-[#0a0f1b] border border-[#22345c] rounded-t-3xl w-full max-w-[540px] max-h-[88vh] overflow-auto p-5">
@@ -3319,7 +3798,10 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               <button
                 type="button"
                 className="ag-btn sm ghost"
-                onClick={() => setSlotModalTournament(null)}
+                onClick={() => {
+                  setSlotModalTournament(null);
+                  setJoinViaAdVerified(false);
+                }}
               >
                 Close
               </button>
@@ -3328,6 +3810,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               {slotModalTournament.mode} · {slotModalTournament.time} · Entry{' '}
               {slotModalTournament.fee} coins
             </p>
+            {joinViaAdVerified ? (
+              <div className="mt-2.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3 py-2 text-[11px] font-semibold text-emerald-200">
+                Rewarded Ad Verified · Choose your tournament slot below
+                {slotModalTournament.fee > 0
+                  ? ` (Entry fee ${slotModalTournament.fee} AG Coins applies).`
+                  : '.'}
+              </div>
+            ) : null}
 
             <h2 className="ag-h2 mt-3.5">Choose your slot</h2>
             <div className="ag-slots">

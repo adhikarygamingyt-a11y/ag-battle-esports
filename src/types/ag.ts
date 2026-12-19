@@ -142,7 +142,18 @@ export interface PublicSettings {
   quickTopupPresets?: string;
   withdrawNoticeText?: string;
   appVersion?: string;
+  latestVersionCode?: number;
   minSupportedVersion?: string;
+  minSupportedVersionCode?: number;
+  apkDownloadUrl?: string;
+  updateTitle?: string;
+  updateDescription?: string;
+  releaseNotes?: string;
+  releaseDate?: string;
+  forceUpdate?: boolean;
+  updateAvailable?: boolean;
+  apkGithubRepo?: string;
+  apkFileSizeBytes?: number;
   updateNoticeText?: string;
   adminIdleTimeoutMinutes?: number;
   whatsappBannerUrl?: string;
@@ -160,16 +171,27 @@ export interface PublicSettings {
   admobRewardedInterstitialEnabled?: boolean;
   admobNativeEnabled?: boolean;
   admobAppPromoEnabled?: boolean;
+  admobAppOpenEnabled?: boolean;
   admobBannerUnitId?: string;
   admobInterstitialUnitId?: string;
   admobRewardedUnitId?: string;
   admobRewardedInterstitialUnitId?: string;
   admobNativeUnitId?: string;
   admobAppPromoUnitId?: string;
+  admobAppOpenUnitId?: string;
+  admobAppOpenCooldownMinutes?: number;
   admobInterstitialFrequency?: number;
   admobBannerPositionsCsv?: string;
   admobRewardedCoins?: number;
   admobRewardedInterstitialCoins?: number;
+  admobAutoTimerEnabled?: boolean;
+  admobAutoTimerMinutes?: number;
+  admobWatchJoinEnabled?: boolean;
+  admobWatchJoinFreeEnabled?: boolean;
+  admobWatchJoinPaidEnabled?: boolean;
+  supportAvailabilityText?: string;
+  supportExpectedResponseText?: string;
+  supportAcceptingChat?: boolean;
   updatedAt?: Timestamp;
 }
 
@@ -566,16 +588,32 @@ export interface BanHistoryLog {
 }
 
 export type SupportTicketCategory =
-  | 'account'
+  | 'ag_coins'
   | 'tournament'
   | 'payment'
+  | 'withdrawal'
+  | 'account'
+  | 'registration'
+  | 'bug_report'
+  | 'technical'
+  | 'app_update'
   | 'cheat_report'
   | 'other';
 
-export type SupportTicketStatus = 'pending' | 'resolved' | 'rejected';
+export type SupportTicketStatus =
+  | 'open'
+  | 'in_progress'
+  | 'waiting_for_user'
+  | 'resolved'
+  | 'closed'
+  | 'pending'
+  | 'rejected';
+
+export type SupportTicketPriority = 'low' | 'medium' | 'high' | 'urgent';
 
 export interface SupportTicket {
   id: string;
+  ticketNumber?: string;
   userId: string;
   username: string;
   userIgn: string;
@@ -586,8 +624,26 @@ export interface SupportTicket {
   reportedIgnOrUid?: string;
   relatedTournamentId?: string;
   status: SupportTicketStatus;
+  priority?: SupportTicketPriority;
   replyText?: string;
+  assignedAdminUid?: string;
+  assignedAdminName?: string;
   assignedAdminEmail?: string;
+  firstResponseAtMs?: number;
+  resolvedAtMs?: number;
+  lastMessagePreview?: string;
+  lastMessageAtMs?: number;
+  lastSenderRole?: 'user' | 'admin' | 'system';
+  unreadAdminCount?: number;
+  unreadUserCount?: number;
+  userTypingAtMs?: number;
+  adminTypingAtMs?: number;
+  reopenAllowed?: boolean;
+  reopenedCount?: number;
+  ratingScore?: number;
+  ratingComment?: string;
+  ratedAtMs?: number;
+  createdAtMs?: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -598,12 +654,179 @@ export interface SupportInternalNote {
   note: string;
   adminId: string;
   adminEmail: string;
+  adminName?: string;
+  createdAtMs?: number;
   createdAt?: Timestamp;
+}
+
+export interface SupportMessageAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'video';
+  url: string;
+  storagePath?: string;
+}
+
+export type SupportMessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export interface SupportMessage {
+  id: string;
+  ticketId: string;
+  ticketNumber?: string;
+  userId: string;
+  senderUid: string;
+  senderRole: 'user' | 'admin' | 'system';
+  senderName: string;
+  senderEmail?: string;
+  text: string;
+  attachments?: SupportMessageAttachment[];
+  deliveryStatus: SupportMessageDeliveryStatus;
+  deliveredAtMs?: number;
+  readAtMs?: number;
+  clientNonce?: string;
+  errorText?: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export interface SupportAttachmentRecord {
+  id: string;
+  ticketId: string;
+  messageId?: string;
+  userId: string;
+  uploaderUid: string;
+  uploaderRole: 'user' | 'admin';
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'video';
+  downloadUrl: string;
+  storagePath?: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export interface SupportAdminAssignment {
+  id: string;
+  ticketId: string;
+  ticketNumber?: string;
+  userId: string;
+  assignedAdminUid: string;
+  assignedAdminEmail: string;
+  assignedAdminName: string;
+  assignedByUid: string;
+  assignedByEmail: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export interface SupportQuickReply {
+  id: string;
+  title: string;
+  category?: string;
+  body: string;
+  active: boolean;
+  sortOrder: number;
+  createdByEmail?: string;
+  updatedAtMs?: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface SupportRating {
+  id: string;
+  ticketId: string;
+  ticketNumber?: string;
+  userId: string;
+  username: string;
+  assignedAdminUid?: string;
+  assignedAdminEmail?: string;
+  score: number;
+  comment?: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export interface SupportNotificationItem {
+  id: string;
+  ticketId: string;
+  ticketNumber?: string;
+  userId: string;
+  recipientRole: 'user' | 'admin';
+  type: 'new_ticket' | 'user_message' | 'admin_reply' | 'status_change' | 'assignment';
+  title: string;
+  body: string;
+  read: boolean;
+  readAtMs?: number;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export type SupportStaffRole = 'lead_agent' | 'support_agent' | 'viewer';
+
+export interface SupportStaffMember {
+  id: string;
+  uid?: string;
+  email: string;
+  displayName: string;
+  role: SupportStaffRole;
+  active: boolean;
+  online?: boolean;
+  lastActiveMs?: number;
+  canReply: boolean;
+  canAssign: boolean;
+  canCloseTickets: boolean;
+  canManageFaqs: boolean;
+  canManageQuickReplies: boolean;
+  addedByEmail?: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface SupportAuditLog {
+  id: string;
+  ticketId?: string;
+  ticketNumber?: string;
+  action: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  details: string;
+  createdAtMs: number;
+  createdAt?: Timestamp;
+}
+
+export interface SupportFaqItem {
+  id: string;
+  question: string;
+  answer: string;
+  category: SupportTicketCategory | 'general';
+  published: boolean;
+  sortOrder: number;
+  updatedAtMs?: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface SupportPresenceState {
+  id: string;
+  onlineCount: number;
+  anyOnline: boolean;
+  lastUpdatedMs: number;
+  activeAgents?: Array<{ uid: string; name: string; lastSeenMs: number }>;
 }
 
 export type NotificationCategory =
   | 'push'
   | 'tournament'
+  | 'match_update'
+  | 'payment'
+  | 'coins'
+  | 'announcement'
+  | 'important'
   | 'maintenance'
   | 'reward'
   | 'app_update'
@@ -614,12 +837,64 @@ export interface AppNotification {
   title: string;
   message: string;
   category: NotificationCategory;
-  targetType: 'all' | 'group' | 'user';
+  targetType: 'all' | 'group' | 'user' | 'users' | 'tournament';
   targetGroup?: 'active' | 'verified' | 'participants';
   targetUserId?: string;
+  targetUserIds?: string[];
+  targetTournamentId?: string;
+  priority?: 'normal' | 'high' | 'urgent';
+  imageUrl?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  dispatchStatus?: 'sent' | 'scheduled' | 'failed';
   scheduledForMs?: number;
   sentByEmail: string;
   createdAt?: Timestamp;
+}
+
+export interface InboxNotificationItem {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  priority: 'normal' | 'high' | 'urgent';
+  read: boolean;
+  deleted?: boolean;
+  readAtMs?: number;
+  createdAtMs: number;
+  imageUrl?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  destination?: string;
+  tournamentId?: string;
+  ticketId?: string;
+  sourceNotifId?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserNotificationState {
+  notifId: string;
+  read: boolean;
+  deleted: boolean;
+  readAtMs?: number;
+  updatedAtMs: number;
+}
+
+export interface NotificationDeliveryLog {
+  id: string;
+  notificationId: string;
+  title: string;
+  category: NotificationCategory;
+  targetType: string;
+  totalTargets: number;
+  sentCount: number;
+  failedCount: number;
+  prunedCount?: number;
+  status: 'sent' | 'partial' | 'failed' | 'scheduled';
+  errors?: Array<{ code: string; message: string; count: number; platform?: string }>;
+  createdAtMs: number;
 }
 
 export type AdminLogCategory =
@@ -668,6 +943,59 @@ export interface ScreenRecordingRecord {
   errorNote?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export type ApkReleaseStorageProvider =
+  | 'github_release'
+  | 'server_vault'
+  | 'firebase_storage'
+  | 'external_https';
+
+export interface ApkReleaseRecord {
+  id: string;
+  versionName: string;
+  versionCode: number;
+  downloadUrl: string;
+  fileName: string;
+  storageProvider: ApkReleaseStorageProvider;
+  storagePath?: string;
+  sha256?: string;
+  sizeBytes: number;
+  releaseNotes: string;
+  published: boolean;
+  isForceUpdate?: boolean;
+  minSupportedVersion?: string;
+  minSupportedVersionCode?: number;
+  packageName?: string;
+  releasedAtMs: number;
+  publishedByEmail: string;
+  publishedByUid?: string;
+  htmlUrl?: string;
+  checksumUrl?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UnifiedApkReleaseItem {
+  releaseId: string;
+  versionName: string;
+  versionCode: number;
+  fileName: string;
+  downloadUrl: string;
+  sizeBytes: number;
+  releasedAtMs: number;
+  releaseDateIso: string;
+  whatsNew: string;
+  published: boolean;
+  storageProvider: ApkReleaseStorageProvider | 'server_file' | 'external_url';
+  isForceUpdate?: boolean;
+  minSupportedVersion?: string;
+  minSupportedVersionCode?: number;
+  sha256?: string;
+  htmlUrl?: string;
+  debugApkUrl?: string;
+  checksumUrl?: string;
+  sourceOrigin: 'firestore' | 'server_vault' | 'github_release';
 }
 
 export interface AdminActivityLog {

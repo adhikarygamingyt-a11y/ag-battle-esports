@@ -8,38 +8,22 @@ import {
   Copy,
   Gamepad2,
   Gift,
-  Globe,
-  Headphones,
-  Instagram,
-  Lock,
-  Mail,
-  MessageCircle,
-  Send,
   Share2,
   ShieldCheck,
-  Ticket,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { ADMIN_EMAIL, DEFAULT_LOGO_URL } from '../firebase';
-import { submitSupportTicket } from '../services/adminManagementService';
+import { DEFAULT_LOGO_URL } from '../firebase';
 import {
   DEFAULT_ABOUT_TEXT,
-  DEFAULT_CONTACT_TEXT,
   DEFAULT_FAQ_TEXT,
   DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY,
   DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE,
   DEFAULT_PRIVACY_POLICY,
-  DEFAULT_SUPPORT_EMAIL,
-  DEFAULT_TELEGRAM_HANDLE,
-  DEFAULT_TELEGRAM_URL,
   DEFAULT_TERMS_CONDITIONS,
   DEFAULT_TOURNAMENT_RULES,
-  DEFAULT_WHATSAPP_CHANNEL_URL,
-  extractInstagramHandle,
-  normalizeInstagramUrl,
 } from '../services/agBattleService';
 import { isNotificationRelevantToUser } from '../services/pushNotificationService';
 import {
@@ -49,36 +33,19 @@ import {
   PublicSettings,
   ReferralClaim,
   SupportTicket,
-  SupportTicketCategory,
   UserProfile,
 } from '../types/ag';
 import { formatFirestoreTime } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
-
-function resolveSupportEmail(pubSet: PublicSettings): string {
-  if (!pubSet.supportEmail || pubSet.supportEmail.trim().toLowerCase() === ADMIN_EMAIL) {
-    return DEFAULT_SUPPORT_EMAIL;
-  }
-  return pubSet.supportEmail;
-}
-
-function hydrateContactText(raw: string, pubSet: PublicSettings): string {
-  const email = resolveSupportEmail(pubSet);
-  const wa = pubSet.whatsappNumber?.trim() || pubSet.whatsappUrl || DEFAULT_WHATSAPP_CHANNEL_URL;
-  const web = pubSet.websiteUrl?.trim() || 'https://agbattle.app';
-  const ig = extractInstagramHandle(pubSet.instagramUrl);
-  return raw
-    .replace(/\[Your Official Support Email\]/gi, email)
-    .replace(/\[Your Official WhatsApp Number\]/gi, wa)
-    .replace(/\[Your Website URL\]/gi, web)
-    .replace(/\[Your Instagram Username\]/gi, ig);
-}
+import { PlayerSupportHub } from './PlayerSupportHub';
 
 /* ==================== 1. SUPPORT CENTER VIEW ==================== */
 export function SupportCenterView({
   pubSet,
   profile,
   myTickets = [],
+  initialTicketId,
+  onClearInitialTicket,
   onBack,
   onCopy,
   showToast,
@@ -86,331 +53,23 @@ export function SupportCenterView({
   pubSet: PublicSettings;
   profile?: UserProfile;
   myTickets?: SupportTicket[];
+  initialTicketId?: string;
+  onClearInitialTicket?: () => void;
   onBack: () => void;
   onCopy: (text: string, label: string) => void;
   showToast?: (msg: string) => void;
 }) {
-  const [ticketCategory, setTicketCategory] = useState<SupportTicketCategory>('tournament');
-  const [ticketSubject, setTicketSubject] = useState('');
-  const [ticketDescription, setTicketDescription] = useState('');
-  const [reportedIgn, setReportedIgn] = useState('');
-  const [submittingTicket, setSubmittingTicket] = useState(false);
-
-  const handleSubmitTicket = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!profile) return;
-    setSubmittingTicket(true);
-    try {
-      await submitSupportTicket(profile, {
-        category: ticketCategory,
-        subject: ticketSubject,
-        description: ticketDescription,
-        reportedIgnOrUid: ticketCategory === 'cheat_report' ? reportedIgn : undefined,
-      });
-      setTicketSubject('');
-      setTicketDescription('');
-      setReportedIgn('');
-      showToast?.('Support ticket submitted! Our team will reply shortly.');
-    } catch (err) {
-      showToast?.(err instanceof Error ? err.message : 'Could not submit ticket');
-    } finally {
-      setSubmittingTicket(false);
-    }
-  };
-
-  const supportEmail = resolveSupportEmail(pubSet);
-  const telegramHandle = pubSet.telegramHandle || DEFAULT_TELEGRAM_HANDLE;
-  const telegramUrl = pubSet.telegramUrl || DEFAULT_TELEGRAM_URL;
-  const whatsappUrl = pubSet.whatsappUrl || DEFAULT_WHATSAPP_CHANNEL_URL;
-  const instagramUrl = normalizeInstagramUrl(pubSet.instagramUrl);
-  const instagramHandle = extractInstagramHandle(pubSet.instagramUrl);
-  const websiteUrl = pubSet.websiteUrl?.trim() || '';
-
-  const contactParagraphs = useMemo(() => {
-    const raw = hydrateContactText(pubSet.contactText || DEFAULT_CONTACT_TEXT, pubSet);
-    return raw
-      .split(/\n{2,}/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }, [pubSet]);
-
-  const contactHeadings = new Set([
-    'Contact Us',
-    'Welcome to AG BATTLE Support!',
-    'How Can We Help You?',
-    'Account & Profile Issues',
-    'Tournament Support',
-    'Payment & Wallet Support',
-    'Contact Information',
-    'Before Contacting Support',
-    'Support Hours',
-    'AG BATTLE Support Team',
-  ]);
-
   return (
-    <div className="min-h-[82vh] rounded-3xl bg-[#f8fafc] text-slate-900 p-5 flex flex-col justify-between shadow-xl space-y-6">
-      <div className="space-y-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <button
-              type="button"
-              onClick={onBack}
-              className="w-10 h-10 rounded-full hover:bg-slate-200/70 flex items-center justify-center text-slate-900 -ml-2 mb-2 transition-colors"
-              aria-label="Back"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <h1 className="text-2xl font-black tracking-tight text-[#0f172a]">Support Center</h1>
-            <p className="text-sm text-slate-500 mt-0.5">We&apos;re here to help you</p>
-          </div>
-          <div className="w-14 h-14 rounded-2xl bg-violet-100 text-[#6d28d9] flex items-center justify-center shrink-0">
-            <Headphones className="w-8 h-8" />
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          {/* Telegram Support */}
-          <a
-            href={telegramUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-2xl bg-white border border-slate-100 p-4 flex items-center justify-between gap-3 shadow-sm hover:shadow-md transition-shadow"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-500 to-red-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <Send className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900">Telegram Support</p>
-                <p className="text-xs text-slate-500 truncate">{telegramHandle}</p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </a>
-
-          {/* Email Support */}
-          <div className="rounded-2xl bg-white border border-slate-100 p-4 flex items-center justify-between gap-3 shadow-sm">
-            <button
-              type="button"
-              onClick={() => onCopy(supportEmail, 'Support email')}
-              className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
-            >
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <Mail className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900">Email Support</p>
-                <p className="text-xs text-slate-600 font-mono truncate">{supportEmail}</p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => onCopy(supportEmail, 'Support email')}
-              className="text-[11px] font-bold text-blue-600 shrink-0 px-2 py-1 rounded-lg hover:bg-blue-50"
-            >
-              Copy
-            </button>
-          </div>
-
-          {/* Official WhatsApp Channel */}
-          <a
-            href={whatsappUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-2xl bg-white border border-slate-100 p-4 flex items-center justify-between gap-3 shadow-sm hover:shadow-md transition-shadow"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-emerald-500 to-green-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <MessageCircle className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900">WhatsApp Channel</p>
-                <p className="text-xs text-slate-500 truncate">
-                  {pubSet.whatsappNumber?.trim() || '𝐀𝐆 𝐁𝐀𝐓𝐓𝐋𝐄 🇮🇳 Official Updates'}
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </a>
-
-          {/* Instagram Support */}
-          <a
-            href={instagramUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="rounded-2xl bg-white border border-slate-100 p-4 flex items-center justify-between gap-3 shadow-sm hover:shadow-md transition-shadow"
-          >
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-pink-500 to-purple-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <Instagram className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900">Official Instagram</p>
-                <p className="text-xs text-slate-500 truncate">{instagramHandle}</p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-          </a>
-
-          {websiteUrl ? (
-            <a
-              href={websiteUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded-2xl bg-white border border-slate-100 p-4 flex items-center justify-between gap-3 shadow-sm hover:shadow-md transition-shadow"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-slate-700 to-slate-900 text-white flex items-center justify-center shrink-0 shadow-sm">
-                  <Globe className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-extrabold text-slate-900">Official Website</p>
-                  <p className="text-xs text-slate-500 truncate">{websiteUrl}</p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-            </a>
-          ) : null}
-        </div>
-
-        {/* Submit Support Ticket / Report Cheater */}
-        {profile ? (
-          <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-sm space-y-3">
-            <div className="flex items-center gap-2">
-              <Ticket className="w-4 h-4 text-violet-600" />
-              <h2 className="text-sm font-extrabold text-slate-900">
-                Submit Support Ticket / Report Player
-              </h2>
-            </div>
-
-            <form onSubmit={handleSubmitTicket} className="space-y-2.5">
-              <select
-                value={ticketCategory}
-                onChange={(e) => setTicketCategory(e.target.value as SupportTicketCategory)}
-                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 outline-none"
-              >
-                <option value="tournament">Tournament / Match Issue</option>
-                <option value="payment">Payment / Deposit / Withdrawal</option>
-                <option value="cheat_report">Report Hacker / Cheater / Teaming</option>
-                <option value="account">Account / UID / Suspension Help</option>
-                <option value="other">Other Question</option>
-              </select>
-
-              {ticketCategory === 'cheat_report' ? (
-                <input
-                  value={reportedIgn}
-                  onChange={(e) => setReportedIgn(e.target.value)}
-                  placeholder="Suspect Player IGN or Free Fire UID"
-                  className="w-full h-10 rounded-xl border border-rose-200 bg-rose-50/40 px-3 text-xs text-slate-900 outline-none"
-                />
-              ) : null}
-
-              <input
-                value={ticketSubject}
-                onChange={(e) => setTicketSubject(e.target.value)}
-                placeholder="Subject (e.g. Match #1248 prize or UTR pending)"
-                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 outline-none"
-              />
-
-              <textarea
-                rows={3}
-                value={ticketDescription}
-                onChange={(e) => setTicketDescription(e.target.value)}
-                placeholder="Describe details clearly (match time, UTR, or POV/proof link)..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-900 outline-none"
-              />
-
-              <button
-                type="submit"
-                disabled={submittingTicket}
-                className="w-full h-10 rounded-xl bg-violet-600 hover:bg-violet-700 text-xs font-extrabold text-white transition-colors"
-              >
-                {submittingTicket ? 'Submitting Ticket...' : 'Submit Support Ticket'}
-              </button>
-            </form>
-
-            {myTickets.length > 0 ? (
-              <div className="pt-2 border-t border-slate-100 space-y-2">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                  My Tickets ({myTickets.length})
-                </p>
-                {myTickets.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-1 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-extrabold text-slate-900 truncate">{t.subject}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                          t.status === 'resolved'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : t.status === 'rejected'
-                            ? 'bg-red-100 text-red-700'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 whitespace-pre-line">{t.description}</p>
-                    {t.replyText ? (
-                      <div className="mt-1.5 rounded-lg bg-violet-50 border border-violet-200 p-2 text-[11px] text-violet-950">
-                        <b className="block text-[10px] uppercase tracking-wider text-violet-700">
-                          Admin Reply
-                        </b>
-                        {t.replyText}
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Full Official Contact Us Guide */}
-        <div className="rounded-2xl bg-white border border-slate-200/80 p-4 shadow-sm space-y-3">
-          {contactParagraphs.map((para, idx) => {
-            const isHeading =
-              contactHeadings.has(para) ||
-              (para.length < 48 && !para.includes('.') && !para.startsWith('-'));
-            if (isHeading) {
-              return (
-                <h2
-                  key={`${idx}_${para.slice(0, 12)}`}
-                  className="text-sm font-extrabold text-slate-900 pt-1"
-                >
-                  {para}
-                </h2>
-              );
-            }
-            return (
-              <p
-                key={`${idx}_${para.slice(0, 12)}`}
-                className="text-xs text-slate-600 whitespace-pre-line leading-relaxed"
-              >
-                {para}
-              </p>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Bottom 24-Hour Assurance Card */}
-      <div className="rounded-2xl bg-violet-100/80 border border-violet-200/70 p-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-violet-600 text-white flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-sm font-extrabold text-[#1e1b4b]">Support Team</p>
-            <p className="text-xs text-violet-800/80">We typically reply within 24 hours.</p>
-          </div>
-        </div>
-        <Lock className="w-6 h-6 text-violet-400 shrink-0" />
-      </div>
-    </div>
+    <PlayerSupportHub
+      pubSet={pubSet}
+      profile={profile}
+      myTickets={myTickets}
+      initialTicketId={initialTicketId}
+      onClearInitialTicket={onClearInitialTicket}
+      onBack={onBack}
+      onCopy={onCopy}
+      showToast={showToast}
+    />
   );
 }
 

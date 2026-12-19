@@ -23,15 +23,33 @@ import {
 } from '../utils/admobBridge';
 import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
 
+interface AdMobErrorEntry {
+  atMs: number;
+  format: string;
+  placement: string;
+  errorCode: string;
+  errorMessage: string;
+  isNoFill: boolean;
+}
+
 interface AdMobReportingResponse {
   tracked: {
     impressions: number;
     clicks: number;
     loaded: number;
     failed: number;
+    noFillCount?: number;
     rewardedCompletions: number;
     coinsDistributed: number;
-    byFormat: Record<string, { impressions: number; clicks: number; rewarded: number }>;
+    byFormat: Record<
+      string,
+      { impressions: number; clicks: number; rewarded: number; failed?: number; noFill?: number }
+    >;
+    byPlacement?: Record<
+      string,
+      { impressions: number; clicks: number; rewarded: number; failed: number; noFill?: number }
+    >;
+    recentErrors?: AdMobErrorEntry[];
     updatedAtMs: number;
   };
   admobReport: {
@@ -69,11 +87,13 @@ export function AdminAdMobPanel({
 }: AdminAdMobPanelProps) {
   const [report, setReport] = useState<AdMobReportingResponse | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
+  const [reportError, setReportError] = useState('');
 
   const loadReporting = useCallback(async () => {
     const user = auth.currentUser;
     if (!user) return;
     setLoadingReport(true);
+    setReportError('');
     try {
       const token = await user.getIdToken();
       const resp = await fetch(resolveApiUrl('/api/admob/reporting'), {
@@ -82,6 +102,7 @@ export function AdminAdMobPanel({
       });
       const data = await safeParseJsonResponse<AdMobReportingResponse & { error?: string }>(resp);
       if (!resp.ok || !data) {
+        setReportError(data?.error || 'Could not load AdMob reporting metrics right now.');
         setReport((prev) =>
           prev || {
             tracked: {
@@ -89,9 +110,11 @@ export function AdminAdMobPanel({
               clicks: 0,
               loaded: 0,
               failed: 0,
+              noFillCount: 0,
               rewardedCompletions: 0,
               coinsDistributed: 0,
               byFormat: {},
+              recentErrors: [],
               updatedAtMs: Date.now(),
             },
             admobReport: {
@@ -109,7 +132,7 @@ export function AdminAdMobPanel({
       }
       setReport(data);
     } catch {
-      // Keep existing telemetry state cleanly without raw JSON parse errors
+      setReportError('Network error while refreshing AdMob metrics.');
     } finally {
       setLoadingReport(false);
     }
@@ -213,27 +236,25 @@ export function AdminAdMobPanel({
         </div>
       </div>
 
-      {/* Live Revenue & Impression Telemetry */}
+      {/* Performance & Monetization Summary */}
       <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
             <BarChart3 className="w-4 h-4 text-[#38bdf8]" />
             <span>Ad Performance &amp; Monetization Summary</span>
           </h3>
-          <span
-            className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold uppercase tracking-wider border ${
-              report?.admobReport?.configured
-                ? 'border-emerald-500/40 bg-emerald-950/50 text-emerald-300'
-                : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
-            }`}
-          >
-            {report?.admobReport?.configured
-              ? 'AdMob Reporting API Linked'
-              : 'Live App Telemetry (Add AdMob OAuth Env for Revenue Sync)'}
-          </span>
+          {report?.admobReport?.configured ? (
+            <span className="text-[11px] font-bold text-emerald-300">
+              AdMob Reporting Linked (Last {report.admobReport.periodDays || 30} Days)
+            </span>
+          ) : (
+            <span className="text-[11px] font-semibold text-[#94a3b8]">
+              In-App Impression &amp; Reward Summary
+            </span>
+          )}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
           <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
             <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
               <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
@@ -294,7 +315,31 @@ export function AdminAdMobPanel({
               {(report?.tracked?.coinsDistributed ?? 0).toLocaleString('en-IN')}
             </p>
           </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Activity className="w-3.5 h-3.5 text-orange-400" />
+              <span>No-Fill Count</span>
+            </div>
+            <p className="text-lg font-black text-orange-300 mt-1 tabular-nums">
+              {(report?.tracked?.noFillCount ?? 0).toLocaleString('en-IN')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <Activity className="w-3.5 h-3.5 text-rose-400" />
+              <span>Ad Load Failures</span>
+            </div>
+            <p className="text-lg font-black text-rose-300 mt-1 tabular-nums">
+              {(report?.tracked?.failed ?? 0).toLocaleString('en-IN')}
+            </p>
+          </div>
         </div>
+
+        {reportError ? (
+          <p className="text-[11px] text-rose-200 bg-rose-950/35 border border-rose-500/35 rounded-xl px-3 py-2">
+            {reportError}
+          </p>
+        ) : null}
 
         {report?.admobReport?.error ? (
           <p className="text-[11px] text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3 py-2">
@@ -303,7 +348,7 @@ export function AdminAdMobPanel({
         ) : null}
 
         {report?.tracked?.byFormat && Object.keys(report.tracked.byFormat).length > 0 ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 pt-1">
             {Object.entries(report.tracked.byFormat).map(([fmt, st]) => (
               <div
                 key={fmt}
@@ -313,11 +358,86 @@ export function AdminAdMobPanel({
                 <div className="text-[#cbd5e1] mt-0.5 tabular-nums">
                   {st.impressions} imp · {st.clicks} clk
                   {st.rewarded > 0 ? ` · ${st.rewarded} rew` : ''}
+                  {(st.failed ?? 0) > 0 ? ` · ${st.failed} fail` : ''}
+                  {(st.noFill ?? 0) > 0 ? ` · ${st.noFill} nf` : ''}
                 </div>
               </div>
             ))}
           </div>
         ) : null}
+
+        {report?.tracked?.byPlacement && Object.keys(report.tracked.byPlacement).length > 0 ? (
+          <div className="space-y-1.5 pt-1">
+            <p className="text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider">
+              Performance by Placement
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {Object.entries(report.tracked.byPlacement).map(([pl, st]) => (
+                <div
+                  key={pl}
+                  className="rounded-lg border border-[#18294f] bg-[#060d1f] px-3 py-2 text-[11px]"
+                >
+                  <div className="font-extrabold uppercase text-amber-300 truncate">
+                    {pl.replace(/_/g, ' ')}
+                  </div>
+                  <div className="text-[#cbd5e1] mt-0.5 tabular-nums">
+                    {st.impressions} imp · {st.rewarded} comp
+                    {st.failed > 0 ? ` · ${st.failed} fail` : ''}
+                    {(st.noFill ?? 0) > 0 ? ` · ${st.noFill} nf` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="space-y-1.5 pt-1">
+          <p className="text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider">
+            Ad Loading, No-Fill &amp; Failure Error Logs
+          </p>
+          {report?.tracked?.recentErrors && report.tracked.recentErrors.length > 0 ? (
+            <div className="max-h-56 overflow-y-auto divide-y divide-[#18294f] rounded-xl border border-[#1a2f5c] bg-[#060d1f]">
+              {report.tracked.recentErrors.slice(0, 25).map((err, idx) => (
+                <div
+                  key={`${err.atMs}_${err.format}_${idx}`}
+                  className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-extrabold uppercase text-sky-300">
+                        {err.format.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-amber-300 font-semibold uppercase">
+                        {err.placement.replace(/_/g, ' ')}
+                      </span>
+                      {err.isNoFill ? (
+                        <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-extrabold uppercase text-[9.5px]">
+                          No-Fill
+                        </span>
+                      ) : null}
+                      {err.errorCode ? (
+                        <span className="font-mono text-rose-300 font-bold">
+                          [{err.errorCode}]
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-slate-300 break-words">
+                      {err.errorMessage || 'Ad failed to load'}
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {err.atMs > 0 ? new Date(err.atMs).toLocaleString('en-IN') : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-[#1a2f5c] bg-[#060d1f] px-3 py-2.5 text-[11px] text-slate-400">
+              No recent AdMob load failures or no-fill events recorded.
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Master Switches & Individual Format Toggles */}
@@ -367,6 +487,57 @@ export function AdminAdMobPanel({
             'Google Play App Promotion Ads',
             'Play Store app discovery cards placed in Match Results & Earn screens.'
           )}
+          <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-white">App Open Ads (Cold Start &amp; Resume)</div>
+                <div className="text-[11px] text-[#94a3b8] mt-0.5">
+                  Shown safely on app launch/resume with cooldown — never during matches or payments. Defaults OFF until your live App Open Unit ID is set.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={setDraft.admobAppOpenEnabled === true}
+                onClick={() =>
+                  setSetDraft((s) => ({
+                    ...s,
+                    admobAppOpenEnabled: s.admobAppOpenEnabled !== true,
+                  }))
+                }
+                className={`w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
+                  setDraft.admobAppOpenEnabled === true ? 'bg-[#2563eb]' : 'bg-[#1a294d]'
+                }`}
+              >
+                <span
+                  className={`block w-5 h-5 rounded-full bg-white transition-transform ${
+                    setDraft.admobAppOpenEnabled === true ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                App Open Cooldown (1–120 Minutes)
+              </span>
+              <input
+                type="number"
+                min={1}
+                max={120}
+                className="ag-input font-mono text-xs"
+                value={setDraft.admobAppOpenCooldownMinutes ?? 10}
+                onChange={(e) =>
+                  setSetDraft((s) => ({
+                    ...s,
+                    admobAppOpenCooldownMinutes: Math.max(
+                      1,
+                      Math.min(120, Math.floor(Number(e.target.value) || 10))
+                    ),
+                  }))
+                }
+              />
+            </div>
+          </div>
         </div>
 
         {/* Placements, Frequency & Reward Economics */}
@@ -398,6 +569,87 @@ export function AdminAdMobPanel({
                 );
               })}
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+            <h3 className="text-sm font-extrabold text-white">Smart Automatic Ad Timer</h3>
+            <p className="text-[11px] text-[#94a3b8]">
+              Tracks active foreground usage only (pauses automatically in background or when idle) and triggers one Interstitial Ad at natural screen transitions without ever interrupting matches, payments, or forms.
+            </p>
+            {renderToggle(
+              'admobAutoTimerEnabled',
+              'Enable Smart Auto Timer',
+              'Automatically schedule time-based interstitial ads between screens.'
+            )}
+            <div className="space-y-2">
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Timer Interval Presets (Minutes)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {[1, 2, 3, 5, 10].map((mins) => {
+                  const selected = Number(setDraft.admobAutoTimerMinutes ?? 5) === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() =>
+                        setSetDraft((s) => ({ ...s, admobAutoTimerMinutes: mins }))
+                      }
+                      className={`h-9 px-3 rounded-lg text-xs font-extrabold transition-colors border ${
+                        selected
+                          ? 'bg-[#2563eb] border-[#60a5fa] text-white'
+                          : 'bg-[#081024] border-[#1d315c] text-[#cbd5e1] hover:border-[#3b82f6]'
+                      }`}
+                    >
+                      {mins} min{mins === 5 ? ' (Default)' : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 4 }}>
+                  Custom Interval (1–60 Minutes)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  className="ag-input font-mono text-xs"
+                  value={setDraft.admobAutoTimerMinutes ?? 5}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      admobAutoTimerMinutes: Math.max(
+                        1,
+                        Math.min(60, Math.floor(Number(e.target.value) || 5))
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5">
+            <h3 className="text-sm font-extrabold text-white">Watch &amp; Join Match Ads</h3>
+            <p className="text-[11px] text-[#94a3b8]">
+              Show official Google AdMob Rewarded Ads before opening Free or Paid tournament join forms (paid entry fees still apply cleanly in full).
+            </p>
+            {renderToggle(
+              'admobWatchJoinEnabled',
+              'Enable Watch & Join System',
+              'Master toggle for Watch Ad & Join flow across tournaments.'
+            )}
+            {renderToggle(
+              'admobWatchJoinFreeEnabled',
+              'Free Match: Watch Ad & Join',
+              'Free entry tournament cards show WATCH AD & JOIN before registration.'
+            )}
+            {renderToggle(
+              'admobWatchJoinPaidEnabled',
+              'Paid Match: Watch Ad & Join',
+              'Paid matches offer WATCH AD & JOIN alongside regular JOIN NOW.'
+            )}
           </div>
 
           <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
@@ -495,6 +747,7 @@ export function AdminAdMobPanel({
                 admobRewardedInterstitialUnitId: ADMOB_TEST_UNIT_IDS.rewarded_interstitial,
                 admobNativeUnitId: ADMOB_TEST_UNIT_IDS.native,
                 admobAppPromoUnitId: ADMOB_TEST_UNIT_IDS.app_promo,
+                admobAppOpenUnitId: ADMOB_TEST_UNIT_IDS.app_open,
               }));
               showToast('Official Google AdMob Test IDs filled — click Save AdMob Settings');
             }}
@@ -504,6 +757,17 @@ export function AdminAdMobPanel({
             <span>Load Official Google Test IDs</span>
           </button>
         </div>
+
+        {setDraft.admobTestMode !== false ? (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100">
+            <p className="font-extrabold text-amber-200">Test Ad Mode Is Active</p>
+            <p className="text-[11px] text-amber-100/90 mt-0.5">
+              Players currently see Google Test Ads. To switch to live production ads for publisher{' '}
+              <span className="font-mono font-bold text-white">pub-1024293863647092</span>, paste your live AdMob App ID and Ad Unit IDs below, turn OFF{' '}
+              <span className="font-bold">Google Official Test Ad Mode</span>, and click Save AdMob Settings.
+            </p>
+          </div>
+        ) : null}
 
         {setDraft.admobTestMode === false &&
         (isGoogleTestAdId(setDraft.admobAppId) ||
@@ -515,11 +779,22 @@ export function AdminAdMobPanel({
               isGoogleTestAdId(setDraft.admobInterstitialUnitId))) ||
           (setDraft.admobRewardedEnabled !== false &&
             (!setDraft.admobRewardedUnitId?.trim() ||
-              isGoogleTestAdId(setDraft.admobRewardedUnitId)))) ? (
+              isGoogleTestAdId(setDraft.admobRewardedUnitId))) ||
+          (setDraft.admobRewardedInterstitialEnabled !== false &&
+            (!setDraft.admobRewardedInterstitialUnitId?.trim() ||
+              isGoogleTestAdId(setDraft.admobRewardedInterstitialUnitId))) ||
+          (setDraft.admobNativeEnabled !== false &&
+            (!setDraft.admobNativeUnitId?.trim() || isGoogleTestAdId(setDraft.admobNativeUnitId))) ||
+          (setDraft.admobAppPromoEnabled !== false &&
+            (!setDraft.admobAppPromoUnitId?.trim() ||
+              isGoogleTestAdId(setDraft.admobAppPromoUnitId))) ||
+          (setDraft.admobAppOpenEnabled === true &&
+            (!setDraft.admobAppOpenUnitId?.trim() ||
+              isGoogleTestAdId(setDraft.admobAppOpenUnitId)))) ? (
           <div className="rounded-xl border border-rose-500/45 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200">
             <p className="font-extrabold">Production AdMob IDs Required</p>
             <p className="text-[11px] text-rose-200/90 mt-0.5">
-              Live Production Mode is active. Sample test IDs (<span className="font-mono">3940256099942544</span>) and blank units are strictly blocked so real users never see test ads. Paste your real AdMob App ID and Ad Unit IDs below, save settings, and set <span className="font-mono">ADMOB_ANDROID_APP_ID</span> in your APK build secrets.
+              Live Production Mode is active. Sample test IDs (<span className="font-mono">3940256099942544</span>) and blank units are strictly blocked so real users never see test ads. Paste your real <span className="font-mono">ca-app-pub-1024293863647092</span> App ID and Ad Unit IDs below, save settings, and set <span className="font-mono">ADMOB_ANDROID_APP_ID</span> in your APK build secrets.
             </p>
           </div>
         ) : null}
@@ -604,7 +879,7 @@ export function AdminAdMobPanel({
               placeholder={ADMOB_TEST_UNIT_IDS.native}
             />
           </div>
-          <div className="md:col-span-2">
+          <div>
             <span className="ag-lbl" style={{ marginTop: 0 }}>
               App Promotion (Google Play Native) Ad Unit ID
             </span>
@@ -617,22 +892,54 @@ export function AdminAdMobPanel({
               placeholder={ADMOB_TEST_UNIT_IDS.app_promo}
             />
           </div>
+          <div>
+            <span className="ag-lbl" style={{ marginTop: 0 }}>
+              App Open Ad Unit ID
+            </span>
+            <input
+              className="ag-input font-mono text-xs"
+              value={setDraft.admobAppOpenUnitId || ''}
+              onChange={(e) =>
+                setSetDraft((s) => ({ ...s, admobAppOpenUnitId: e.target.value }))
+              }
+              placeholder={ADMOB_TEST_UNIT_IDS.app_open}
+            />
+          </div>
         </div>
 
-        <div className="rounded-xl border border-[#19305c] bg-[#071024] p-3 text-[11px] text-[#94a3b8] space-y-1">
-          <p className="font-bold text-[#38bdf8]">
-            SSV &amp; Revenue Sync Server Configuration
-          </p>
-          <p>
-            Configure your AdMob Server-Side Verification callback URL to{' '}
-            <span className="font-mono text-white">
-              {typeof window !== 'undefined' ? window.location.origin : ''}/api/admob/ssv
-            </span>{' '}
-            and optionally add <span className="font-mono text-white">ADMOB_PUBLISHER_ID</span>,{' '}
-            <span className="font-mono text-white">ADMOB_CLIENT_ID</span>,{' '}
-            <span className="font-mono text-white">ADMOB_CLIENT_SECRET</span>, and{' '}
-            <span className="font-mono text-white">ADMOB_REFRESH_TOKEN</span> in server secrets for live 30-day revenue/eCPM reporting.
-          </p>
+        <div className="rounded-xl border border-[#19305c] bg-[#071024] p-3 text-[11px] text-[#94a3b8] space-y-2">
+          <div>
+            <p className="font-bold text-emerald-300">
+              Verified app-ads.txt Publisher Authorization Live
+            </p>
+            <p className="mt-0.5">
+              Hosted at{' '}
+              <a
+                href="/app-ads.txt"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[#38bdf8] hover:underline"
+              >
+                {typeof window !== 'undefined' ? window.location.origin : ''}/app-ads.txt
+              </a>
+              {': '}
+              <span className="font-mono text-white">
+                google.com, pub-1024293863647092, DIRECT, f08c47fec0942fa0
+              </span>
+            </p>
+          </div>
+          <div>
+            <p className="font-bold text-[#38bdf8]">
+              Server-Side Verification (SSV) Callback
+            </p>
+            <p className="mt-0.5">
+              Set your AdMob SSV callback URL to{' '}
+              <span className="font-mono text-white">
+                {typeof window !== 'undefined' ? window.location.origin : ''}/api/admob/ssv
+              </span>
+              .
+            </p>
+          </div>
         </div>
       </div>
     </form>

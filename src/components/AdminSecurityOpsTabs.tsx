@@ -8,14 +8,15 @@ import {
   AlertTriangle,
   Bell,
   Camera,
+  CheckCircle2,
   Clock,
   Coins,
   Download,
   Edit3,
   EyeOff,
   FileText,
-  Headphones,
   Lock,
+  RefreshCw,
   Search,
   Send,
   Shield,
@@ -33,13 +34,10 @@ import {
   AdminActorMeta,
   AdminPermission,
   ALL_ADMIN_PERMISSIONS,
-  addTicketInternalNote,
-  adminUpdateSupportTicket,
   deleteAppNotification,
   ESPORTS_NOTIFICATION_PRESETS,
   exportAdminLogsCsv,
   exportCoinLedgerCsv,
-  fetchTicketInternalNotes,
   JUNIOR_MOD_DEFAULT_RESTRICTED_VIEWS,
   removeAdminGrant,
   ROLE_DESCRIPTIONS,
@@ -51,9 +49,12 @@ import {
 import { formatAuthError } from '../services/agBattleService';
 import {
   deliverLocalOsNotification,
+  fetchPushDiagnostics,
   fetchServerPushStats,
+  PushDiagnosticsResponse,
   requestPushPermission,
   ServerPushStatsResponse,
+  triggerDueScheduledPushes,
 } from '../services/pushNotificationService';
 import {
   AdminActivityLog,
@@ -66,14 +67,14 @@ import {
   LoginActivityLog,
   NotificationCategory,
   PublicSettings,
-  SupportInternalNote,
   SupportTicket,
-  SupportTicketCategory,
-  SupportTicketStatus,
+  Tournament,
   UserActivityEvent,
   UserSessionRecord,
+  UserProfile,
 } from '../types/ag';
 import { formatFirestoreTime, formatRelativeTimeAgo } from '../utils/imageUtils';
+import { AdminSupportWorkspace } from './AdminSupportWorkspace';
 
 /* ==================== 1. LOGIN & ACTIVITY TRACKING VIEW ==================== */
 
@@ -744,254 +745,31 @@ export function CoinLedgerView({
 
 export function SupportManagementView({
   tickets,
+  players = [],
+  adminsList = [],
+  pubSet,
   actor,
+  onInspectUser,
   showToast,
 }: {
   tickets: SupportTicket[];
+  players?: UserProfile[];
+  adminsList?: AdminGrant[];
+  pubSet?: PublicSettings;
   actor: AdminActorMeta;
+  onInspectUser?: (uid: string) => void;
   showToast: (msg: string) => void;
 }) {
-  const [statusFilter, setStatusFilter] = useState<'all' | SupportTicketStatus>('pending');
-  const [catFilter, setCatFilter] = useState<'all' | SupportTicketCategory>('all');
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [notesByTicket, setNotesByTicket] = useState<Record<string, SupportInternalNote[]>>({});
-  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  const filtered = useMemo(
-    () =>
-      tickets.filter((t) => {
-        if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-        if (catFilter !== 'all' && t.category !== catFilter) return false;
-        return true;
-      }),
-    [tickets, statusFilter, catFilter]
-  );
-
-  const handleToggleNotes = async (ticketId: string) => {
-    if (expandedId === ticketId) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(ticketId);
-    try {
-      const notes = await fetchTicketInternalNotes(ticketId);
-      setNotesByTicket((prev) => ({ ...prev, [ticketId]: notes }));
-    } catch {
-      showToast('Could not load internal notes');
-    }
-  };
-
-  const handleSaveTicket = async (t: SupportTicket, status: SupportTicketStatus) => {
-    setBusyId(t.id);
-    try {
-      const reply = (replyDrafts[t.id] ?? t.replyText ?? '').trim();
-      await adminUpdateSupportTicket(t, status, reply, actor);
-      showToast(`Ticket marked ${status}`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to update ticket');
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleAddInternalNote = async (ticketId: string) => {
-    const text = (noteDrafts[ticketId] || '').trim();
-    if (!text) return showToast('Enter an internal note first');
-    try {
-      await addTicketInternalNote(ticketId, text, actor);
-      setNoteDrafts((prev) => ({ ...prev, [ticketId]: '' }));
-      const notes = await fetchTicketInternalNotes(ticketId);
-      setNotesByTicket((prev) => ({ ...prev, [ticketId]: notes }));
-      showToast('Internal staff note added');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not add note');
-    }
-  };
-
   return (
-    <main className="space-y-4">
-      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Headphones className="w-5 h-5 text-[#38bdf8]" />
-          <div>
-            <h2 className="text-base font-extrabold text-white">Support Tickets &amp; Cheat Reports</h2>
-            <p className="text-xs text-[#94a3b8]">
-              Reply to player tickets, investigate hacking/fraud reports, and record admin-only notes.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <select
-            className="ag-input text-xs"
-            style={{ marginTop: 0, width: 'auto' }}
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-          >
-            <option value="all">All Statuses ({tickets.length})</option>
-            <option value="pending">Pending</option>
-            <option value="resolved">Resolved</option>
-            <option value="rejected">Rejected</option>
-          </select>
-          <select
-            className="ag-input text-xs"
-            style={{ marginTop: 0, width: 'auto' }}
-            value={catFilter}
-            onChange={(e) => setCatFilter(e.target.value as typeof catFilter)}
-          >
-            <option value="all">All Categories</option>
-            <option value="cheat_report">Cheat / Fraud Reports</option>
-            <option value="payment">Payment Issues</option>
-            <option value="tournament">Tournament Disputes</option>
-            <option value="account">Account Help</option>
-            <option value="other">Other</option>
-          </select>
-        </div>
-      </div>
-
-      {filtered.length > 0 ? (
-        <div className="space-y-3">
-          {filtered.map((t) => (
-            <div key={t.id} className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                        t.category === 'cheat_report'
-                          ? 'bg-red-500/20 text-red-300'
-                          : 'bg-[#152447] text-sky-300'
-                      }`}
-                    >
-                      {t.category.replace('_', ' ')}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase ${
-                        t.status === 'resolved'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : t.status === 'rejected'
-                          ? 'bg-red-500/20 text-red-300'
-                          : 'bg-amber-500/20 text-amber-300'
-                      }`}
-                    >
-                      {t.status}
-                    </span>
-                    <span className="text-[11px] font-mono text-[#7d8db0]">
-                      {formatFirestoreTime(t.createdAt)}
-                    </span>
-                  </div>
-                  <h3 className="text-sm font-extrabold text-white mt-1.5">{t.subject}</h3>
-                  <p className="text-[11px] text-[#94a3b8] font-mono">
-                    From: {t.userIgn} ({t.userEmail}) · UID: {t.userId}
-                  </p>
-                  {t.reportedIgnOrUid ? (
-                    <p className="text-xs font-bold text-amber-300 mt-1">
-                      Reported Suspect IGN / FF UID: {t.reportedIgnOrUid}
-                    </p>
-                  ) : null}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void handleToggleNotes(t.id)}
-                  className="text-xs font-bold text-[#38bdf8] hover:underline shrink-0"
-                >
-                  {expandedId === t.id ? 'Hide Internal Notes' : 'Internal Staff Notes'}
-                </button>
-              </div>
-
-              <p className="text-xs text-[#e2e8f0] whitespace-pre-line bg-[#070e22] rounded-xl p-3 border border-[#18274d]">
-                {t.description}
-              </p>
-
-              <div className="space-y-2">
-                <textarea
-                  rows={2}
-                  className="ag-input text-xs"
-                  style={{ marginTop: 0 }}
-                  value={replyDrafts[t.id] ?? t.replyText ?? ''}
-                  onChange={(e) =>
-                    setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
-                  }
-                  placeholder="Write response visible to player..."
-                />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busyId === t.id}
-                    onClick={() => void handleSaveTicket(t, 'resolved')}
-                    className="ag-btn sm ok"
-                  >
-                    Reply &amp; Resolve
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === t.id}
-                    onClick={() => void handleSaveTicket(t, 'pending')}
-                    className="ag-btn sm ghost"
-                  >
-                    Save Reply (Keep Pending)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === t.id}
-                    onClick={() => void handleSaveTicket(t, 'rejected')}
-                    className="ag-btn sm bad"
-                  >
-                    Reject Ticket
-                  </button>
-                </div>
-              </div>
-
-              {expandedId === t.id ? (
-                <div className="rounded-xl border border-amber-500/30 bg-[#070d1d] p-3 space-y-2">
-                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">
-                    Admin-Only Internal Notes (Hidden from Players)
-                  </p>
-                  <div className="space-y-1.5">
-                    {(notesByTicket[t.id] || []).map((n) => (
-                      <div key={n.id} className="text-xs text-[#cbd5e1] border-b border-[#18274d] pb-1.5">
-                        <p>{n.note}</p>
-                        <p className="text-[10px] text-[#7d8db0] font-mono">
-                          {n.adminEmail} · {formatFirestoreTime(n.createdAt)}
-                        </p>
-                      </div>
-                    ))}
-                    {(notesByTicket[t.id] || []).length === 0 ? (
-                      <p className="text-[11px] text-[#7d8db0]">No internal notes yet.</p>
-                    ) : null}
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      className="ag-input flex-1 text-xs"
-                      style={{ marginTop: 0 }}
-                      value={noteDrafts[t.id] || ''}
-                      onChange={(e) =>
-                        setNoteDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
-                      }
-                      placeholder="Add internal investigation note..."
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleAddInternalNote(t.id)}
-                      className="ag-btn sm"
-                    >
-                      Add Note
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="ag-card text-center py-8 text-xs text-[#7d8db0]">
-          No support tickets in this queue.
-        </div>
-      )}
-    </main>
+    <AdminSupportWorkspace
+      tickets={tickets}
+      players={players}
+      adminsList={adminsList}
+      pubSet={pubSet}
+      actor={actor}
+      onInspectUser={onInspectUser}
+      showToast={showToast}
+    />
   );
 }
 
@@ -1000,6 +778,7 @@ export function SupportManagementView({
 export function NotificationsAdminView({
   pubSet,
   players,
+  tournaments = [],
   notifications,
   actor,
   canDelete,
@@ -1007,6 +786,7 @@ export function NotificationsAdminView({
 }: {
   pubSet: PublicSettings;
   players: AdminSafeUser[];
+  tournaments?: Tournament[];
   notifications: AppNotification[];
   actor: AdminActorMeta;
   canDelete: boolean;
@@ -1015,39 +795,128 @@ export function NotificationsAdminView({
   const [title, setTitle] = useState('Full Map Match Add Time 🚨');
   const [message, setMessage] = useState('2pm Add Match Time ‼️\nJaldi Se Jaldi Active Ho Jao 🚨');
   const [category, setCategory] = useState<NotificationCategory>('tournament');
-  const [targetType, setTargetType] = useState<'all' | 'group' | 'user'>('all');
+  const [priority, setPriority] = useState<'normal' | 'urgent'>('normal');
+  const [targetType, setTargetType] = useState<'all' | 'group' | 'user' | 'users' | 'tournament'>('all');
   const [targetGroup, setTargetGroup] = useState<'active' | 'verified' | 'participants'>('active');
   const [targetUserId, setTargetUserId] = useState('');
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [userSearch, setUserSearch] = useState('');
+  const [targetTournamentId, setTargetTournamentId] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [actionLabel, setActionLabel] = useState('');
+  const [actionUrl, setActionUrl] = useState('');
   const [scheduleDatetime, setScheduleDatetime] = useState('');
   const [sending, setSending] = useState(false);
+  const [processingScheduled, setProcessingScheduled] = useState(false);
+  const [loadingStats, setLoadingStats] = useState(false);
   const [pushStats, setPushStats] = useState<ServerPushStatsResponse | null>(null);
+  const [diagnostics, setDiagnostics] = useState<PushDiagnosticsResponse | null>(null);
 
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
   const refreshPushStats = async () => {
     const token = await auth.currentUser?.getIdToken().catch(() => null);
     if (!token) return;
-    const stats = await fetchServerPushStats(token);
-    if (stats) setPushStats(stats);
+    setLoadingStats(true);
+    try {
+      const [stats, diag] = await Promise.all([
+        fetchServerPushStats(token),
+        fetchPushDiagnostics(token),
+      ]);
+      if (stats) setPushStats(stats);
+      if (diag) setDiagnostics(diag);
+    } finally {
+      setLoadingStats(false);
+    }
   };
 
   useEffect(() => {
     void refreshPushStats();
   }, [notifications.length]);
 
+  const filteredPlayersForMulti = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    const list = q
+      ? players.filter((p) =>
+          `${p.ign || ''} ${p.name || ''} ${p.email || ''} ${p.ffuid || ''} ${p.uid || ''}`
+            .toLowerCase()
+            .includes(q)
+        )
+      : players;
+    return list.slice(0, 60);
+  }, [players, userSearch]);
+
+  const toggleSelectedUser = (uid: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid].slice(0, 100)
+    );
+  };
+
+  const kpis = useMemo(() => {
+    const statsList = Object.values(pushStats?.statsById || {});
+    let totalSent = 0;
+    let totalFailed = 0;
+    let scheduledCount = 0;
+    statsList.forEach((s) => {
+      totalSent += Number(s.sent) || 0;
+      totalFailed += Number(s.failed) || 0;
+      if (s.scheduled) scheduledCount += 1;
+    });
+    return {
+      totalDispatched: notifications.length,
+      fcmDelivered: totalSent,
+      totalFailed,
+      scheduledCount,
+      fcmTokens: pushStats?.fcmTokenCount ?? 0,
+      webPushSubs: pushStats?.webPushCount ?? 0,
+    };
+  }, [pushStats, notifications.length]);
+
+  const deliveryErrors = useMemo(() => {
+    const rows: {
+      notifId: string;
+      title: string;
+      atMs: number;
+      code: string;
+      message: string;
+    }[] = [];
+    Object.values(pushStats?.statsById || {}).forEach((st) => {
+      (st.errors || []).forEach((err) => {
+        rows.push({
+          notifId: st.notificationId || '',
+          title: st.title || 'Push Notification',
+          atMs: st.updatedAtMs || 0,
+          code: err.code || 'unknown',
+          message: err.message || 'Delivery failed',
+        });
+      });
+    });
+    return rows.sort((a, b) => b.atMs - a.atMs).slice(0, 20);
+  }, [pushStats]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     setSending(true);
     try {
       const scheduledForMs = scheduleDatetime ? new Date(scheduleDatetime).getTime() : undefined;
+      if (scheduledForMs && Number.isFinite(scheduledForMs) && scheduledForMs < Date.now() - 60_000) {
+        showToast('Choose a future date/time to schedule, or leave blank to send now.');
+        return;
+      }
       const result = await sendTargetedNotification(
         {
           title,
           message,
           category,
+          priority,
           targetType,
           targetGroup: targetType === 'group' ? targetGroup : undefined,
           targetUserId: targetType === 'user' ? targetUserId : undefined,
+          targetUserIds: targetType === 'users' ? selectedUserIds : undefined,
+          targetTournamentId: targetType === 'tournament' ? targetTournamentId : undefined,
+          imageUrl: imageUrl.trim() || undefined,
+          actionLabel: actionLabel.trim() || undefined,
+          actionUrl: actionUrl.trim() || undefined,
           scheduledForMs: Number.isFinite(scheduledForMs) ? scheduledForMs : undefined,
         },
         actor
@@ -1055,12 +924,14 @@ export function NotificationsAdminView({
       void refreshPushStats();
       if (result.scheduled) {
         showToast(
-          `Scheduled push queued (${result.totalTargets ?? 0} subscribed device(s) targeted)`
+          `Scheduled push queued (${result.totalTargets ?? 0} device(s) targeted)`
         );
       } else if (typeof result.totalTargets === 'number') {
         showToast(
           result.totalTargets > 0
-            ? `Push sent to ${result.sent ?? 0}/${result.totalTargets} device(s) + inbox`
+            ? `Push sent to ${result.sent ?? 0}/${result.totalTargets} device(s)${
+                (result.failed || 0) > 0 ? ` · ${result.failed} failed` : ''
+              } + inbox`
             : 'Saved to player inbox (0 subscribed push devices yet)'
         );
       } else {
@@ -1070,6 +941,25 @@ export function NotificationsAdminView({
       showToast(err instanceof Error ? err.message : 'Could not dispatch notification');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleProcessDueScheduled = async () => {
+    const token = await auth.currentUser?.getIdToken().catch(() => null);
+    if (!token) return;
+    setProcessingScheduled(true);
+    try {
+      const res = await triggerDueScheduledPushes(token);
+      if (!res) {
+        showToast('Could not check scheduled pushes right now.');
+      } else if (res.processed > 0) {
+        showToast(`Processed ${res.processed} due scheduled push notification(s)!`);
+      } else {
+        showToast(`No due scheduled notifications ready (${res.remainingScheduled ?? 0} pending).`);
+      }
+      await refreshPushStats();
+    } finally {
+      setProcessingScheduled(false);
     }
   };
 
@@ -1094,6 +984,118 @@ export function NotificationsAdminView({
 
   return (
     <main className="space-y-4">
+      {/* Firebase Project Mismatch / Diagnostics Warning Banner */}
+      {diagnostics && diagnostics.projectMismatch ? (
+        <div className="rounded-2xl border border-rose-500/50 bg-rose-950/40 p-4 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-rose-100 space-y-1 min-w-0">
+            <p className="font-extrabold text-rose-200">
+              Firebase Project Mismatch Detected — Android Push Delivery Affected
+            </p>
+            <p className="text-rose-100/90 leading-relaxed">
+              Web/Backend uses Firebase project{' '}
+              <span className="font-mono font-bold text-white">
+                {diagnostics.webFirebaseProjectId || 'unknown'}
+              </span>{' '}
+              (sender{' '}
+              <span className="font-mono font-bold text-white">
+                {diagnostics.webMessagingSenderId || 'unknown'}
+              </span>
+              ), while <span className="font-mono">android/app/google-services.json</span> is linked to{' '}
+              <span className="font-mono font-bold text-white">
+                {diagnostics.androidProjectId || 'unknown'}
+              </span>{' '}
+              (project number{' '}
+              <span className="font-mono font-bold text-white">
+                {diagnostics.androidProjectNumber || 'unknown'}
+              </span>
+              ). Replace <span className="font-mono">android/app/google-services.json</span> with the file downloaded from{' '}
+              <span className="font-mono font-bold text-white">{diagnostics.webFirebaseProjectId}</span> and rebuild the APK.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Delivery KPI Bar */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">Total Sent</p>
+          <p className="text-lg font-black text-white mt-0.5 tabular-nums">{kpis.totalDispatched}</p>
+        </div>
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">FCM Delivered</p>
+          <p className="text-lg font-black text-emerald-400 mt-0.5 tabular-nums">{kpis.fcmDelivered}</p>
+        </div>
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">Failed Deliveries</p>
+          <p className="text-lg font-black text-rose-400 mt-0.5 tabular-nums">{kpis.totalFailed}</p>
+        </div>
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">Active FCM Tokens</p>
+          <p className="text-lg font-black text-sky-400 mt-0.5 tabular-nums">{kpis.fcmTokens}</p>
+        </div>
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">Web Push Subs</p>
+          <p className="text-lg font-black text-indigo-300 mt-0.5 tabular-nums">{kpis.webPushSubs}</p>
+        </div>
+        <div className="rounded-xl border border-[#1d315c] bg-[#0b1530] p-3">
+          <p className="text-[10.5px] font-bold text-[#94a3b8]">Scheduled</p>
+          <p className="text-lg font-black text-amber-300 mt-0.5 tabular-nums">{kpis.scheduledCount}</p>
+        </div>
+      </div>
+
+      {/* Diagnostics Action Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1d315c] bg-[#081024] px-3.5 py-2.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-3 text-slate-300">
+          <span className="inline-flex items-center gap-1.5">
+            {diagnostics?.fcmConfigured ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span>
+              FCM Admin SDK:{' '}
+              <strong className={diagnostics?.fcmConfigured ? 'text-emerald-300' : 'text-amber-300'}>
+                {diagnostics?.fcmConfigured ? 'Configured' : 'Env Required'}
+              </strong>
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            {diagnostics?.vapidConfigured ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span>
+              Web Push VAPID:{' '}
+              <strong className={diagnostics?.vapidConfigured ? 'text-emerald-300' : 'text-amber-300'}>
+                {diagnostics?.vapidConfigured ? 'Configured' : 'Env Required'}
+              </strong>
+            </span>
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleProcessDueScheduled()}
+            disabled={processingScheduled}
+            className="h-8 px-3 rounded-lg bg-[#162752] hover:bg-[#1e346b] border border-[#2a4585] text-[11px] font-bold text-amber-200 inline-flex items-center gap-1.5"
+          >
+            <Clock className={`w-3.5 h-3.5 ${processingScheduled ? 'animate-spin' : ''}`} />
+            <span>{processingScheduled ? 'Processing...' : 'Process Due Scheduled'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void refreshPushStats()}
+            disabled={loadingStats}
+            className="h-8 px-3 rounded-lg bg-[#0e1936] hover:bg-[#172852] border border-[#233b6e] text-[11px] font-bold text-sky-200 inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingStats ? 'animate-spin' : ''}`} />
+            <span>Refresh Stats</span>
+          </button>
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {/* Composer */}
         <form
@@ -1105,7 +1107,7 @@ export function NotificationsAdminView({
             <div>
               <h2 className="text-base font-extrabold text-white">Send Push Notification</h2>
               <p className="text-xs text-[#94a3b8]">
-                Delivers real OS / mobile notification tray alerts when players are offline, minimized, or closed
+                Delivers real OS tray alerts + persistent Notification Center entries across devices
               </p>
             </div>
           </div>
@@ -1133,22 +1135,40 @@ export function NotificationsAdminView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <span className="ag-lbl" style={{ marginTop: 0 }}>
-                Notification Category
+                Category
               </span>
               <select
                 className="ag-input"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as NotificationCategory)}
               >
-                <option value="tournament">Tournament Announcement</option>
+                <option value="tournament">Tournament</option>
+                <option value="match_update">Match Update</option>
+                <option value="payment">Payment / Wallet</option>
+                <option value="coins">AG Coins / Reward</option>
+                <option value="announcement">Admin Announcement</option>
+                <option value="important">Important Update</option>
                 <option value="push">Push Alert</option>
-                <option value="reward">Reward / Bonus Drop</option>
-                <option value="maintenance">Maintenance Notice</option>
+                <option value="reward">Bonus Drop</option>
+                <option value="maintenance">Maintenance</option>
                 <option value="app_update">App Update</option>
                 <option value="personal">Individual Notice</option>
+              </select>
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Priority
+              </span>
+              <select
+                className="ag-input"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as 'normal' | 'urgent')}
+              >
+                <option value="normal">Normal</option>
+                <option value="urgent">Urgent (High Priority)</option>
               </select>
             </div>
             <div>
@@ -1161,8 +1181,10 @@ export function NotificationsAdminView({
                 onChange={(e) => setTargetType(e.target.value as typeof targetType)}
               >
                 <option value="all">All Registered Users</option>
-                <option value="group">Specific User Group</option>
+                <option value="users">Selected Users (Multi)</option>
                 <option value="user">Single Selected User</option>
+                <option value="tournament">Tournament Participants</option>
+                <option value="group">Specific User Group</option>
               </select>
             </div>
           </div>
@@ -1179,7 +1201,27 @@ export function NotificationsAdminView({
               >
                 <option value="active">Active Non-Banned Players</option>
                 <option value="verified">Verified Account Holders</option>
-                <option value="participants">Tournament Participants</option>
+                <option value="participants">All Tournament Participants</option>
+              </select>
+            </div>
+          ) : null}
+
+          {targetType === 'tournament' ? (
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Select Tournament (All Registered Players)
+              </span>
+              <select
+                className="ag-input"
+                value={targetTournamentId}
+                onChange={(e) => setTargetTournamentId(e.target.value)}
+              >
+                <option value="">Choose tournament...</option>
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.status} · {t.filledSlots ?? 0}/{t.slots ?? 0} slots)
+                  </option>
+                ))}
               </select>
             </div>
           ) : null}
@@ -1201,6 +1243,61 @@ export function NotificationsAdminView({
                   </option>
                 ))}
               </select>
+            </div>
+          ) : null}
+
+          {targetType === 'users' ? (
+            <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-sky-300">
+                  Selected Users: {selectedUserIds.length}/100
+                </span>
+                {selectedUserIds.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserIds([])}
+                    className="text-[10.5px] font-bold text-rose-300 hover:underline"
+                  >
+                    Clear Selection
+                  </button>
+                ) : null}
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  className="ag-input pl-8 text-xs"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Search by IGN, name, email, or FF UID..."
+                />
+              </div>
+              <div className="max-h-40 overflow-y-auto divide-y divide-[#152447] rounded-lg border border-[#18294f]">
+                {filteredPlayersForMulti.map((p) => {
+                  const checked = selectedUserIds.includes(p.uid);
+                  return (
+                    <label
+                      key={p.uid}
+                      className="flex items-center gap-2.5 px-2.5 py-2 text-xs hover:bg-[#102045] cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSelectedUser(p.uid)}
+                        className="accent-[#2563eb]"
+                      />
+                      <span className="font-bold text-white truncate">
+                        {p.ign || p.name}
+                      </span>
+                      <span className="text-[10.5px] text-slate-400 truncate ml-auto">
+                        {p.email}
+                      </span>
+                    </label>
+                  );
+                })}
+                {filteredPlayersForMulti.length === 0 ? (
+                  <p className="text-[11px] text-slate-400 p-2.5">No matching players.</p>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -1229,22 +1326,66 @@ export function NotificationsAdminView({
             />
           </div>
 
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Optional Schedule Time (leave blank to send immediately)
-            </span>
-            <input
-              type="datetime-local"
-              className="ag-input font-mono text-xs"
-              value={scheduleDatetime}
-              onChange={(e) => setScheduleDatetime(e.target.value)}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Optional Image URL (HTTPS)
+              </span>
+              <input
+                className="ag-input text-xs font-mono"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="https://.../banner.jpg"
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Optional Schedule Time (future)
+              </span>
+              <input
+                type="datetime-local"
+                className="ag-input font-mono text-xs"
+                value={scheduleDatetime}
+                onChange={(e) => setScheduleDatetime(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Optional CTA Button Label
+              </span>
+              <input
+                className="ag-input text-xs"
+                value={actionLabel}
+                onChange={(e) => setActionLabel(e.target.value)}
+                placeholder="e.g. Open My Contests"
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Optional CTA Deep Link / URL
+              </span>
+              <input
+                className="ag-input text-xs font-mono"
+                value={actionUrl}
+                onChange={(e) => setActionUrl(e.target.value)}
+                placeholder="/?dest=contests"
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
             <button type="submit" disabled={sending} className="ag-btn flex-1">
               <Send className="w-4 h-4" />
-              <span>{sending ? 'Sending...' : 'Send Notification to Players'}</span>
+              <span>
+                {sending
+                  ? 'Sending...'
+                  : scheduleDatetime
+                  ? 'Schedule Notification'
+                  : 'Send Notification to Players'}
+              </span>
             </button>
             <button
               type="button"
@@ -1256,59 +1397,101 @@ export function NotificationsAdminView({
           </div>
         </form>
 
-        {/* Live Android OS Notification Drawer Preview */}
-        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
-          <div>
-            <h3 className="text-sm font-extrabold text-white">
-              Live Android Notification Drawer Preview
-            </h3>
-            <p className="text-xs text-[#94a3b8]">
-              How players will see your notification in their phone&apos;s shade and lock screen
-            </p>
-          </div>
+        {/* Live Android OS Notification Drawer Preview + Delivery Error Logs */}
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
+            <div>
+              <h3 className="text-sm font-extrabold text-white">
+                Live Android Notification Drawer Preview
+              </h3>
+              <p className="text-xs text-[#94a3b8]">
+                How players see this alert in their phone&apos;s shade and lock screen
+              </p>
+            </div>
 
-          {/* Realistic Android Drawer Mock */}
-          <div className="rounded-2xl bg-gradient-to-b from-slate-700/70 to-slate-800/80 p-4 border border-white/10">
-            <div className="rounded-[22px] bg-[#f4f5f7] text-slate-900 p-3.5 shadow-xl flex items-start gap-3">
-              <div className="relative shrink-0 mt-0.5">
-                <img
-                  src={logoSrc}
-                  alt={pubSet.appName}
-                  className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-slate-900"
-                />
-                <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow border border-slate-200">
-                  1
-                </span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-[14px] font-extrabold text-slate-950 leading-snug break-words">
-                    {title || 'Notification Title'}
-                  </p>
-                  <span className="text-[11px] text-slate-500 shrink-0 mt-0.5">now</span>
+            <div className="rounded-2xl bg-gradient-to-b from-slate-700/70 to-slate-800/80 p-4 border border-white/10">
+              <div className="rounded-[22px] bg-[#f4f5f7] text-slate-900 p-3.5 shadow-xl flex items-start gap-3">
+                <div className="relative shrink-0 mt-0.5">
+                  <img
+                    src={logoSrc}
+                    alt={pubSet.appName}
+                    className="w-11 h-11 rounded-xl object-cover border border-slate-200 bg-slate-900"
+                  />
+                  <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-white text-slate-900 text-[10px] font-black flex items-center justify-center shadow border border-slate-200">
+                    1
+                  </span>
                 </div>
-                <p className="text-[12.5px] text-slate-700 whitespace-pre-line leading-snug mt-1 break-words">
-                  {message || 'Your notification message preview appears here...'}
-                </p>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-[14px] font-extrabold text-slate-950 leading-snug break-words">
+                      {priority === 'urgent' ? '🚨 ' : ''}
+                      {title || 'Notification Title'}
+                    </p>
+                    <span className="text-[11px] text-slate-500 shrink-0 mt-0.5">now</span>
+                  </div>
+                  <p className="text-[12.5px] text-slate-700 whitespace-pre-line leading-snug mt-1 break-words">
+                    {message || 'Your notification message preview appears here...'}
+                  </p>
+                  {imageUrl && /^https:\/\//i.test(imageUrl.trim()) ? (
+                    <img
+                      src={imageUrl.trim()}
+                      alt=""
+                      className="mt-2 w-full max-h-32 object-cover rounded-lg border border-slate-200"
+                    />
+                  ) : null}
+                  {actionLabel ? (
+                    <span className="inline-block mt-1.5 text-[11px] font-extrabold text-blue-700">
+                      {actionLabel} →
+                    </span>
+                  ) : null}
+                </div>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3 text-[11px] text-[#94a3b8] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-bold text-white">Active Reach</p>
+                {pushStats ? (
+                  <span className="font-mono text-[10.5px] text-emerald-300 font-bold">
+                    {pushStats.activeDeviceCount} device(s) · {pushStats.uniqueUsersCount} user(s)
+                  </span>
+                ) : null}
+              </div>
+              <p>
+                • Never include plaintext Custom Room passwords in notification bodies — players tap through to My Contests to view them securely.
+              </p>
             </div>
           </div>
 
-          <div className="rounded-xl border border-[#1d315c] bg-[#081024] p-3 text-[11px] text-[#94a3b8] space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <p className="font-bold text-white">Delivery Notes</p>
-              {pushStats ? (
-                <span className="font-mono text-[10.5px] text-emerald-300 font-bold">
-                  {pushStats.activeDeviceCount} device(s) · {pushStats.uniqueUsersCount} user(s) subscribed
-                </span>
-              ) : null}
-            </div>
-            <p>
-              • Connected devices with &ldquo;Enable Match Alerts&rdquo; granted automatically display this alert in the Android / iOS / Desktop notification tray via Service Worker even when the app is closed.
-            </p>
-            <p>
-              • Active in-app players also receive a live heads-up toast banner and inbox badge.
-            </p>
+          {/* Delivery Error Logs */}
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5">
+            <h3 className="text-sm font-extrabold text-white">
+              Recent Delivery Error Logs ({deliveryErrors.length})
+            </h3>
+            {deliveryErrors.length > 0 ? (
+              <div className="max-h-52 overflow-y-auto divide-y divide-[#18294f] rounded-xl border border-[#1a2f5c] bg-[#060d1f]">
+                {deliveryErrors.map((err, i) => (
+                  <div key={`${err.notifId}_${i}`} className="px-3 py-2 text-[11px] space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white truncate">{err.title}</span>
+                      <span className="font-mono text-[10px] text-rose-300 shrink-0">
+                        [{err.code}]
+                      </span>
+                    </div>
+                    <p className="text-slate-300 break-words">{err.message}</p>
+                    {err.atMs > 0 ? (
+                      <p className="text-[10px] font-mono text-slate-500">
+                        {new Date(err.atMs).toLocaleString('en-IN')}
+                      </p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                No push delivery errors recorded yet.
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -1331,10 +1514,22 @@ export function NotificationsAdminView({
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="px-2 py-0.5 rounded bg-[#152447] text-[10px] font-extrabold uppercase text-sky-300">
-                          {n.category.replace('_', ' ')}
+                          {n.category.replace(/_/g, ' ')}
                         </span>
+                        {n.priority === 'urgent' ? (
+                          <span className="px-2 py-0.5 rounded bg-rose-500/20 text-[10px] font-extrabold uppercase text-rose-300">
+                            Urgent
+                          </span>
+                        ) : null}
                         <span className="px-2 py-0.5 rounded bg-amber-500/15 text-[10px] font-bold uppercase text-amber-300">
-                          Target: {n.targetType === 'group' ? n.targetGroup : n.targetType}
+                          Target:{' '}
+                          {n.targetType === 'group'
+                            ? n.targetGroup
+                            : n.targetType === 'users'
+                            ? `${n.targetUserIds?.length || 0} users`
+                            : n.targetType === 'tournament'
+                            ? 'tournament'
+                            : n.targetType}
                         </span>
                         {stat ? (
                           <span
@@ -1343,12 +1538,16 @@ export function NotificationsAdminView({
                                 ? 'bg-indigo-500/20 text-indigo-300'
                                 : stat.sent > 0
                                 ? 'bg-emerald-500/15 text-emerald-300'
+                                : (stat.failed || 0) > 0
+                                ? 'bg-rose-500/20 text-rose-300'
                                 : 'bg-slate-700/50 text-slate-300'
                             }`}
                           >
                             {stat.scheduled
                               ? `Scheduled (${stat.totalTargets})`
-                              : `Push: ${stat.sent}/${stat.totalTargets}`}
+                              : `Push: ${stat.sent}/${stat.totalTargets}${
+                                  (stat.failed || 0) > 0 ? ` · ${stat.failed} fail` : ''
+                                }`}
                           </span>
                         ) : null}
                       </div>

@@ -1,7 +1,7 @@
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { auth } from '../firebase';
 import { PublicSettings } from '../types/ag';
-import { isCapacitorNative, resolveApiUrl } from './capacitorBridge';
+import { isCapacitorNative, resolveApiUrl, safeParseJsonResponse } from './capacitorBridge';
 
 export type AdMobFormat =
   | 'banner'
@@ -9,7 +9,8 @@ export type AdMobFormat =
   | 'rewarded'
   | 'rewarded_interstitial'
   | 'native'
-  | 'app_promo';
+  | 'app_promo'
+  | 'app_open';
 
 export type AdMobPlacement = 'home' | 'tournaments' | 'results' | 'free_match' | 'earn';
 
@@ -22,6 +23,7 @@ export const ADMOB_TEST_UNIT_IDS: Record<AdMobFormat, string> = {
   rewarded_interstitial: 'ca-app-pub-3940256099942544/5354046379',
   native: 'ca-app-pub-3940256099942544/2247696110',
   app_promo: 'ca-app-pub-3940256099942544/2247696110',
+  app_open: 'ca-app-pub-3940256099942544/9257395921',
 };
 
 interface AGAdMobPlugin {
@@ -86,6 +88,9 @@ interface AGAdMobPlugin {
     height?: number;
     visible: boolean;
   }): Promise<{ heightDp?: number } | void>;
+  loadAppOpen?(options: { adUnitId: string }): Promise<{ loaded: boolean }>;
+  showAppOpen?(): Promise<{ shown: boolean; dismissed?: boolean }>;
+  isAppOpenAvailable?(): Promise<{ available: boolean }>;
   destroyNativeAd(options: { adId: string }): Promise<void>;
   addListener(
     eventName: 'adMobLoaded' | 'adMobFailed' | 'adMobImpression' | 'adMobClicked',
@@ -96,6 +101,7 @@ interface AGAdMobPlugin {
       heightDp?: number;
       code?: number;
       message?: string;
+      isNoFill?: boolean;
     }) => void
   ): Promise<PluginListenerHandle>;
 }
@@ -105,8 +111,116 @@ export const AGAdMob = registerPlugin<AGAdMobPlugin>('AGAdMob');
 let readyPromise: Promise<boolean> | null = null;
 let listenersBound = false;
 let privacyOptionsRequired = false;
-let navStepCounter = 0;
-let lastInterstitialAtMs = 0;
+
+export type AdMobRewardPurpose =
+  | 'watch_and_earn'
+  | 'watch_and_join_free'
+  | 'watch_and_join_paid';
+
+const DEFAULT_AUTO_TIMER_MINUTES = 5;
+const USER_IDLE_THRESHOLD_MS = 90_000;
+
+let smartTimerActiveUsageMs = 0;
+let smartTimerDue = false;
+let smartTimerLastTickMs = 0;
+let smartTimerLastActivityMs = Date.now();
+let smartTimerForegroundActive = typeof document !== 'undefined' ? !document.hidden : true;
+let smartTimerLastInterstitialEndMs = 0;
+let smartTimerInFlight = false;
+
+export function getSmartAutoTimerIntervalMs(pubSet?: Partial<PublicSettings>): number {
+  const raw = Number(pubSet?.admobAutoTimerMinutes ?? DEFAULT_AUTO_TIMER_MINUTES);
+  const mins = Number.isFinite(raw)
+    ? Math.max(1, Math.min(60, Math.floor(raw)))
+    : DEFAULT_AUTO_TIMER_MINUTES;
+  return mins * 60_000;
+}
+
+export function getSmartAutoTimerCooldownMs(intervalMs: number): number {
+  return Math.max(45_000, Math.min(90_000, Math.floor(intervalMs * 0.5)));
+}
+
+export function recordSmartAdUserActivity(nowMs = Date.now()): void {
+  smartTimerLastActivityMs = nowMs;
+}
+
+export function setSmartAutoAdAppActive(active: boolean, nowMs = Date.now()): void {
+  smartTimerForegroundActive = active;
+  if (active) {
+    smartTimerLastTickMs = nowMs;
+    smartTimerLastActivityMs = nowMs;
+  } else {
+    smartTimerLastTickMs = 0;
+  }
+}
+
+export function resetSmartAutoAdTimer(nowMs = Date.now()): void {
+  smartTimerActiveUsageMs = 0;
+  smartTimerDue = false;
+  smartTimerLastTickMs = nowMs;
+  smartTimerLastInterstitialEndMs = nowMs;
+}
+
+export function getSmartAutoAdState() {
+  return {
+    activeUsageMs: smartTimerActiveUsageMs,
+    due: smartTimerDue,
+    foregroundActive: smartTimerForegroundActive,
+    lastActivityMs: smartTimerLastActivityMs,
+    lastInterstitialEndMs: smartTimerLastInterstitialEndMs,
+    inFlight: smartTimerInFlight,
+  };
+}
+
+export function tickSmartAutoAdTimer(
+  pubSet: Partial<PublicSettings>,
+  options?: {
+    nowMs?: number;
+    suppressAds?: boolean;
+    isForeground?: boolean;
+  }
+): { activeUsageMs: number; intervalMs: number; due: boolean } {
+  const now = options?.nowMs ?? Date.now();
+  const intervalMs = getSmartAutoTimerIntervalMs(pubSet);
+
+  if (
+    pubSet.admobEnabled === false ||
+    pubSet.admobInterstitialEnabled === false ||
+    pubSet.admobAutoTimerEnabled === false
+  ) {
+    smartTimerLastTickMs = 0;
+    smartTimerDue = false;
+    return { activeUsageMs: smartTimerActiveUsageMs, intervalMs, due: false };
+  }
+
+  const fg =
+    options?.isForeground ??
+    (smartTimerForegroundActive && (typeof document === 'undefined' || !document.hidden));
+  if (!fg || smartTimerInFlight || Boolean(activeRewardedWatchPromise)) {
+    smartTimerLastTickMs = 0;
+    return { activeUsageMs: smartTimerActiveUsageMs, intervalMs, due: smartTimerDue };
+  }
+
+  if (now - smartTimerLastActivityMs > USER_IDLE_THRESHOLD_MS) {
+    smartTimerLastTickMs = 0;
+    return { activeUsageMs: smartTimerActiveUsageMs, intervalMs, due: smartTimerDue };
+  }
+
+  if (smartTimerLastTickMs > 0 && now > smartTimerLastTickMs) {
+    const delta = Math.min(15_000, now - smartTimerLastTickMs);
+    smartTimerActiveUsageMs += delta;
+    if (smartTimerActiveUsageMs >= intervalMs) {
+      smartTimerDue = true;
+    }
+  }
+  smartTimerLastTickMs = now;
+
+  return {
+    activeUsageMs: smartTimerActiveUsageMs,
+    intervalMs,
+    due: smartTimerDue,
+  };
+}
 
 export function isGoogleTestAdId(id?: string): boolean {
   return (id || '').trim().includes('3940256099942544');
@@ -123,6 +237,7 @@ export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat):
     rewarded_interstitial: pubSet.admobRewardedInterstitialUnitId,
     native: pubSet.admobNativeUnitId,
     app_promo: pubSet.admobAppPromoUnitId || pubSet.admobNativeUnitId,
+    app_open: pubSet.admobAppOpenUnitId,
   };
   const custom = (map[format] || '').trim();
   if (!custom || isGoogleTestAdId(custom)) {
@@ -136,6 +251,9 @@ export async function trackAdMobEvent(input: {
   format: string;
   placement?: string;
   coins?: number;
+  errorCode?: number;
+  errorMessage?: string;
+  isNoFill?: boolean;
 }): Promise<void> {
   try {
     const user = auth.currentUser;
@@ -204,6 +322,9 @@ export async function ensureAdMobReady(pubSet: PublicSettings): Promise<boolean>
             eventType: 'failed',
             format: ev.format || 'banner',
             placement: ev.adId || undefined,
+            errorCode: typeof ev.code === 'number' ? ev.code : undefined,
+            errorMessage: typeof ev.message === 'string' ? ev.message.slice(0, 200) : undefined,
+            isNoFill: Boolean(ev.isNoFill || ev.code === 3),
           });
         }).catch(() => {});
       }
@@ -229,70 +350,230 @@ export async function ensureAdMobReady(pubSet: PublicSettings): Promise<boolean>
   return readyPromise;
 }
 
+export async function notifyNaturalScreenTransition(
+  pubSet: PublicSettings,
+  suppressAds: boolean,
+  transitionName = 'screen_transition'
+): Promise<boolean> {
+  const status = tickSmartAutoAdTimer(pubSet, { suppressAds });
+  if (!isCapacitorNative()) return false;
+  if (suppressAds) return false;
+  if (
+    pubSet.admobEnabled === false ||
+    pubSet.admobInterstitialEnabled === false ||
+    pubSet.admobAutoTimerEnabled === false
+  ) {
+    return false;
+  }
+  if (!status.due) return false;
+  if (smartTimerInFlight || activeRewardedWatchPromise) return false;
+
+  const cooldownMs = getSmartAutoTimerCooldownMs(status.intervalMs);
+  if (
+    smartTimerLastInterstitialEndMs > 0 &&
+    Date.now() - smartTimerLastInterstitialEndMs < cooldownMs
+  ) {
+    return false;
+  }
+
+  smartTimerInFlight = true;
+  try {
+    const adUnitId = resolveAdMobUnitId(pubSet, 'interstitial');
+    if (!adUnitId) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format: 'interstitial',
+        placement: `auto_timer_${transitionName}`.slice(0, 48),
+      });
+      smartTimerLastInterstitialEndMs = Date.now();
+      return false;
+    }
+    const ready = await ensureAdMobReady(pubSet);
+    if (!ready) return false;
+    await AGAdMob.loadInterstitial({ adUnitId });
+    const showRes = await AGAdMob.showInterstitial();
+    resetSmartAutoAdTimer(Date.now());
+    return Boolean(showRes?.shown ?? true);
+  } catch {
+    void trackAdMobEvent({
+      eventType: 'failed',
+      format: 'interstitial',
+      placement: `auto_timer_${transitionName}`.slice(0, 48),
+    });
+    smartTimerLastInterstitialEndMs = Date.now();
+    return false;
+  } finally {
+    smartTimerInFlight = false;
+    smartTimerLastTickMs = Date.now();
+  }
+}
+
 export async function showInterstitialIfEligible(
   pubSet: PublicSettings,
   suppressAds: boolean
 ): Promise<boolean> {
-  if (!isCapacitorNative()) return false;
-  if (suppressAds) return false;
-  if (pubSet.admobEnabled === false || pubSet.admobInterstitialEnabled === false) return false;
+  return notifyNaturalScreenTransition(pubSet, suppressAds, 'navigation');
+}
 
-  const freq = Math.max(1, Math.min(20, Number(pubSet.admobInterstitialFrequency ?? 3)));
-  navStepCounter += 1;
-  if (navStepCounter % freq !== 0) return false;
-  if (Date.now() - lastInterstitialAtMs < 45_000) return false;
+const APP_OPEN_LAST_SHOWN_KEY = 'ag_app_open_last_shown_ms_v1';
+let appOpenInFlight = false;
+let appOpenLastShownMemoryMs = 0;
 
+export function getAppOpenCooldownMs(pubSet?: Partial<PublicSettings>): number {
+  const raw = Number(pubSet?.admobAppOpenCooldownMinutes ?? 10);
+  const mins = Number.isFinite(raw) ? Math.max(1, Math.min(120, Math.floor(raw))) : 10;
+  return mins * 60_000;
+}
+
+export async function showAppOpenIfEligible(
+  pubSet: PublicSettings,
+  suppressAds: boolean
+): Promise<boolean> {
+  if (!isCapacitorNative() || suppressAds) return false;
+  if (pubSet.admobEnabled === false || !pubSet.admobAppOpenEnabled) return false;
+  if (appOpenInFlight || smartTimerInFlight || activeRewardedWatchPromise) return false;
+
+  const cooldownMs = getAppOpenCooldownMs(pubSet);
+  let lastShown = appOpenLastShownMemoryMs;
   try {
-    const adUnitId = resolveAdMobUnitId(pubSet, 'interstitial');
-    if (!adUnitId) return false;
+    if (typeof localStorage !== 'undefined') {
+      const stored = Number(localStorage.getItem(APP_OPEN_LAST_SHOWN_KEY) || 0);
+      if (Number.isFinite(stored) && stored > lastShown) lastShown = stored;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (lastShown > 0 && Date.now() - lastShown < cooldownMs) {
+    return false;
+  }
+
+  const adUnitId = resolveAdMobUnitId(pubSet, 'app_open');
+  if (!adUnitId) {
+    void trackAdMobEvent({
+      eventType: 'failed',
+      format: 'app_open',
+      placement: 'app_open_launch',
+      errorMessage: 'Production App Open Ad Unit ID missing or uses test ID',
+      isNoFill: false,
+    });
+    return false;
+  }
+  if (typeof AGAdMob.loadAppOpen !== 'function' || typeof AGAdMob.showAppOpen !== 'function') {
+    return false;
+  }
+
+  appOpenInFlight = true;
+  try {
     const ready = await ensureAdMobReady(pubSet);
     if (!ready) return false;
-    await AGAdMob.loadInterstitial({ adUnitId });
-    lastInterstitialAtMs = Date.now();
-    await AGAdMob.showInterstitial();
-    return true;
+    const avail = typeof AGAdMob.isAppOpenAvailable === 'function'
+      ? await AGAdMob.isAppOpenAvailable().catch(() => ({ available: false }))
+      : { available: false };
+    if (!avail?.available) {
+      await AGAdMob.loadAppOpen({ adUnitId });
+    }
+    const res = await AGAdMob.showAppOpen();
+    if (res?.shown) {
+      const now = Date.now();
+      appOpenLastShownMemoryMs = now;
+      try {
+        localStorage.setItem(APP_OPEN_LAST_SHOWN_KEY, String(now));
+      } catch {
+        // ignore
+      }
+      void AGAdMob.loadAppOpen({ adUnitId }).catch(() => {});
+      return true;
+    }
+    return false;
   } catch {
     return false;
+  } finally {
+    appOpenInFlight = false;
   }
 }
 
-export async function prepareAdMobRewardSession(
-  format: 'rewarded' | 'rewarded_interstitial',
-  expectedCoins: number
-): Promise<{
+let activeRewardedWatchPromise: Promise<{
   nonce: string;
-  signature: string;
-  customData: string;
-  expectedCoins: number;
-}> {
+  coinsApproved: number;
+  verificationMethod: string;
+}> | null = null;
+
+async function postRewardApiJson<T extends { error?: string }>(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  signInPrompt: string
+): Promise<{ status: number; ok: boolean; data: T | null }> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Please sign in first to watch a rewarded ad.');
+    throw new Error(signInPrompt);
   }
-  const token = await user.getIdToken();
-  const resp = await fetch(resolveApiUrl('/api/admob/reward/session'), {
+
+  let token = await user.getIdToken();
+  let resp = await fetch(resolveApiUrl(endpoint), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ format, expectedCoins }),
+    body: JSON.stringify(payload),
   });
-  const data = (await resp.json().catch(() => ({}))) as {
+
+  if (resp.status === 401) {
+    token = await user.getIdToken(true);
+    resp = await fetch(resolveApiUrl(endpoint), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  const data = await safeParseJsonResponse<T>(resp);
+  return { status: resp.status, ok: resp.ok, data };
+}
+
+export async function prepareAdMobRewardSession(
+  format: 'rewarded' | 'rewarded_interstitial',
+  expectedCoins: number,
+  purpose: AdMobRewardPurpose = 'watch_and_earn'
+): Promise<{
+  nonce: string;
+  signature: string;
+  customData: string;
+  expectedCoins: number;
+  purpose: AdMobRewardPurpose;
+}> {
+  const { ok, status, data } = await postRewardApiJson<{
     nonce?: string;
     signature?: string;
     customData?: string;
     expectedCoins?: number;
+    purpose?: AdMobRewardPurpose;
     error?: string;
-  };
-  if (!resp.ok || !data.nonce || !data.signature || !data.customData) {
-    throw new Error(data.error || 'Could not initialize ad reward session.');
+  }>(
+    '/api/admob/reward/session',
+    { format, expectedCoins, purpose },
+    'Please sign in first to watch a rewarded ad.'
+  );
+
+  if (!ok || !data?.nonce || !data?.signature || !data?.customData) {
+    if (!data && status >= 500) {
+      throw new Error('Reward server is temporarily unavailable. Please try again shortly.');
+    }
+    if (!data && status === 404) {
+      throw new Error('Reward session service unreachable (404). Please update AG BATTLE or retry.');
+    }
+    throw new Error(data?.error || 'Could not initialize ad reward session.');
   }
+
   return {
     nonce: data.nonce,
     signature: data.signature,
     customData: data.customData,
     expectedCoins: data.expectedCoins ?? expectedCoins,
+    purpose: data.purpose || purpose,
   };
 }
 
@@ -301,36 +582,43 @@ export async function verifyAdMobRewardClaim(input: {
   signature: string;
   format: 'rewarded' | 'rewarded_interstitial';
   nativeRewarded: boolean;
-}): Promise<{ verified: boolean; coinsApproved: number; verificationMethod: string }> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Sign in required to verify ad reward.');
-  }
-  const token = await user.getIdToken();
-  const resp = await fetch(resolveApiUrl('/api/admob/reward/verify'), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      ...input,
-      isNativeAndroid: isCapacitorNative(),
-    }),
-  });
-  const data = (await resp.json().catch(() => ({}))) as {
+  purpose?: AdMobRewardPurpose;
+}): Promise<{
+  verified: boolean;
+  coinsApproved: number;
+  verificationMethod: string;
+  transactionId?: string;
+  purpose?: AdMobRewardPurpose;
+}> {
+  const { ok, status, data } = await postRewardApiJson<{
     verified?: boolean;
     coinsApproved?: number;
     verificationMethod?: string;
+    transactionId?: string;
+    purpose?: AdMobRewardPurpose;
     error?: string;
-  };
-  if (!resp.ok || !data.verified) {
-    throw new Error(data.error || 'Ad reward verification failed.');
+  }>(
+    '/api/admob/reward/verify',
+    {
+      ...input,
+      isNativeAndroid: isCapacitorNative(),
+    },
+    'Sign in required to verify ad reward.'
+  );
+
+  if (!ok || !data?.verified) {
+    if (!data && status >= 500) {
+      throw new Error('Reward verification service temporarily unavailable. Please retry.');
+    }
+    throw new Error(data?.error || 'Ad reward verification failed.');
   }
+
   return {
     verified: true,
     coinsApproved: data.coinsApproved ?? 0,
     verificationMethod: data.verificationMethod || 'native_signed_session',
+    transactionId: data.transactionId,
+    purpose: data.purpose,
   };
 }
 
@@ -339,69 +627,203 @@ export async function watchVerifiedAdMobRewardedAd(
   uid: string,
   format: 'rewarded' | 'rewarded_interstitial',
   expectedCoins: number
-): Promise<{ coinsApproved: number; verificationMethod: string }> {
-  if (!isCapacitorNative()) {
-    throw new Error(
-      'Google AdMob Rewarded Video Ads run inside the official AG BATTLE Android APK.'
-    );
-  }
-  if (pubSet.admobEnabled === false) {
-    throw new Error('Advertisements are currently paused by the administrator.');
-  }
-  if (format === 'rewarded' && pubSet.admobRewardedEnabled === false) {
-    throw new Error('Rewarded ads are currently disabled.');
-  }
-  if (
-    format === 'rewarded_interstitial' &&
-    pubSet.admobRewardedInterstitialEnabled === false
-  ) {
-    throw new Error('Rewarded interstitial ads are currently disabled.');
+): Promise<{ nonce: string; coinsApproved: number; verificationMethod: string }> {
+  if (activeRewardedWatchPromise) {
+    return activeRewardedWatchPromise;
   }
 
-  const adUnitId = resolveAdMobUnitId(pubSet, format);
-  if (!adUnitId) {
-    throw new Error(
-      `Production ${format === 'rewarded_interstitial' ? 'Rewarded Interstitial' : 'Rewarded Video'} Ad Unit ID is not configured yet in Admin → AdMob Control.`
-    );
-  }
+  const run = async () => {
+    if (!isCapacitorNative()) {
+      throw new Error(
+        'Google AdMob Rewarded Video Ads run inside the official AG BATTLE Android APK.'
+      );
+    }
+    if (pubSet.admobEnabled === false) {
+      throw new Error('Advertisements are currently paused by the administrator.');
+    }
+    if (format === 'rewarded' && pubSet.admobRewardedEnabled === false) {
+      throw new Error('Rewarded ads are currently disabled.');
+    }
+    if (
+      format === 'rewarded_interstitial' &&
+      pubSet.admobRewardedInterstitialEnabled === false
+    ) {
+      throw new Error('Rewarded interstitial ads are currently disabled.');
+    }
 
-  const ready = await ensureAdMobReady(pubSet);
-  if (!ready) {
-    throw new Error('AdMob SDK is not ready or consent was declined.');
-  }
+    const adUnitId = resolveAdMobUnitId(pubSet, format);
+    if (!adUnitId) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format,
+        placement: 'watch_and_earn',
+      });
+      throw new Error(
+        `Production ${
+          format === 'rewarded_interstitial' ? 'Rewarded Interstitial' : 'Rewarded Video'
+        } Ad Unit ID is not configured yet in Admin → AdMob Control.`
+      );
+    }
 
-  const session = await prepareAdMobRewardSession(format, expectedCoins);
+    const ready = await ensureAdMobReady(pubSet);
+    if (!ready) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format,
+        placement: 'watch_and_earn',
+      });
+      throw new Error('AdMob SDK is not ready or consent was declined.');
+    }
 
-  let showResult: { rewarded: boolean; type?: string; amount?: number };
-  if (format === 'rewarded_interstitial') {
-    await AGAdMob.loadRewardedInterstitial({
-      adUnitId,
-      userId: uid,
-      customData: session.customData,
+    const session = await prepareAdMobRewardSession(format, expectedCoins, 'watch_and_earn');
+
+    let showResult: { rewarded: boolean; type?: string; amount?: number };
+    try {
+      if (format === 'rewarded_interstitial') {
+        await AGAdMob.loadRewardedInterstitial({
+          adUnitId,
+          userId: uid,
+          customData: session.customData,
+        });
+        showResult = await AGAdMob.showRewardedInterstitial();
+      } else {
+        await AGAdMob.loadRewarded({
+          adUnitId,
+          userId: uid,
+          customData: session.customData,
+        });
+        showResult = await AGAdMob.showRewarded();
+      }
+    } catch (err) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format,
+        placement: 'watch_and_earn',
+      });
+      throw err;
+    }
+
+    if (!showResult.rewarded) {
+      throw new Error('Ad closed before completion. Watch the full ad to earn AG Coins.');
+    }
+
+    const verified = await verifyAdMobRewardClaim({
+      nonce: session.nonce,
+      signature: session.signature,
+      format,
+      nativeRewarded: true,
+      purpose: 'watch_and_earn',
     });
-    showResult = await AGAdMob.showRewardedInterstitial();
-  } else {
-    await AGAdMob.loadRewarded({
-      adUnitId,
-      userId: uid,
-      customData: session.customData,
-    });
-    showResult = await AGAdMob.showRewarded();
-  }
 
-  if (!showResult.rewarded) {
-    throw new Error('Ad closed before completion. Watch the full ad to earn AG Coins.');
-  }
+    return {
+      nonce: session.nonce,
+      coinsApproved: verified.coinsApproved,
+      verificationMethod: verified.verificationMethod,
+    };
+  };
 
-  const verified = await verifyAdMobRewardClaim({
-    nonce: session.nonce,
-    signature: session.signature,
-    format,
-    nativeRewarded: true,
+  activeRewardedWatchPromise = run().finally(() => {
+    activeRewardedWatchPromise = null;
+    smartTimerLastInterstitialEndMs = Date.now();
   });
 
-  return {
-    coinsApproved: verified.coinsApproved,
-    verificationMethod: verified.verificationMethod,
+  return activeRewardedWatchPromise;
+}
+
+export async function watchJoinAdMobRewardedAd(
+  pubSet: PublicSettings,
+  uid: string,
+  purpose: 'watch_and_join_free' | 'watch_and_join_paid'
+): Promise<{ nonce: string; coinsApproved: number; verificationMethod: string }> {
+  if (activeRewardedWatchPromise) {
+    return activeRewardedWatchPromise;
+  }
+
+  const run = async () => {
+    if (!isCapacitorNative()) {
+      throw new Error(
+        'Google AdMob Rewarded Ads play inside the official AG BATTLE Android app.'
+      );
+    }
+    if (pubSet.admobEnabled === false || pubSet.admobRewardedEnabled === false) {
+      throw new Error('Rewarded ads are currently unavailable.');
+    }
+    if (pubSet.admobWatchJoinEnabled === false) {
+      throw new Error('Watch & Join ads are currently disabled.');
+    }
+    if (purpose === 'watch_and_join_free' && pubSet.admobWatchJoinFreeEnabled === false) {
+      throw new Error('Watch & Join ads for free matches are currently disabled.');
+    }
+    if (purpose === 'watch_and_join_paid' && pubSet.admobWatchJoinPaidEnabled === false) {
+      throw new Error('Watch & Join ads for paid matches are currently disabled.');
+    }
+
+    const adUnitId = resolveAdMobUnitId(pubSet, 'rewarded');
+    if (!adUnitId) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format: 'rewarded',
+        placement: purpose,
+      });
+      throw new Error(
+        'Rewarded Ad Unit ID is not configured yet. You can continue without watching an ad.'
+      );
+    }
+
+    const ready = await ensureAdMobReady(pubSet);
+    if (!ready) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format: 'rewarded',
+        placement: purpose,
+      });
+      throw new Error('AdMob SDK is unavailable right now. Please retry or continue without ad.');
+    }
+
+    const session = await prepareAdMobRewardSession('rewarded', 0, purpose);
+
+    let showResult: { rewarded: boolean; type?: string; amount?: number };
+    try {
+      await AGAdMob.loadRewarded({
+        adUnitId,
+        userId: uid,
+        customData: session.customData,
+      });
+      showResult = await AGAdMob.showRewarded();
+    } catch (err) {
+      void trackAdMobEvent({
+        eventType: 'failed',
+        format: 'rewarded',
+        placement: purpose,
+      });
+      throw err;
+    }
+
+    if (!showResult.rewarded) {
+      throw new Error(
+        'Ad closed before completion. Watch the full ad to continue, or select Continue Without Ad.'
+      );
+    }
+
+    const verified = await verifyAdMobRewardClaim({
+      nonce: session.nonce,
+      signature: session.signature,
+      format: 'rewarded',
+      nativeRewarded: true,
+      purpose,
+    });
+
+    return {
+      nonce: session.nonce,
+      coinsApproved: verified.coinsApproved,
+      verificationMethod: verified.verificationMethod,
+    };
   };
+
+  activeRewardedWatchPromise = run().finally(() => {
+    activeRewardedWatchPromise = null;
+    smartTimerLastInterstitialEndMs = Date.now();
+  });
+
+  return activeRewardedWatchPromise;
 }

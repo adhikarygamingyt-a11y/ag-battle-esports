@@ -132,6 +132,8 @@ interface AccountViewsProps {
   cameraControl: PlayerCameraController;
   joinedTournaments?: Tournament[];
   myCredentials?: Record<string, TournamentCredentials | null>;
+  initialSupportTicketId?: string;
+  onClearInitialSupportTicket?: () => void;
   onLogout: () => void;
   showToast: (msg: string) => void;
 }
@@ -163,6 +165,8 @@ export function AccountViews({
   cameraControl,
   joinedTournaments = [],
   myCredentials = {},
+  initialSupportTicketId,
+  onClearInitialSupportTicket,
   onLogout,
   showToast,
 }: AccountViewsProps) {
@@ -1492,6 +1496,8 @@ export function AccountViews({
         pubSet={pubSet}
         profile={profile}
         myTickets={mySupportTickets}
+        initialTicketId={initialSupportTicketId}
+        onClearInitialTicket={onClearInitialSupportTicket}
         onBack={() => setSubView('menu')}
         onCopy={copyText}
         showToast={showToast}

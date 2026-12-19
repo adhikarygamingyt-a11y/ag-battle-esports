@@ -72,10 +72,16 @@ export async function dispatchAdminPushQuietly(input: {
   title: string;
   message: string;
   category: NotificationCategory;
-  targetType: 'all' | 'group' | 'user' | 'users';
+  targetType: 'all' | 'group' | 'user' | 'users' | 'tournament';
   targetGroup?: 'active' | 'verified' | 'participants';
   targetUserId?: string;
   targetUserIds?: string[];
+  targetTournamentId?: string;
+  priority?: 'normal' | 'urgent';
+  imageUrl?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  ticketId?: string;
   url?: string;
 }): Promise<void> {
   try {
@@ -92,7 +98,13 @@ export async function dispatchAdminPushQuietly(input: {
         targetGroup: input.targetGroup,
         targetUserId: input.targetUserId,
         targetUserIds: input.targetUserIds,
-        url: input.url || getDefaultPushDestinationUrl(input.category),
+        targetTournamentId: input.targetTournamentId,
+        priority: input.priority,
+        imageUrl: input.imageUrl,
+        actionLabel: input.actionLabel,
+        actionUrl: input.actionUrl,
+        ticketId: input.ticketId,
+        url: input.url || input.actionUrl || getDefaultPushDestinationUrl(input.category),
       },
       idToken
     );
@@ -1443,26 +1455,42 @@ export const ESPORTS_NOTIFICATION_PRESETS: NotificationPresetTemplate[] = [
   {
     id: 'room_live',
     label: 'Room ID & Pass Live',
-    category: 'tournament',
+    category: 'match_update',
     title: 'Room ID & Password Live 🔑',
     message:
-      'Custom Room credentials are now live inside My Contests!\nJoin the room 10 mins before start time.',
+      'Custom Room credentials are now live inside My Contests!\nOpen the app to view credentials & join 10 mins before start.',
   },
   {
     id: 'starting_soon',
     label: 'Starting in 15 Mins',
-    category: 'push',
+    category: 'match_update',
     title: 'Match Starting in 15 Minutes ⏱️',
     message:
       'Check your slot number and keep POV screen recording ON before entering the custom room.',
   },
   {
-    id: 'reward_drop',
-    label: 'Reward / Bonus Drop',
-    category: 'reward',
-    title: 'Bonus Coins & Daily Tasks Active 🪙',
+    id: 'payment_update',
+    label: 'Payment Update',
+    category: 'payment',
+    title: 'Wallet & Payment Update 💳',
     message:
-      'Complete today’s Daily Check-In and Spin & Win tasks in the Earn tab to collect free 𝐀𝐆 coins!',
+      'Your latest deposit or withdrawal request has been reviewed. Open Wallet inside AG BATTLE for status.',
+  },
+  {
+    id: 'ag_coins_drop',
+    label: 'AG Coins Bonus',
+    category: 'coins',
+    title: 'Bonus AG Coins Active 🪙',
+    message:
+      'Complete today’s Daily Check-In and Watch & Earn tasks in the Earn tab to collect free AG Coins!',
+  },
+  {
+    id: 'app_update',
+    label: 'New APK Update',
+    category: 'app_update',
+    title: 'Important App Update Available ⬆️',
+    message:
+      'A new AG BATTLE update is ready with bug fixes and performance upgrades. Open Downloads to update now.',
   },
   {
     id: 'maintenance',
@@ -1477,8 +1505,10 @@ export const ESPORTS_NOTIFICATION_PRESETS: NotificationPresetTemplate[] = [
 export interface SendTargetedNotificationResult {
   notificationId: string;
   sent?: number;
+  failed?: number;
   totalTargets?: number;
   scheduled?: boolean;
+  errorSummary?: string;
 }
 
 export async function sendTargetedNotification(
@@ -1486,9 +1516,15 @@ export async function sendTargetedNotification(
     title: string;
     message: string;
     category: NotificationCategory;
-    targetType: 'all' | 'group' | 'user';
+    targetType: 'all' | 'group' | 'user' | 'users' | 'tournament';
     targetGroup?: 'active' | 'verified' | 'participants';
     targetUserId?: string;
+    targetUserIds?: string[];
+    targetTournamentId?: string;
+    priority?: 'normal' | 'urgent';
+    imageUrl?: string;
+    actionLabel?: string;
+    actionUrl?: string;
     scheduledForMs?: number;
     url?: string;
   },
@@ -1502,6 +1538,32 @@ export async function sendTargetedNotification(
   if (input.targetType === 'user' && !input.targetUserId?.trim()) {
     throw new Error('Select a target player for personal notification.');
   }
+  const cleanUserIds = Array.from(
+    new Set(
+      (input.targetUserIds || [])
+        .map((id) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 100);
+  if (input.targetType === 'users' && cleanUserIds.length === 0) {
+    throw new Error('Select at least one player for selected-users notification.');
+  }
+  if (input.targetType === 'tournament' && !input.targetTournamentId?.trim()) {
+    throw new Error('Select a tournament to notify its participants.');
+  }
+
+  const safeImageUrl =
+    input.imageUrl && /^https:\/\//i.test(input.imageUrl.trim())
+      ? input.imageUrl.trim().slice(0, 500)
+      : '';
+  const safeActionUrl =
+    input.actionUrl && (/^https?:\/\//i.test(input.actionUrl.trim()) || input.actionUrl.trim().startsWith('/'))
+      ? input.actionUrl.trim().slice(0, 500)
+      : '';
+  const safeActionLabel = (input.actionLabel || '').trim().slice(0, 40);
+  const priority = input.priority === 'urgent' ? 'urgent' : 'normal';
+  const targetUrl =
+    safeActionUrl || input.url || getDefaultPushDestinationUrl(input.category);
 
   const path = 'notifications';
   try {
@@ -1511,6 +1573,7 @@ export async function sendTargetedNotification(
       message,
       category: input.category,
       targetType: input.targetType,
+      priority,
       sentByEmail: actor.email.slice(0, 120),
       createdAt: serverTimestamp(),
     };
@@ -1520,13 +1583,58 @@ export async function sendTargetedNotification(
     if (input.targetType === 'user' && input.targetUserId) {
       payload.targetUserId = input.targetUserId.trim().slice(0, 128);
     }
+    if (input.targetType === 'users' && cleanUserIds.length > 0) {
+      payload.targetUserIds = cleanUserIds;
+    }
+    if (input.targetType === 'tournament' && input.targetTournamentId) {
+      payload.targetTournamentId = input.targetTournamentId.trim().slice(0, 128);
+    }
+    if (safeImageUrl) payload.imageUrl = safeImageUrl;
+    if (safeActionLabel) payload.actionLabel = safeActionLabel;
+    if (safeActionUrl) payload.actionUrl = safeActionUrl;
     if (input.scheduledForMs && input.scheduledForMs > 0) {
       payload.scheduledForMs = input.scheduledForMs;
     }
 
     await setDoc(ref, payload);
 
-    let delivery: { sent?: number; totalTargets?: number; scheduled?: boolean } | null = null;
+    // Mirror directly into per-user inboxNotifications subcollection for targeted users
+    const directInboxUids =
+      input.targetType === 'user' && input.targetUserId
+        ? [input.targetUserId.trim()]
+        : input.targetType === 'users'
+        ? cleanUserIds
+        : [];
+    if (directInboxUids.length > 0) {
+      const batch = writeBatch(db);
+      directInboxUids.slice(0, 200).forEach((uid) => {
+        batch.set(doc(db, 'users', uid, 'inboxNotifications', ref.id), {
+          notificationId: ref.id,
+          userId: uid,
+          title,
+          message,
+          category: input.category,
+          priority,
+          senderLabel: 'AG BATTLE Official',
+          read: false,
+          ...(safeImageUrl ? { imageUrl: safeImageUrl } : {}),
+          ...(safeActionLabel ? { actionLabel: safeActionLabel } : {}),
+          ...(safeActionUrl ? { actionUrl: safeActionUrl } : {}),
+          url: targetUrl,
+          createdAt: serverTimestamp(),
+          createdAtMs: Date.now(),
+        });
+      });
+      await batch.commit().catch(() => {});
+    }
+
+    let delivery: {
+      sent?: number;
+      failed?: number;
+      totalTargets?: number;
+      scheduled?: boolean;
+      errorSummary?: string;
+    } | null = null;
     const idToken = await auth.currentUser?.getIdToken().catch(() => null);
     if (idToken) {
       delivery = await sendServerPushNotification(
@@ -1541,9 +1649,18 @@ export async function sendTargetedNotification(
             input.targetType === 'user' && input.targetUserId
               ? input.targetUserId.trim().slice(0, 128)
               : undefined,
+          targetUserIds: input.targetType === 'users' ? cleanUserIds : undefined,
+          targetTournamentId:
+            input.targetType === 'tournament' && input.targetTournamentId
+              ? input.targetTournamentId.trim().slice(0, 128)
+              : undefined,
+          priority,
+          imageUrl: safeImageUrl || undefined,
+          actionLabel: safeActionLabel || undefined,
+          actionUrl: safeActionUrl || undefined,
           scheduledForMs:
             input.scheduledForMs && input.scheduledForMs > 0 ? input.scheduledForMs : undefined,
-          url: input.url || getDefaultPushDestinationUrl(input.category),
+          url: targetUrl,
         },
         idToken
       );
@@ -1554,19 +1671,29 @@ export async function sendTargetedNotification(
         action: 'Sent Push Notification',
         category: 'notification',
         targetType: input.targetType,
-        targetId: input.targetUserId || input.targetGroup || 'all_players',
+        targetId:
+          input.targetUserId ||
+          input.targetTournamentId ||
+          (cleanUserIds.length > 0 ? `${cleanUserIds.length}_users` : '') ||
+          input.targetGroup ||
+          'all_players',
         targetLabel: title,
-        details: `[${input.category}] To ${input.targetType}${
+        details: `[${input.category}/${priority}] To ${input.targetType}${
           input.targetGroup ? ` (${input.targetGroup})` : ''
-        }: ${message.slice(0, 140)}`,
+        }${input.targetTournamentId ? ` (${input.targetTournamentId})` : ''}: ${message.slice(
+          0,
+          140
+        )}`,
       },
       actor
     );
     return {
       notificationId: ref.id,
       sent: delivery?.sent,
+      failed: delivery?.failed,
       totalTargets: delivery?.totalTargets,
       scheduled: delivery?.scheduled,
+      errorSummary: delivery?.errorSummary,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);

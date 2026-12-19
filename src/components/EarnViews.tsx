@@ -27,9 +27,12 @@ import {
   claimPlayGameTask,
   claimWatchAdReward,
   claimWatchAdsBonusTask,
+  clearPendingAdMobReward,
+  enqueuePendingAdMobReward,
   getTodayKey,
   parseSpinSlices,
   performSpinAndWin,
+  reconcilePendingAdMobRewards,
 } from '../services/agBattleService';
 import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
 import { watchVerifiedAdMobRewardedAd } from '../utils/admobBridge';
@@ -138,6 +141,18 @@ export function EarnViews({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void reconcilePendingAdMobRewards(profile.uid, adsToday, watchAdsLimit).then((credited) => {
+      if (active && credited > 0) {
+        showToast(`+${credited} pending 𝐀𝐆 Coins credited to your wallet!`);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile.uid, adsToday, watchAdsLimit, showToast]);
+
   const handleStartWatchAd = async (format: 'rewarded' | 'rewarded_interstitial' = 'rewarded') => {
     if (busyAction || adLoadingFormat) return;
     if (adsToday >= watchAdsLimit) {
@@ -145,6 +160,7 @@ export function EarnViews({
       return;
     }
     const rewardAmount = format === 'rewarded_interstitial' ? rewardedInterstitialCoins : watchAdCoins;
+    const claimFormat = format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad';
     setAdLoadingFormat(format);
     setBusyAction(true);
     try {
@@ -154,13 +170,22 @@ export function EarnViews({
         format,
         rewardAmount
       );
+      const approvedCoins = verified.coinsApproved || rewardAmount;
+      enqueuePendingAdMobReward(profile.uid, {
+        nonce: verified.nonce,
+        format: claimFormat,
+        amount: approvedCoins,
+        dailyLimit: watchAdsLimit,
+        verifiedAtMs: Date.now(),
+      });
       const earned = await claimWatchAdReward(
         profile.uid,
         adsToday,
-        verified.coinsApproved || rewardAmount,
+        approvedCoins,
         watchAdsLimit,
-        format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad'
+        claimFormat
       );
+      clearPendingAdMobReward(profile.uid, verified.nonce);
       showToast(`+${earned} 𝐀𝐆 Coins verified and added to your wallet!`);
     } catch (err) {
       showToast(toFriendlyError(err, 'Could not verify AdMob reward'));

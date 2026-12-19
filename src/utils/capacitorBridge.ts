@@ -204,11 +204,22 @@ interface AGPushPluginInterface {
   requestNotificationPermission(): Promise<NativePushPermissionStatus>;
   openNotificationSettings(): Promise<{ opened: boolean }>;
   registerFcm(): Promise<{ ok: boolean; token?: string; error?: string }>;
+  getPushDiagnostics?(): Promise<{
+    packageName?: string;
+    gcmDefaultSenderId?: string;
+    googleAppId?: string;
+    projectId?: string;
+    cachedTokenPresent?: boolean;
+    sdkInt?: number;
+    permission?: string;
+  }>;
   getPendingTap(): Promise<{
     notificationId?: string;
     category?: string;
     destination?: string;
     url?: string;
+    ticketId?: string;
+    tournamentId?: string;
   }>;
   addListener(
     eventName: 'agFcmToken',
@@ -223,6 +234,8 @@ interface AGPushPluginInterface {
       category?: string;
       destination?: string;
       url?: string;
+      ticketId?: string;
+      tournamentId?: string;
     }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
@@ -232,6 +245,8 @@ interface AGPushPluginInterface {
       category?: string;
       destination?: string;
       url?: string;
+      ticketId?: string;
+      tournamentId?: string;
     }) => void
   ): Promise<PluginListenerHandle>;
 }
@@ -261,6 +276,40 @@ function setCachedNativePermission(perm: NotificationPermission): void {
     }
   } catch {
     // Ignore storage write error
+  }
+}
+
+const NATIVE_DEVICE_ID_KEY = 'ag_device_id_v1';
+
+export function getOrCreatePushDeviceId(): string {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const existing = localStorage.getItem(NATIVE_DEVICE_ID_KEY);
+      if (existing && existing.length >= 8) return existing.slice(0, 128);
+      const created =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? `agdev_${crypto.randomUUID()}`
+          : `agdev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(NATIVE_DEVICE_ID_KEY, created);
+      return created;
+    }
+  } catch {
+    // ignore
+  }
+  return `agdev_mem_${Date.now().toString(36)}`;
+}
+
+export async function getNativePushDiagnostics() {
+  if (!isCapacitorNative() || !Capacitor.isPluginAvailable('AGPush')) {
+    return null;
+  }
+  try {
+    if (typeof AGPush.getPushDiagnostics === 'function') {
+      return await AGPush.getPushDiagnostics();
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -371,6 +420,9 @@ export async function syncCapacitorFcmToken(
 
     const uid = auth.currentUser?.uid || '';
     const tokenHash = await computeFcmTokenHash(lastCapacitorFcmToken);
+    const deviceId = getOrCreatePushDeviceId();
+    const diag = await getNativePushDiagnostics().catch(() => null);
+    const senderId = (diag?.gcmDefaultSenderId || '').slice(0, 40);
     const resolvedElig: NativePushEligibility = {
       active: eligibility?.active !== false,
       verified: Boolean(eligibility?.verified),
@@ -390,6 +442,8 @@ export async function syncCapacitorFcmToken(
           verified: resolvedElig.verified,
           participant: resolvedElig.participant,
           importanceNotice: resolvedElig.importanceNotice,
+          deviceId,
+          ...(senderId ? { senderId } : {}),
           updatedAtMs: Date.now(),
           updatedAt: serverTimestamp(),
         });
@@ -412,6 +466,8 @@ export async function syncCapacitorFcmToken(
           token: lastCapacitorFcmToken,
           tokenHash,
           platform: Capacitor.getPlatform(),
+          deviceId,
+          ...(senderId ? { senderId } : {}),
           eligibility: resolvedElig,
         }),
       }).catch(() => null);
@@ -425,7 +481,13 @@ export async function syncCapacitorFcmToken(
 
 export interface CapacitorBridgeOptions {
   getIdToken: () => Promise<string | null>;
-  onNavigate: (dest: { url?: string; destination?: string; category?: string }) => void;
+  onNavigate: (dest: {
+    url?: string;
+    destination?: string;
+    category?: string;
+    ticketId?: string;
+    tournamentId?: string;
+  }) => void;
   onNativeAuthCallback?: (payload: NativeAuthCallbackPayload) => void;
   onPermissionStatusChanged?: (perm: NotificationPermission) => void;
   onSilentPushReceived?: (payload: {
@@ -435,8 +497,11 @@ export interface CapacitorBridgeOptions {
     url?: string;
     category?: string;
     destination?: string;
+    ticketId?: string;
+    tournamentId?: string;
   }) => void;
   onBackAtRoot?: () => boolean;
+  onAppResume?: () => void;
 }
 
 export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () => void {
@@ -542,6 +607,8 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
               url: notification.url,
               category: notification.category,
               destination: notification.destination,
+              ticketId: notification.ticketId,
+              tournamentId: notification.tournamentId,
             });
           })
         );
@@ -553,17 +620,21 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
               url: action.url,
               destination: action.destination,
               category: action.category,
+              ticketId: action.ticketId,
+              tournamentId: action.tournamentId,
             });
           })
         );
 
         // Check pending notification tap (for killed-app launch from tray)
         const pendingTap = await AGPush.getPendingTap().catch(() => null);
-        if (!disposed && pendingTap && (pendingTap.url || pendingTap.destination || pendingTap.category)) {
+        if (!disposed && pendingTap && (pendingTap.url || pendingTap.destination || pendingTap.category || pendingTap.ticketId || pendingTap.tournamentId)) {
           options.onNavigate({
             url: pendingTap.url,
             destination: pendingTap.destination,
             category: pendingTap.category,
+            ticketId: pendingTap.ticketId,
+            tournamentId: pendingTap.tournamentId,
           });
         }
 
@@ -611,6 +682,7 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
           if (isActive && !disposed) {
             void checkForPublishedUpdate(true);
             void syncNativePushState();
+            options.onAppResume?.();
           }
         })
       );

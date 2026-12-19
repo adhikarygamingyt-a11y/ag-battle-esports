@@ -1,8 +1,29 @@
 import { FirebaseApp } from 'firebase/app';
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  startAfter,
+  updateDoc,
+  where,
+  writeBatch,
+  type QueryDocumentSnapshot,
+} from 'firebase/firestore';
 import { getMessaging, getToken, isSupported as isMessagingSupported, onMessage } from 'firebase/messaging';
 import { auth, db } from '../firebase';
-import { AppNotification, NotificationCategory, UserProfile } from '../types/ag';
+import {
+  AppNotification,
+  InboxNotificationItem,
+  NotificationCategory,
+  UserNotificationState,
+  UserProfile,
+} from '../types/ag';
 import {
   getCachedNativePushPermission,
   getNativePushPermissionStatus,
@@ -364,21 +385,55 @@ export async function scheduleBackgroundTestPush(params: {
   }
 }
 
+export interface ServerPushDeliveryError {
+  code: string;
+  message: string;
+  count: number;
+  platform: 'fcm' | 'web_push' | string;
+}
+
 export interface ServerPushDeliveryStat {
   notificationId: string;
+  title?: string;
+  targetType?: string;
   totalTargets: number;
   sent: number;
   failed: number;
   pruned: number;
   scheduled: boolean;
   scheduledForMs?: number;
+  status?: string;
+  errorSummary?: string;
+  errors?: ServerPushDeliveryError[];
   updatedAtMs: number;
 }
 
 export interface ServerPushStatsResponse {
   activeDeviceCount: number;
+  fcmTokenCount?: number;
+  webPushCount?: number;
+  scheduledCount?: number;
   uniqueUsersCount: number;
+  firebaseProjectId?: string;
   statsById: Record<string, ServerPushDeliveryStat>;
+  deliveryLogs?: ServerPushDeliveryStat[];
+}
+
+export interface PushDiagnosticsResponse {
+  webFirebaseProjectId: string;
+  webMessagingSenderId: string;
+  androidGoogleServicesPresent: boolean;
+  androidProjectId: string;
+  androidProjectNumber: string;
+  androidPackageNames: string[];
+  projectMismatch: boolean;
+  senderMismatch: boolean;
+  fcmConfigured: boolean;
+  vapidConfigured: boolean;
+  activeFcmTokens: number;
+  activeWebPushSubs: number;
+  scheduledCount: number;
+  recentErrors: ServerPushDeliveryStat[];
 }
 
 export async function fetchServerPushStats(idToken: string): Promise<ServerPushStatsResponse | null> {
@@ -398,22 +453,65 @@ export async function fetchServerPushStats(idToken: string): Promise<ServerPushS
   }
 }
 
+export async function fetchPushDiagnostics(idToken: string): Promise<PushDiagnosticsResponse | null> {
+  if (!idToken) return null;
+  try {
+    const res = await fetch(resolveApiUrl('/api/push/diagnostics'), {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as PushDiagnosticsResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function triggerDueScheduledPushes(
+  idToken: string
+): Promise<{ ok: boolean; processed: number; remainingScheduled: number } | null> {
+  if (!idToken) return null;
+  try {
+    const res = await fetch(resolveApiUrl('/api/push/process-scheduled'), {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { ok: boolean; processed: number; remainingScheduled: number };
+  } catch {
+    return null;
+  }
+}
+
 export async function sendServerPushNotification(
   input: {
     notificationId: string;
     title: string;
     message: string;
     category: NotificationCategory;
-    targetType: 'all' | 'group' | 'user' | 'users';
+    priority?: 'normal' | 'urgent';
+    targetType: 'all' | 'group' | 'user' | 'users' | 'tournament';
     targetGroup?: 'active' | 'verified' | 'participants';
     targetUserId?: string;
     targetUserIds?: string[];
+    targetTournamentId?: string;
+    imageUrl?: string;
+    actionLabel?: string;
+    actionUrl?: string;
+    tournamentId?: string;
+    ticketId?: string;
     scheduledForMs?: number;
     icon?: string;
     url?: string;
   },
   idToken: string
-): Promise<{ sent?: number; totalTargets?: number; scheduled?: boolean } | null> {
+): Promise<{ sent?: number; failed?: number; pruned?: number; totalTargets?: number; scheduled?: boolean; errorSummary?: string; errors?: ServerPushDeliveryError[] } | null> {
   if (!idToken) return null;
   try {
     const res = await fetch(resolveApiUrl('/api/push/send'), {
@@ -425,9 +523,360 @@ export async function sendServerPushNotification(
       body: JSON.stringify(input),
     });
     if (!res.ok) return null;
-    return (await res.json()) as { sent?: number; totalTargets?: number; scheduled?: boolean };
+    return (await res.json()) as { sent?: number; failed?: number; pruned?: number; totalTargets?: number; scheduled?: boolean; errorSummary?: string; errors?: ServerPushDeliveryError[] };
   } catch {
     return null;
+  }
+}
+
+/* ==================== FIRESTORE CROSS-DEVICE INBOX SYNC ==================== */
+
+function sanitizeNotifDocId(raw: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  return cleaned || `notif_${Date.now()}`;
+}
+
+export async function fetchInboxNotificationsPage(
+  uid: string,
+  pageSize = 30,
+  cursor?: QueryDocumentSnapshot | null
+): Promise<{
+  items: InboxNotificationItem[];
+  lastDoc: QueryDocumentSnapshot | null;
+  hasMore: boolean;
+}> {
+  if (!uid) return { items: [], lastDoc: null, hasMore: false };
+  try {
+    const colRef = collection(db, 'users', uid, 'inboxNotifications');
+    const q = cursor
+      ? query(colRef, orderBy('createdAtMs', 'desc'), startAfter(cursor), limit(pageSize))
+      : query(colRef, orderBy('createdAtMs', 'desc'), limit(pageSize));
+    const snap = await getDocs(q);
+    const items = snap.docs
+      .map((d) => ({
+        ...(d.data() as Omit<InboxNotificationItem, 'id'>),
+        id: d.id,
+      }))
+      .filter((item) => !item.deleted);
+    return {
+      items,
+      lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+      hasMore: snap.docs.length >= pageSize,
+    };
+  } catch {
+    return { items: [], lastDoc: null, hasMore: false };
+  }
+}
+
+export async function fetchUserNotificationStates(
+  uid: string
+): Promise<Record<string, UserNotificationState>> {
+  if (!uid) return {};
+  try {
+    const colRef = collection(db, 'users', uid, 'notificationStates');
+    const snap = await getDocs(query(colRef, limit(200)));
+    const map: Record<string, UserNotificationState> = {};
+    snap.docs.forEach((d) => {
+      const data = d.data() as UserNotificationState & { notificationId?: string };
+      const key = data?.notifId || data?.notificationId || d.id;
+      if (key) {
+        map[key] = { ...data, notifId: key };
+      }
+    });
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+export async function upsertUserInboxNotification(
+  uid: string,
+  input: {
+    notificationId: string;
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    priority?: 'normal' | 'urgent';
+    imageUrl?: string;
+    actionLabel?: string;
+    actionUrl?: string;
+    tournamentId?: string;
+    source?: 'admin' | 'smart' | 'system';
+    createdAtMs?: number;
+  }
+): Promise<boolean> {
+  if (!uid || !input.notificationId || !input.title || !input.message) return false;
+  const docId = sanitizeNotifDocId(input.notificationId);
+  const nowMs = input.createdAtMs || Date.now();
+  const safeImage =
+    input.imageUrl && /^https:\/\/[^\s]+$/i.test(input.imageUrl.trim())
+      ? input.imageUrl.trim().slice(0, 600)
+      : undefined;
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'inboxNotifications', docId),
+      {
+        userId: uid,
+        notificationId: docId,
+        title: input.title.trim().slice(0, 120),
+        message: input.message.trim().slice(0, 2000),
+        category: input.category,
+        priority: input.priority || 'normal',
+        ...(safeImage ? { imageUrl: safeImage } : {}),
+        ...(input.actionLabel ? { actionLabel: input.actionLabel.slice(0, 40) } : {}),
+        ...(input.actionUrl ? { actionUrl: input.actionUrl.slice(0, 300) } : {}),
+        ...(input.tournamentId ? { tournamentId: input.tournamentId.slice(0, 128) } : {}),
+        source: input.source || 'smart',
+        read: false,
+        deleted: false,
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function markInboxNotificationRead(
+  uid: string,
+  notificationId: string,
+  isInboxDoc = false
+): Promise<void> {
+  if (!uid || !notificationId) return;
+  const docId = sanitizeNotifDocId(notificationId);
+  const nowMs = Date.now();
+  await Promise.allSettled([
+    setDoc(
+      doc(db, 'users', uid, 'notificationStates', docId),
+      {
+        userId: uid,
+        notificationId: docId,
+        read: true,
+        readAtMs: nowMs,
+        deleted: false,
+        updatedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    isInboxDoc
+      ? updateDoc(doc(db, 'users', uid, 'inboxNotifications', docId), {
+          read: true,
+          readAtMs: nowMs,
+          updatedAtMs: nowMs,
+          updatedAt: serverTimestamp(),
+        })
+      : Promise.resolve(),
+  ]);
+}
+
+export async function markAllInboxNotificationsRead(
+  uid: string,
+  entries: Array<{ id: string; isInboxDoc?: boolean }>
+): Promise<void> {
+  if (!uid || entries.length === 0) return;
+  const nowMs = Date.now();
+  const chunks: Array<Array<{ id: string; isInboxDoc?: boolean }>> = [];
+  for (let i = 0; i < entries.length; i += 180) {
+    chunks.push(entries.slice(i, i + 180));
+  }
+  for (const chunk of chunks) {
+    try {
+      const batch = writeBatch(db);
+      chunk.forEach((entry) => {
+        const docId = sanitizeNotifDocId(entry.id);
+        batch.set(
+          doc(db, 'users', uid, 'notificationStates', docId),
+          {
+            userId: uid,
+            notificationId: docId,
+            read: true,
+            readAtMs: nowMs,
+            deleted: false,
+            updatedAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        if (entry.isInboxDoc) {
+          batch.update(doc(db, 'users', uid, 'inboxNotifications', docId), {
+            read: true,
+            readAtMs: nowMs,
+            updatedAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    } catch {
+      // non-blocking
+    }
+  }
+}
+
+export async function deleteInboxNotification(
+  uid: string,
+  notificationId: string,
+  isInboxDoc = false
+): Promise<void> {
+  if (!uid || !notificationId) return;
+  const docId = sanitizeNotifDocId(notificationId);
+  const nowMs = Date.now();
+  await Promise.allSettled([
+    setDoc(
+      doc(db, 'users', uid, 'notificationStates', docId),
+      {
+        userId: uid,
+        notificationId: docId,
+        read: true,
+        readAtMs: nowMs,
+        deleted: true,
+        deletedAtMs: nowMs,
+        updatedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+    isInboxDoc
+      ? updateDoc(doc(db, 'users', uid, 'inboxNotifications', docId), {
+          deleted: true,
+          deletedAtMs: nowMs,
+          read: true,
+          updatedAtMs: nowMs,
+          updatedAt: serverTimestamp(),
+        })
+      : Promise.resolve(),
+  ]);
+}
+
+export async function clearInboxHistory(
+  uid: string,
+  entries: Array<{ id: string; isInboxDoc?: boolean }>
+): Promise<void> {
+  if (!uid) return;
+  const nowMs = Date.now();
+  try {
+    const unreadSnap = await getDocs(
+      query(collection(db, 'users', uid, 'inboxNotifications'), where('deleted', '==', false), limit(250))
+    );
+    const seen = new Set<string>();
+    const combined: Array<{ id: string; isInboxDoc: boolean }> = [];
+    unreadSnap.docs.forEach((d) => {
+      seen.add(d.id);
+      combined.push({ id: d.id, isInboxDoc: true });
+    });
+    entries.forEach((e) => {
+      const docId = sanitizeNotifDocId(e.id);
+      if (!seen.has(docId)) {
+        seen.add(docId);
+        combined.push({ id: docId, isInboxDoc: Boolean(e.isInboxDoc) });
+      }
+    });
+    for (let i = 0; i < combined.length; i += 180) {
+      const batch = writeBatch(db);
+      combined.slice(i, i + 180).forEach((entry) => {
+        batch.set(
+          doc(db, 'users', uid, 'notificationStates', entry.id),
+          {
+            userId: uid,
+            notificationId: entry.id,
+            read: true,
+            readAtMs: nowMs,
+            deleted: true,
+            deletedAtMs: nowMs,
+            updatedAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        if (entry.isInboxDoc) {
+          batch.update(doc(db, 'users', uid, 'inboxNotifications', entry.id), {
+            deleted: true,
+            deletedAtMs: nowMs,
+            read: true,
+            updatedAtMs: nowMs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      });
+      await batch.commit();
+    }
+  } catch {
+    // non-blocking
+  }
+}
+
+export async function createSmartInboxAndPushAlerts(input: {
+  notificationId: string;
+  title: string;
+  message: string;
+  category: NotificationCategory;
+  priority?: 'normal' | 'urgent';
+  targetType: 'all' | 'user' | 'users' | 'tournament';
+  targetUserId?: string;
+  targetUserIds?: string[];
+  targetTournamentId?: string;
+  imageUrl?: string;
+  actionLabel?: string;
+  actionUrl?: string;
+  url?: string;
+  idToken?: string | null;
+  skipInboxWrite?: boolean;
+}): Promise<void> {
+  const docId = sanitizeNotifDocId(input.notificationId);
+  const recipientIds: string[] =
+    input.targetType === 'user' && input.targetUserId
+      ? [input.targetUserId]
+      : input.targetType === 'users' && input.targetUserIds
+      ? Array.from(new Set(input.targetUserIds)).slice(0, 100)
+      : [];
+
+  if (!input.skipInboxWrite && recipientIds.length > 0) {
+    await Promise.allSettled(
+      recipientIds.map((uid) =>
+        upsertUserInboxNotification(uid, {
+          notificationId: docId,
+          title: input.title,
+          message: input.message,
+          category: input.category,
+          priority: input.priority || 'normal',
+          imageUrl: input.imageUrl,
+          actionLabel: input.actionLabel,
+          actionUrl: input.actionUrl || input.url,
+          tournamentId: input.targetTournamentId,
+          source: 'smart',
+        })
+      )
+    );
+  }
+
+  let token = input.idToken || null;
+  if (!token && auth.currentUser) {
+    token = await auth.currentUser.getIdToken().catch(() => null);
+  }
+  if (token) {
+    await sendServerPushNotification(
+      {
+        notificationId: docId,
+        title: input.title,
+        message: input.message,
+        category: input.category,
+        priority: input.priority || 'normal',
+        targetType: input.targetType,
+        targetUserId: input.targetUserId,
+        targetUserIds: input.targetUserIds,
+        targetTournamentId: input.targetTournamentId,
+        imageUrl: input.imageUrl,
+        tournamentId: input.targetTournamentId,
+        url: input.url || getDefaultPushDestinationUrl(input.category),
+      },
+      token
+    ).catch(() => null);
   }
 }
 
@@ -511,11 +960,12 @@ export async function deliverLocalOsNotification(params: {
   }
 }
 
-export type PushDestination = 'contests' | 'wallet' | 'support' | 'announcements';
+export type PushDestination = 'contests' | 'wallet' | 'support' | 'announcements' | 'update';
 
 export function getDefaultPushDestinationUrl(category: NotificationCategory): string {
-  if (category === 'tournament') return '/?dest=contests';
-  if (category === 'reward') return '/?dest=wallet';
+  if (category === 'tournament' || category === 'match_update') return '/?dest=contests';
+  if (category === 'reward' || category === 'payment' || category === 'coins') return '/?dest=wallet';
+  if (category === 'app_update') return '/?dest=update';
   return '/?dest=announcements';
 }
 
@@ -529,7 +979,8 @@ export function resolvePushDestination(input?: {
     explicit === 'contests' ||
     explicit === 'wallet' ||
     explicit === 'support' ||
-    explicit === 'announcements'
+    explicit === 'announcements' ||
+    explicit === 'update'
   ) {
     return explicit;
   }
@@ -538,7 +989,13 @@ export function resolvePushDestination(input?: {
     try {
       const parsed = new URL(input.url, 'https://agbattle.local');
       const dest = (parsed.searchParams.get('dest') || '').toLowerCase().trim();
-      if (dest === 'contests' || dest === 'wallet' || dest === 'support' || dest === 'announcements') {
+      if (
+        dest === 'contests' ||
+        dest === 'wallet' ||
+        dest === 'support' ||
+        dest === 'announcements' ||
+        dest === 'update'
+      ) {
         return dest;
       }
     } catch {
@@ -546,9 +1003,30 @@ export function resolvePushDestination(input?: {
     }
   }
 
-  if (input?.category === 'tournament') return 'contests';
-  if (input?.category === 'reward') return 'wallet';
+  const cat = (input?.category || '').toLowerCase();
+  if (cat === 'tournament' || cat === 'match_update') return 'contests';
+  if (cat === 'reward' || cat === 'payment' || cat === 'coins') return 'wallet';
+  if (cat === 'app_update') return 'update';
   return 'announcements';
+}
+
+export function extractTicketIdFromPushInput(input?: {
+  url?: string;
+  ticketId?: string;
+}): string | undefined {
+  if (input?.ticketId && input.ticketId.trim()) {
+    return input.ticketId.trim();
+  }
+  if (input?.url) {
+    try {
+      const parsed = new URL(input.url, 'https://agbattle.local');
+      const ticketId = (parsed.searchParams.get('ticketId') || '').trim();
+      if (ticketId) return ticketId;
+    } catch {
+      // Ignore malformed url
+    }
+  }
+  return undefined;
 }
 
 const DISMISSED_PROMPT_PREFIX = 'ag_push_prompt_dismissed_';
@@ -584,9 +1062,14 @@ export function isNotificationRelevantToUser(
   if (notif.targetType === 'user') {
     return notif.targetUserId === profile.uid;
   }
-  const maybeMulti = notif as AppNotification & { targetUserIds?: string[] };
-  if (Array.isArray(maybeMulti.targetUserIds) && maybeMulti.targetUserIds.length > 0) {
-    return maybeMulti.targetUserIds.includes(profile.uid);
+  if (notif.targetType === 'users') {
+    return Array.isArray(notif.targetUserIds) && notif.targetUserIds.includes(profile.uid);
+  }
+  if (notif.targetType === 'tournament') {
+    return Array.isArray(notif.targetUserIds) ? notif.targetUserIds.includes(profile.uid) : true;
+  }
+  if (Array.isArray(notif.targetUserIds) && notif.targetUserIds.length > 0) {
+    return notif.targetUserIds.includes(profile.uid);
   }
   if (notif.targetType === 'group') {
     if (notif.targetGroup === 'active') {
@@ -662,7 +1145,7 @@ export interface StoredActivityAlert {
   senderLabel: string;
   timestampMs: number;
   kind: 'room' | 'wallet' | 'reward' | 'support' | 'tournament' | 'announcement' | 'push';
-  destination: 'contests' | 'wallet' | 'support' | 'announcements';
+  destination: PushDestination;
   url?: string;
   category?: string;
 }

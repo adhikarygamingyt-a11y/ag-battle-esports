@@ -1,7 +1,11 @@
 {
   "rewrites": [
     {
-      "source": "/((?!api/|admin\\.html).*)",
+      "source": "/api/(.*)",
+      "destination": "/api/router?__apiPath=/api/$1"
+    },
+    {
+      "source": "/((?!api/|admin\\.html|app-ads\\.txt|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ]

@@ -28,13 +28,21 @@ import {
   DEFAULT_TELEGRAM_HANDLE,
   DEFAULT_TELEGRAM_URL,
   resolvePublicSettings,
+  subscribePublishedApkReleases,
 } from '../services/agBattleService';
-import { PublicSettings } from '../types/ag';
+import { ApkReleaseRecord, PublicSettings } from '../types/ag';
+import {
+  formatApkReleaseDate,
+  formatApkReleaseDateTime,
+  formatApkSizeLabel,
+  mergeRemoteApkRelease,
+} from '../utils/appUpdateBridge';
 import { ToastBar } from './ToastBar';
 
 interface PreviousApkRelease {
   tagName: string;
   version: string;
+  versionCode?: number;
   releaseDate: string;
   whatsNew: string;
   downloadUrl: string;
@@ -47,12 +55,17 @@ interface PreviousApkRelease {
 
 interface ApkInfoResponse {
   configured: boolean;
+  available?: boolean;
+  updateAvailable?: boolean;
+  forceUpdate?: boolean;
   source: 'github_release' | 'server_file' | 'external_url' | 'pwa_only';
   downloadUrl: string;
   hostedFallbackUrl?: string;
   githubRepo?: string;
   fileName: string;
   version: string;
+  versionName?: string;
+  versionCode?: number;
   sizeBytes?: number;
   releaseDate?: string;
   whatsNew?: string;
@@ -63,6 +76,7 @@ interface ApkInfoResponse {
   packageName?: string;
   connectorType?: string;
   previousReleases?: PreviousApkRelease[];
+  releases?: Array<Record<string, unknown>>;
   updatedAtMs?: number;
 }
 
@@ -93,14 +107,6 @@ const PREVIEW_SCREENS: PreviewScreenItem[] = [
     subtitle: 'Manage winnings, transaction ledger, room credentials, and support.',
   },
 ];
-
-function formatBytesLabel(sizeBytes?: number): string {
-  if (!sizeBytes || sizeBytes <= 0) return '';
-  if (sizeBytes >= 1024 * 1024) {
-    return `${(sizeBytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-  return `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
-}
 
 function formatReleaseDateLabel(isoDate?: string, fallbackMs?: number): string {
   const ms = isoDate ? Date.parse(isoDate) : fallbackMs || 0;
@@ -309,6 +315,8 @@ export function ApkDownloadPage() {
     version: DEFAULT_PUBLIC_SETTINGS.appVersion || '2.4.0',
     packageName: 'com.agbattle.app',
   });
+  const [firestoreReleases, setFirestoreReleases] = useState<ApkReleaseRecord[]>([]);
+  const [showAllReleases, setShowAllReleases] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [checkingApk, setCheckingApk] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(false);
@@ -325,7 +333,7 @@ export function ApkDownloadPage() {
   };
 
   useEffect(() => {
-    const unsub = onSnapshot(
+    const unsubSettings = onSnapshot(
       doc(db, 'settings', 'public'),
       (snap) => {
         if (snap.exists()) {
@@ -336,18 +344,41 @@ export function ApkDownloadPage() {
         // Keep defaults cleanly if offline
       }
     );
-    return () => unsub();
+    const unsubReleases = subscribePublishedApkReleases(
+      (items) => setFirestoreReleases(items),
+      () => {
+        // Keep API fallback cleanly
+      }
+    );
+    return () => {
+      unsubSettings();
+      unsubReleases();
+    };
   }, []);
 
   const refreshApkInfo = async (bypassCache = false) => {
     setCheckingApk(true);
     try {
       const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
-      const res = await fetch(endpoint, { cache: 'no-store' });
+      const [res, relRes] = await Promise.all([
+        fetch(endpoint, { cache: 'no-store' }),
+        fetch(bypassCache ? '/api/app/releases?refresh=1' : '/api/app/releases', {
+          cache: 'no-store',
+        }).catch(() => null),
+      ]);
+      const relJson =
+        relRes && relRes.ok
+          ? ((await relRes.json().catch(() => null)) as {
+              releases?: Array<Record<string, unknown>>;
+            } | null)
+          : null;
       if (!res.ok) return;
       const data = (await res.json()) as ApkInfoResponse | null;
       if (data) {
-        setApkInfo(data);
+        setApkInfo({
+          ...data,
+          releases: Array.isArray(relJson?.releases) ? relJson!.releases : data.releases,
+        });
         if (bypassCache) {
           showToast(
             data.configured && data.downloadUrl
@@ -386,25 +417,31 @@ export function ApkDownloadPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeScreenIdx]);
 
-  const appName = (pubSet.appName || 'AG BATTLE').trim();
+  const resolvedRelease = mergeRemoteApkRelease(apkInfo, pubSet, firestoreReleases);
+  const appName = resolvedRelease.appName || 'AG BATTLE';
   const logoSrc = '/assets/aistudio/pwa-maskable-512x512_0957547c.png';
   const telegramHandle = (pubSet.telegramHandle || DEFAULT_TELEGRAM_HANDLE).trim();
   const telegramUrl = (pubSet.telegramUrl || DEFAULT_TELEGRAM_URL).trim();
   const whatsappUrl = (pubSet.whatsappUrl || '').trim();
-  const appVersion = apkInfo.version || pubSet.appVersion || '2.4.0';
-  const sizeLabel = formatBytesLabel(apkInfo.sizeBytes);
-  const releaseDateLabel = formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
-  const whatsNewText = (apkInfo.whatsNew || apkInfo.notes || pubSet.updateNoticeText || '').trim();
-  const previousReleases = Array.isArray(apkInfo.previousReleases) ? apkInfo.previousReleases : [];
-  const packageName = (apkInfo.packageName || 'com.agbattle.app').trim();
-  const githubRepo = (apkInfo.githubRepo || '').trim();
-  const hasDirectApk = Boolean(apkInfo.configured && apkInfo.downloadUrl);
-  const directApkUrl = apkInfo.downloadUrl || '/api/app/download.apk';
-  const directApkName = apkInfo.fileName || 'AG-BATTLE.apk';
+  const appVersion = resolvedRelease.versionName || '2.4.0';
+  const appVersionCode = resolvedRelease.versionCode || 240;
+  const sizeLabel = formatApkSizeLabel(resolvedRelease.sizeBytes);
+  const releaseDateLabel =
+    formatApkReleaseDate(resolvedRelease.releaseDate) ||
+    formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
+  const whatsNewText = resolvedRelease.whatsNew;
+  const allArchiveReleases = resolvedRelease.allReleases;
+  const previousReleases = resolvedRelease.previousReleases;
+  const visibleReleases = showAllReleases ? allArchiveReleases : allArchiveReleases.slice(0, 12);
+  const packageName = resolvedRelease.packageName || 'com.agbattle.app';
+  const githubRepo = resolvedRelease.githubRepo;
+  const updatePaused = resolvedRelease.updateAvailable === false;
+  const hasDirectApk = Boolean(
+    resolvedRelease.configured && resolvedRelease.downloadUrl && !updatePaused
+  );
+  const directApkUrl = resolvedRelease.downloadUrl;
+  const directApkName = resolvedRelease.fileName || 'AG-BATTLE.apk';
   const githubReleasesPageUrl = githubRepo ? `https://github.com/${githubRepo}/releases` : '';
-  const githubLatestApkAssetUrl = githubRepo
-    ? `https://github.com/${githubRepo}/releases/latest/download/AG-BATTLE.apk`
-    : '';
 
   useEffect(() => {
     document.title =
@@ -414,24 +451,27 @@ export function ApkDownloadPage() {
   }, [appName]);
 
   const handleDownloadApk = async () => {
-    if (apkInfo.configured && apkInfo.downloadUrl) {
+    if (hasDirectApk) {
       setDownloading(true);
       try {
         const link = document.createElement('a');
-        link.href = apkInfo.downloadUrl;
-        link.download = apkInfo.fileName || 'ag-battle.apk';
+        link.href = directApkUrl;
+        link.download = directApkName;
         link.rel = 'noopener noreferrer';
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         showToast(
-          `Downloading ${apkInfo.fileName || 'ag-battle.apk'}${
-            sizeLabel ? ` (${sizeLabel})` : ''
-          }...`
+          `Downloading ${directApkName} · v${appVersion}${sizeLabel ? ` (${sizeLabel})` : ''}...`
         );
       } finally {
         window.setTimeout(() => setDownloading(false), 900);
       }
+      return;
+    }
+
+    if (updatePaused) {
+      showToast('APK download is temporarily paused by the administrator.');
       return;
     }
 
@@ -591,7 +631,7 @@ export function ApkDownloadPage() {
           </div>
 
           <p className="mt-4 text-xs text-[#7d8db0]">
-            Android APK <span aria-hidden="true">·</span> v{appVersion}
+            Android APK <span aria-hidden="true">·</span> v{appVersion} (Code #{appVersionCode})
             {sizeLabel ? (
               <>
                 {' '}
@@ -750,17 +790,26 @@ export function ApkDownloadPage() {
             </h2>
 
             <p className="mt-3 text-sm text-[#94a3b8] max-w-md mx-auto">
-              Get the official {appName} Android app{apkInfo.configured ? ` (${apkInfo.fileName})` : ''} or contact our support desk for help.
+              Get the official {appName} Android app
+              {hasDirectApk ? ` (${directApkName})` : ''} or contact our support desk for help.
             </p>
 
             {/* Release Metadata Strip */}
-            <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-xl mx-auto text-left">
+            <div className="mt-5 grid grid-cols-2 sm:grid-cols-5 gap-2 max-w-xl mx-auto text-left">
               <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
                   Latest Version
                 </span>
                 <span className="block text-sm font-extrabold text-white mt-0.5 tabular-nums">
                   v{appVersion}
+                </span>
+              </div>
+              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
+                  Version Code
+                </span>
+                <span className="block text-sm font-extrabold text-[#38bdf8] mt-0.5 font-mono tabular-nums">
+                  #{appVersionCode}
                 </span>
               </div>
               <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
@@ -779,7 +828,7 @@ export function ApkDownloadPage() {
                   {releaseDateLabel || (hasDirectApk ? 'Latest' : 'Awaiting Build')}
                 </span>
               </div>
-              <div className="rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
+              <div className="col-span-2 sm:col-span-1 rounded-xl border border-[#19305c] bg-[#071128] px-3 py-2.5">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]">
                   Package ID
                 </span>
@@ -792,7 +841,7 @@ export function ApkDownloadPage() {
             {whatsNewText ? (
               <div className="mt-4 max-w-xl mx-auto rounded-2xl border border-[#19305c] bg-[#071128] p-4 text-left">
                 <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#38bdf8]">
-                  What&apos;s New in v{appVersion}
+                  What&apos;s New in v{appVersion} (Code #{appVersionCode})
                 </p>
                 <p className="mt-1.5 text-xs text-[#cbd5e1] whitespace-pre-line leading-relaxed">
                   {whatsNewText}
@@ -824,12 +873,12 @@ export function ApkDownloadPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-extrabold uppercase tracking-wider text-amber-200">
-                        APK Binary Pending Release
+                        {updatePaused ? 'APK Release Temporarily Paused' : 'APK Binary Pending Release'}
                       </p>
                       <p className="text-[11.5px] text-[#cbd5e1] mt-1 leading-relaxed">
-                        No compiled <span className="font-mono text-white">.apk</span> asset has
-                        been published{githubRepo ? ` on ${githubRepo}` : ''} yet. Push your repo
-                        to trigger GitHub Actions or upload an APK in Admin → System &amp; Backups.
+                        {updatePaused
+                          ? 'The administrator has temporarily paused APK downloads while preparing the next update.'
+                          : `No compiled .apk asset has been published${githubRepo ? ` on ${githubRepo}` : ''} yet. Push your repo to trigger GitHub Actions or set the APK URL in Admin → System & Backups.`}
                       </p>
                     </div>
                     <button
@@ -874,25 +923,8 @@ export function ApkDownloadPage() {
                 <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-[#7dd3fc]">
                   <span className="inline-flex items-center gap-1 text-emerald-300">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Direct APK Ready</span>
+                    <span>Latest APK v{appVersion} Ready</span>
                   </span>
-                  <a
-                    href="/api/app/download.apk"
-                    download={directApkName}
-                    className="hover:underline"
-                  >
-                    Direct Mirror (/api/app/download.apk)
-                  </a>
-                  {apkInfo.debugApkUrl ? (
-                    <a
-                      href={apkInfo.debugApkUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="hover:underline"
-                    >
-                      Debug APK (QA)
-                    </a>
-                  ) : null}
                   {apkInfo.checksumUrl ? (
                     <a
                       href={apkInfo.checksumUrl}
@@ -914,23 +946,6 @@ export function ApkDownloadPage() {
                     </a>
                   ) : null}
                 </div>
-              ) : githubLatestApkAssetUrl ? (
-                <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-bold text-[#7dd3fc]">
-                  <a
-                    href="/api/app/download.apk"
-                    className="hover:underline"
-                  >
-                    Direct Endpoint (/api/app/download.apk)
-                  </a>
-                  <a
-                    href={githubLatestApkAssetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="hover:underline"
-                  >
-                    Latest GitHub APK Link
-                  </a>
-                </div>
               ) : null}
 
               <a
@@ -950,56 +965,105 @@ export function ApkDownloadPage() {
             </p>
           </div>
 
-          {previousReleases.length > 0 ? (
-            <div className="mt-6 max-w-2xl mx-auto rounded-3xl border border-[#16294f] bg-[#081022] p-5 sm:p-6 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold uppercase tracking-wider text-white">
-                  Previous Versions
-                </h3>
+          {allArchiveReleases.length > 0 ? (
+            <div
+              id="release-history"
+              className="mt-6 max-w-2xl mx-auto rounded-3xl border border-[#16294f] bg-[#081022] p-5 sm:p-6 space-y-4 scroll-mt-20"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold uppercase tracking-wider text-white">
+                    All APK Releases &amp; Release History
+                  </h3>
+                  <p className="text-[11px] text-[#94a3b8] mt-0.5">
+                    Complete chronological archive of AG BATTLE Android builds (newest first).
+                  </p>
+                </div>
                 <span className="text-[11px] font-mono text-[#7d8db0]">
-                  {previousReleases.length} archived build{previousReleases.length === 1 ? '' : 's'}
+                  {allArchiveReleases.length} permanent build{allArchiveReleases.length === 1 ? '' : 's'}
                 </span>
               </div>
-              <div className="space-y-2.5">
-                {previousReleases.map((rel) => {
-                  const prevSize = formatBytesLabel(rel.sizeBytes);
-                  const prevDate = formatReleaseDateLabel(rel.releaseDate);
+
+              <div className="space-y-3">
+                {visibleReleases.map((rel, idx) => {
+                  const isLatest = idx === 0;
+                  const prevSize = formatApkSizeLabel(rel.sizeBytes);
+                  const prevDateTime = formatApkReleaseDateTime(rel.releasedAtMs || rel.releaseDateIso);
                   return (
                     <div
-                      key={rel.tagName}
-                      className="rounded-2xl border border-[#1a2f5c] bg-[#060d1f] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      key={`${rel.releaseId}_${rel.versionCode}_${idx}`}
+                      className={`rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isLatest
+                          ? 'border-emerald-500/40 bg-[#091834]'
+                          : 'border-[#1a2f5c] bg-[#060d1f]'
+                      }`}
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-extrabold text-white">
-                            v{rel.version}
+                            Version {rel.versionName}
                           </span>
-                          {prevDate ? (
-                            <span className="text-[11px] text-[#94a3b8]">{prevDate}</span>
-                          ) : null}
+                          <span className="text-[11px] font-mono font-bold text-[#38bdf8]">
+                            #{rel.versionCode}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                              isLatest
+                                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                : 'bg-slate-800/80 text-slate-300 border border-slate-600/40'
+                            }`}
+                          >
+                            {isLatest ? 'Latest' : 'Previous'}
+                          </span>
                           {prevSize ? (
-                            <span className="text-[11px] font-mono text-[#38bdf8]">{prevSize}</span>
+                            <span className="text-[11px] font-mono text-[#7dd3fc]">{prevSize}</span>
                           ) : null}
                         </div>
+                        {prevDateTime ? (
+                          <p className="text-[11px] text-[#94a3b8]">Released {prevDateTime}</p>
+                        ) : null}
                         {rel.whatsNew ? (
-                          <p className="text-[11px] text-[#94a3b8] mt-1 line-clamp-2">
+                          <p className="text-[11.5px] text-[#cbd5e1] mt-1 whitespace-pre-line leading-relaxed">
                             {rel.whatsNew}
                           </p>
                         ) : null}
                       </div>
                       <a
                         href={rel.downloadUrl}
-                        download={rel.fileName || `ag-battle-${rel.version}.apk`}
+                        download={rel.fileName || `AG-BATTLE-v${rel.versionName}.apk`}
                         rel="noopener noreferrer"
-                        className="shrink-0 min-h-[40px] px-4 rounded-xl border border-[#22417d] bg-[#0b1836] hover:bg-[#11244f] text-xs font-extrabold uppercase tracking-wide text-white inline-flex items-center justify-center gap-1.5"
+                        onClick={() =>
+                          showToast(
+                            `Downloading ${rel.fileName || `AG-BATTLE-v${rel.versionName}.apk`}...`
+                          )
+                        }
+                        className={`shrink-0 min-h-[42px] px-4 rounded-xl text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
+                          isLatest
+                            ? 'bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] text-white'
+                            : 'border border-[#22417d] bg-[#0b1836] hover:bg-[#11244f] text-white'
+                        }`}
                       >
-                        <Download className="w-3.5 h-3.5 text-[#38bdf8]" />
-                        <span>Download</span>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download APK</span>
                       </a>
                     </div>
                   );
                 })}
               </div>
+
+              {allArchiveReleases.length > 12 ? (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllReleases((s) => !s)}
+                    className="min-h-[40px] px-4 rounded-xl border border-[#22417d] bg-[#0a1530] hover:bg-[#10214a] text-xs font-bold text-sky-300 cursor-pointer"
+                  >
+                    {showAllReleases
+                      ? 'Show Recent 12 Releases Only'
+                      : `View All ${allArchiveReleases.length} Historical Releases (${previousReleases.length} Previous)`}
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </section>

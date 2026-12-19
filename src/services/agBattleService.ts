@@ -10,6 +10,7 @@ import {
   updateProfile,
   User,
 } from 'firebase/auth';
+import { upsertUserInboxNotification } from './pushNotificationService';
 import {
   collection,
   deleteDoc,
@@ -18,6 +19,9 @@ import {
   getDocFromServer,
   getDocs,
   increment,
+  limit,
+  onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -27,6 +31,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getDownloadURL, ref, uploadBytesResumable } from 'firebase/storage';
 import {
   ADMIN_EMAIL,
   auth,
@@ -35,8 +40,11 @@ import {
   handleFirestoreError,
   OperationType,
   OWNER_EMAIL,
+  storage,
 } from '../firebase';
 import {
+  ApkReleaseRecord,
+  ApkReleaseStorageProvider,
   AuthMethod,
   PaymentRequest,
   PaymentSettings,
@@ -56,6 +64,12 @@ import {
   WithdrawalMethod,
   WithdrawalRequest,
 } from '../types/ag';
+import {
+  buildVersionedApkFileName,
+  isValidApkDownloadTarget,
+  normalizeApkVersionCode,
+  sortApkReleasesChronological,
+} from '../utils/apkVersionUtils';
 import { makeRefCode, modeToBannerId } from '../utils/imageUtils';
 
 export const DEFAULT_WHATSAPP_CHANNEL_URL =
@@ -824,7 +838,19 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   withdrawNoticeText:
     'UPI-added coins, ads coins and other non-winning balances are not eligible for withdrawal. Only Game Win Coins won in tournaments can be withdrawn.',
   appVersion: '2.4.0',
+  latestVersionCode: 240,
   minSupportedVersion: '2.0.0',
+  minSupportedVersionCode: 200,
+  apkDownloadUrl: '',
+  updateTitle: 'NEW UPDATE AVAILABLE!',
+  updateDescription:
+    'Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience.',
+  releaseNotes: '',
+  releaseDate: '',
+  forceUpdate: false,
+  updateAvailable: true,
+  apkGithubRepo: '',
+  apkFileSizeBytes: 0,
   updateNoticeText: '',
   adminIdleTimeoutMinutes: 30,
   whatsappBannerUrl: '',
@@ -852,6 +878,17 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   admobBannerPositionsCsv: 'home,tournaments,results,free_match,earn,wallet',
   admobRewardedCoins: 10,
   admobRewardedInterstitialCoins: 15,
+  admobAutoTimerEnabled: true,
+  admobAutoTimerMinutes: 5,
+  admobWatchJoinEnabled: true,
+  admobWatchJoinFreeEnabled: true,
+  admobWatchJoinPaidEnabled: true,
+  admobAppOpenEnabled: false,
+  admobAppOpenUnitId: 'ca-app-pub-3940256099942544/9257395921',
+  admobAppOpenCooldownMinutes: 10,
+  supportAvailabilityText: '',
+  supportExpectedResponseText: '',
+  supportAcceptingChat: true,
 };
 
 export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSettings {
@@ -972,9 +1009,29 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   if (!merged.appVersion?.trim()) {
     merged.appVersion = DEFAULT_PUBLIC_SETTINGS.appVersion;
   }
+  merged.latestVersionCode = Math.max(
+    1,
+    Math.min(999999, Math.floor(Number(merged.latestVersionCode ?? 240)))
+  );
   if (!merged.minSupportedVersion?.trim()) {
     merged.minSupportedVersion = DEFAULT_PUBLIC_SETTINGS.minSupportedVersion;
   }
+  merged.minSupportedVersionCode = Math.max(
+    1,
+    Math.min(999999, Math.floor(Number(merged.minSupportedVersionCode ?? 200)))
+  );
+  if (!merged.updateTitle?.trim()) {
+    merged.updateTitle = DEFAULT_PUBLIC_SETTINGS.updateTitle;
+  }
+  if (!merged.updateDescription?.trim()) {
+    merged.updateDescription = DEFAULT_PUBLIC_SETTINGS.updateDescription;
+  }
+  if (merged.forceUpdate === undefined) merged.forceUpdate = false;
+  if (merged.updateAvailable === undefined) merged.updateAvailable = true;
+  merged.apkFileSizeBytes = Math.max(
+    0,
+    Math.min(500000000, Math.floor(Number(merged.apkFileSizeBytes ?? 0)))
+  );
   merged.adminIdleTimeoutMinutes = Math.max(
     5,
     Math.min(240, Math.floor(Number(merged.adminIdleTimeoutMinutes ?? 30)))
@@ -1032,6 +1089,25 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
     0,
     Math.min(500, Math.floor(Number(merged.admobRewardedInterstitialCoins ?? 15)))
   );
+  if (merged.admobAutoTimerEnabled === undefined) merged.admobAutoTimerEnabled = true;
+  const rawTimerMins = Number(merged.admobAutoTimerMinutes ?? 5);
+  merged.admobAutoTimerMinutes = Number.isFinite(rawTimerMins)
+    ? Math.max(1, Math.min(60, Math.floor(rawTimerMins)))
+    : 5;
+  if (merged.admobWatchJoinEnabled === undefined) merged.admobWatchJoinEnabled = true;
+  if (merged.admobWatchJoinFreeEnabled === undefined) merged.admobWatchJoinFreeEnabled = true;
+  if (merged.admobWatchJoinPaidEnabled === undefined) merged.admobWatchJoinPaidEnabled = true;
+  if (merged.admobAppOpenEnabled === undefined) merged.admobAppOpenEnabled = false;
+  if (!merged.admobAppOpenUnitId?.trim()) {
+    merged.admobAppOpenUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppOpenUnitId : '';
+  }
+  const rawAppOpenCd = Number(merged.admobAppOpenCooldownMinutes ?? 10);
+  merged.admobAppOpenCooldownMinutes = Number.isFinite(rawAppOpenCd)
+    ? Math.max(1, Math.min(120, Math.floor(rawAppOpenCd)))
+    : 10;
+  merged.supportAvailabilityText = (merged.supportAvailabilityText || '').trim().slice(0, 140);
+  merged.supportExpectedResponseText = (merged.supportExpectedResponseText || '').trim().slice(0, 140);
+  if (merged.supportAcceptingChat === undefined) merged.supportAcceptingChat = true;
   return merged;
 }
 
@@ -2526,6 +2602,102 @@ export async function claimWatchAdReward(
   });
 }
 
+export interface PendingAdMobRewardClaim {
+  nonce: string;
+  format: 'watch_ad' | 'rewarded_interstitial';
+  amount: number;
+  dailyLimit: number;
+  verifiedAtMs: number;
+}
+
+const PENDING_ADMOB_REWARDS_KEY_PREFIX = 'ag_pending_admob_rewards_v1_';
+
+export function readPendingAdMobRewards(uid: string): PendingAdMobRewardClaim[] {
+  if (!uid || typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(`${PENDING_ADMOB_REWARDS_KEY_PREFIX}${uid}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const now = Date.now();
+    return parsed
+      .filter(
+        (item): item is PendingAdMobRewardClaim =>
+          Boolean(
+            item &&
+              typeof item.nonce === 'string' &&
+              item.nonce.length > 0 &&
+              (item.format === 'watch_ad' || item.format === 'rewarded_interstitial') &&
+              typeof item.amount === 'number' &&
+              typeof item.verifiedAtMs === 'number' &&
+              now - item.verifiedAtMs < 24 * 60 * 60 * 1000
+          )
+      )
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+export function enqueuePendingAdMobReward(uid: string, claim: PendingAdMobRewardClaim): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const existing = readPendingAdMobRewards(uid).filter((c) => c.nonce !== claim.nonce);
+    const next = [...existing, claim].slice(-10);
+    localStorage.setItem(`${PENDING_ADMOB_REWARDS_KEY_PREFIX}${uid}`, JSON.stringify(next));
+  } catch {
+    // Non-fatal if storage unavailable
+  }
+}
+
+export function clearPendingAdMobReward(uid: string, nonce: string): void {
+  if (!uid || !nonce || typeof localStorage === 'undefined') return;
+  try {
+    const remaining = readPendingAdMobRewards(uid).filter((c) => c.nonce !== nonce);
+    if (remaining.length === 0) {
+      localStorage.removeItem(`${PENDING_ADMOB_REWARDS_KEY_PREFIX}${uid}`);
+    } else {
+      localStorage.setItem(`${PENDING_ADMOB_REWARDS_KEY_PREFIX}${uid}`, JSON.stringify(remaining));
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function reconcilePendingAdMobRewards(
+  uid: string,
+  currentAdsToday: number,
+  dailyLimit: number
+): Promise<number> {
+  const queue = readPendingAdMobRewards(uid);
+  if (queue.length === 0) return 0;
+  let totalCredited = 0;
+  let slotCursor = Math.max(0, Math.floor(currentAdsToday || 0));
+
+  for (const item of queue) {
+    try {
+      const limit = Math.max(1, Math.min(50, Math.floor(item.dailyLimit || dailyLimit || 6)));
+      const credited = await claimWatchAdReward(
+        uid,
+        slotCursor,
+        item.amount,
+        limit,
+        item.format
+      );
+      totalCredited += credited;
+      slotCursor += 1;
+      clearPendingAdMobReward(uid, item.nonce);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Daily limit') || msg.includes('Already claimed') || msg.includes('banned')) {
+        clearPendingAdMobReward(uid, item.nonce);
+      }
+      break;
+    }
+  }
+  return totalCredited;
+}
+
 export async function claimWatchAdsBonusTask(
   uid: string,
   adsToday: number,
@@ -2831,6 +3003,17 @@ export async function joinTournamentSlot(
       eventType: 'tournament_joined',
       title: `Joined ${tournament.title}`,
       details: `Booked Slot #${slotNumber} · Entry fee ${tournament.fee} AG coins`,
+    });
+    void upsertUserInboxNotification(user.uid, {
+      notificationId: `reg_${tournament.id}_${user.uid}`,
+      title: 'Registration Confirmed',
+      message: `Slot #${slotNumber} booked in ${tournament.title} (${tournament.mode}). Open My Contests before match time for room credentials.`,
+      category: 'tournament',
+      priority: 'normal',
+      actionLabel: 'View Contests',
+      actionUrl: '/?dest=contests',
+      tournamentId: tournament.id,
+      source: 'smart',
     });
   } catch (error) {
     if (
@@ -3389,7 +3572,10 @@ const ALLOWED_PUBLIC_SETTINGS_KEYS = new Set<string>([
   'watchAdBonusCoins', 'joinTaskCoins', 'playTaskCoins', 'spinsDailyLimit',
   'spinSlicesCsv', 'adDurationSeconds', 'maintenanceMessage', 'promoBannerUrl',
   'homeSectionTitle', 'hiddenModesCsv', 'quickTopupPresets', 'withdrawNoticeText',
-  'appVersion', 'minSupportedVersion', 'updateNoticeText', 'adminIdleTimeoutMinutes',
+  'appVersion', 'latestVersionCode', 'minSupportedVersion', 'minSupportedVersionCode',
+  'apkDownloadUrl', 'updateTitle', 'updateDescription', 'releaseNotes', 'releaseDate',
+  'forceUpdate', 'updateAvailable', 'apkGithubRepo', 'apkFileSizeBytes',
+  'updateNoticeText', 'adminIdleTimeoutMinutes',
   'whatsappBannerUrl', 'whatsappBannerEnabled', 'instagramBannerUrl', 'instagramBannerEnabled',
   'youtubeBannerUrl', 'youtubeBannerEnabled',
   'admobEnabled', 'admobTestMode', 'admobAppId',
@@ -3399,6 +3585,9 @@ const ALLOWED_PUBLIC_SETTINGS_KEYS = new Set<string>([
   'admobRewardedInterstitialUnitId', 'admobNativeUnitId', 'admobAppPromoUnitId',
   'admobInterstitialFrequency', 'admobBannerPositionsCsv',
   'admobRewardedCoins', 'admobRewardedInterstitialCoins',
+  'admobAutoTimerEnabled', 'admobAutoTimerMinutes',
+  'admobWatchJoinEnabled', 'admobWatchJoinFreeEnabled', 'admobWatchJoinPaidEnabled',
+  'supportAvailabilityText', 'supportExpectedResponseText', 'supportAcceptingChat',
 ]);
 
 export async function saveAppSettings(
@@ -3458,8 +3647,21 @@ export async function saveAppSettings(
     clampStr('hiddenModesCsv', 300);
     clampStr('quickTopupPresets', 80);
     clampStr('withdrawNoticeText', 600);
-    clampStr('appVersion', 32);
-    clampStr('minSupportedVersion', 32);
+    clampStr('appVersion', 32, '2.4.0');
+    clampStr('minSupportedVersion', 32, '2.0.0');
+    const rawApkUrl =
+      typeof cleanPublic.apkDownloadUrl === 'string' ? cleanPublic.apkDownloadUrl.trim() : '';
+    cleanPublic.apkDownloadUrl =
+      rawApkUrl && isValidApkDownloadTarget(rawApkUrl) ? rawApkUrl.slice(0, 600) : '';
+    clampStr('updateTitle', 100, 'NEW UPDATE AVAILABLE!');
+    clampStr(
+      'updateDescription',
+      300,
+      'Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience.'
+    );
+    clampStr('releaseNotes', 2000);
+    clampStr('releaseDate', 40);
+    clampStr('apkGithubRepo', 120);
     clampStr('updateNoticeText', 300);
     clampStr('whatsappBannerUrl', 500000);
     clampStr('instagramBannerUrl', 500000);
@@ -3480,6 +3682,9 @@ export async function saveAppSettings(
       200,
       DEFAULT_PUBLIC_SETTINGS.admobBannerPositionsCsv || ''
     );
+    clampStr('supportAvailabilityText', 140);
+    clampStr('supportExpectedResponseText', 140);
+    cleanPublic.supportAcceptingChat = cleanPublic.supportAcceptingChat !== false;
 
     const clampBool = (k: string, fallback: boolean) => {
       cleanPublic[k] = typeof cleanPublic[k] === 'boolean' ? cleanPublic[k] : fallback;
@@ -3498,6 +3703,8 @@ export async function saveAppSettings(
     clampBool('referralEnabled', true);
     clampBool('rulesCardEnabled', true);
     clampBool('myContestsEnabled', true);
+    clampBool('forceUpdate', false);
+    clampBool('updateAvailable', true);
     clampBool('whatsappBannerEnabled', true);
     clampBool('instagramBannerEnabled', true);
     clampBool('youtubeBannerEnabled', true);
@@ -3509,6 +3716,10 @@ export async function saveAppSettings(
     clampBool('admobRewardedInterstitialEnabled', true);
     clampBool('admobNativeEnabled', true);
     clampBool('admobAppPromoEnabled', true);
+    clampBool('admobAutoTimerEnabled', true);
+    clampBool('admobWatchJoinEnabled', true);
+    clampBool('admobWatchJoinFreeEnabled', true);
+    clampBool('admobWatchJoinPaidEnabled', true);
 
     clampNum('coinRate', 0.01, 1000, 1);
     clampNum('withdrawCoinRate', 1, 100000, DEFAULT_WITHDRAW_COIN_RATE);
@@ -3516,6 +3727,9 @@ export async function saveAppSettings(
     clampNum('refUser', 0, 10000, 10);
     clampNum('refRef', 0, 10000, 10);
     clampNum('minWithdraw', 1, 10000000, 1200);
+    clampNum('latestVersionCode', 1, 999999, 240);
+    clampNum('minSupportedVersionCode', 1, 999999, 200);
+    clampNum('apkFileSizeBytes', 0, 500000000, 0);
     clampNum('dailyLoginCoins', 0, 500, 5);
     clampNum('dailyCheckInCoins', 0, 500, 5);
     clampNum('watchAdCoins', 0, 500, 10);
@@ -3529,6 +3743,8 @@ export async function saveAppSettings(
     clampNum('admobInterstitialFrequency', 1, 20, 3);
     clampNum('admobRewardedCoins', 0, 500, 10);
     clampNum('admobRewardedInterstitialCoins', 0, 500, 15);
+    clampNum('admobAutoTimerMinutes', 1, 60, 5);
+    cleanPublic.admobAutoTimerMinutes = Math.floor(Number(cleanPublic.admobAutoTimerMinutes));
 
     const cleanUpi = (paymentSettings.upi || '').trim();
     if (!/^[\w.\-]+@[\w.\-]+$/.test(cleanUpi) || cleanUpi.length < 3 || cleanUpi.length > 80) {
@@ -4482,4 +4698,242 @@ export async function updateCameraSessionState(
     });
   }
 }
+
+/* ==================== PERMANENT APK RELEASE HISTORY ==================== */
+
+function mapApkReleaseSnapshot(id: string, raw: Record<string, unknown>): ApkReleaseRecord {
+  return {
+    id,
+    versionName: String(raw.versionName || '1.0.0'),
+    versionCode: normalizeApkVersionCode(raw.versionCode, 1),
+    downloadUrl: String(raw.downloadUrl || ''),
+    fileName: String(raw.fileName || buildVersionedApkFileName(String(raw.versionName || '1.0.0'), Number(raw.versionCode || 1))),
+    storageProvider: (raw.storageProvider as ApkReleaseStorageProvider) || 'external_https',
+    storagePath: typeof raw.storagePath === 'string' ? raw.storagePath : undefined,
+    sha256: typeof raw.sha256 === 'string' ? raw.sha256 : undefined,
+    sizeBytes: Math.max(0, Math.floor(Number(raw.sizeBytes) || 0)),
+    releaseNotes: String(raw.releaseNotes || ''),
+    published: raw.published !== false,
+    isForceUpdate: Boolean(raw.isForceUpdate),
+    minSupportedVersion:
+      typeof raw.minSupportedVersion === 'string' ? raw.minSupportedVersion : undefined,
+    minSupportedVersionCode:
+      typeof raw.minSupportedVersionCode === 'number' ? raw.minSupportedVersionCode : undefined,
+    packageName: typeof raw.packageName === 'string' ? raw.packageName : 'com.agbattle.app',
+    releasedAtMs: Math.max(0, Math.floor(Number(raw.releasedAtMs) || 0)),
+    publishedByEmail: String(raw.publishedByEmail || ADMIN_EMAIL),
+    publishedByUid: typeof raw.publishedByUid === 'string' ? raw.publishedByUid : undefined,
+    htmlUrl: typeof raw.htmlUrl === 'string' ? raw.htmlUrl : undefined,
+    checksumUrl: typeof raw.checksumUrl === 'string' ? raw.checksumUrl : undefined,
+    createdAt: raw.createdAt as Timestamp | undefined,
+    updatedAt: raw.updatedAt as Timestamp | undefined,
+  };
+}
+
+export function subscribePublishedApkReleases(
+  onData: (releases: ApkReleaseRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(
+    collection(db, 'apkReleases'),
+    where('published', '==', true),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) =>
+        mapApkReleaseSnapshot(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(sortApkReleasesChronological(items));
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export function subscribeAllApkReleases(
+  onData: (releases: ApkReleaseRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const q = query(collection(db, 'apkReleases'), orderBy('versionCode', 'desc'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs.map((d) =>
+        mapApkReleaseSnapshot(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(sortApkReleasesChronological(items));
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
+}
+
+export async function uploadApkToFirebaseStorage(
+  file: File,
+  versionName: string,
+  versionCode: number,
+  onProgress?: (pct: number) => void
+): Promise<{
+  downloadUrl: string;
+  storagePath: string;
+  fileName: string;
+  sizeBytes: number;
+}> {
+  const fileName = buildVersionedApkFileName(versionName, versionCode);
+  const storagePath = `apkReleases/v${versionCode}/${Date.now()}_${fileName}`;
+  const storageRef = ref(storage, storagePath);
+
+  await new Promise<void>((resolve, reject) => {
+    const task = uploadBytesResumable(storageRef, file, {
+      contentType: 'application/vnd.android.package-archive',
+      customMetadata: {
+        versionName,
+        versionCode: String(versionCode),
+      },
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        if (snap.totalBytes > 0) {
+          onProgress?.(Math.min(99, Math.round((snap.bytesTransferred / snap.totalBytes) * 100)));
+        }
+      },
+      (err) => reject(err),
+      () => resolve()
+    );
+  });
+
+  const downloadUrl = await getDownloadURL(storageRef);
+  onProgress?.(100);
+  return {
+    downloadUrl,
+    storagePath,
+    fileName,
+    sizeBytes: file.size,
+  };
+}
+
+export async function publishNewApkRelease(input: {
+  versionName: string;
+  versionCode: number;
+  downloadUrl: string;
+  fileName?: string;
+  storageProvider: ApkReleaseStorageProvider;
+  storagePath?: string;
+  sha256?: string;
+  sizeBytes?: number;
+  releaseNotes?: string;
+  published?: boolean;
+  isForceUpdate?: boolean;
+  minSupportedVersion?: string;
+  minSupportedVersionCode?: number;
+  packageName?: string;
+  actorEmail: string;
+  actorUid?: string;
+}): Promise<ApkReleaseRecord> {
+  const cleanVersionName = input.versionName.trim().replace(/^v/i, '').slice(0, 32);
+  const cleanCode = normalizeApkVersionCode(input.versionCode, 0);
+  if (!cleanVersionName || cleanCode <= 0) {
+    throw new Error('Enter a valid Version Name (e.g. 2.5.0) and positive integer Version Code.');
+  }
+  const cleanUrl = input.downloadUrl.trim().slice(0, 600);
+  if (!isValidApkDownloadTarget(cleanUrl)) {
+    throw new Error('A valid HTTPS or permanent APK download URL is required.');
+  }
+
+  const releaseDocId = `rel_c${cleanCode}_${cleanVersionName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+  const releaseRef = doc(db, 'apkReleases', releaseDocId);
+
+  const existingById = await getDoc(releaseRef);
+  if (existingById.exists()) {
+    throw new Error(
+      `Release version code #${cleanCode} already exists. Historical APK releases cannot be overwritten — increment the Version Code.`
+    );
+  }
+  const existingCodeSnap = await getDocs(
+    query(collection(db, 'apkReleases'), where('versionCode', '==', cleanCode), limit(1))
+  );
+  if (!existingCodeSnap.empty) {
+    throw new Error(
+      `Version Code #${cleanCode} is already archived in All APK Releases. Every release must use a new unique Version Code.`
+    );
+  }
+
+  const fileName = buildVersionedApkFileName(cleanVersionName, cleanCode);
+  const nowMs = Date.now();
+  const payload: Record<string, unknown> = {
+    id: releaseDocId,
+    versionName: cleanVersionName,
+    versionCode: cleanCode,
+    downloadUrl: cleanUrl,
+    fileName: input.fileName?.trim() ? input.fileName.trim().slice(0, 120) : fileName,
+    storageProvider: input.storageProvider,
+    sizeBytes: Math.max(0, Math.floor(Number(input.sizeBytes) || 0)),
+    releaseNotes: (input.releaseNotes || '').trim().slice(0, 3000),
+    published: input.published !== false,
+    isForceUpdate: Boolean(input.isForceUpdate),
+    packageName: (input.packageName || 'com.agbattle.app').trim().slice(0, 120),
+    releasedAtMs: nowMs,
+    publishedByEmail: (input.actorEmail || ADMIN_EMAIL).trim().toLowerCase().slice(0, 120),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.storagePath) payload.storagePath = input.storagePath.slice(0, 300);
+  if (input.sha256) payload.sha256 = input.sha256.slice(0, 128);
+  if (input.minSupportedVersion) payload.minSupportedVersion = input.minSupportedVersion.slice(0, 32);
+  if (input.minSupportedVersionCode && input.minSupportedVersionCode > 0) {
+    payload.minSupportedVersionCode = Math.floor(input.minSupportedVersionCode);
+  }
+  if (input.actorUid) payload.publishedByUid = input.actorUid.slice(0, 128);
+
+  await setDoc(releaseRef, payload);
+
+  // If published, automatically update settings/public latest pointer (strictly preserves older docs in apkReleases)
+  if (payload.published === true) {
+    await updateDoc(doc(db, 'settings', 'public'), {
+      appVersion: cleanVersionName,
+      latestVersionCode: cleanCode,
+      apkDownloadUrl: cleanUrl,
+      apkFileSizeBytes: payload.sizeBytes,
+      releaseNotes: payload.releaseNotes,
+      releaseDate: new Date(nowMs).toISOString().slice(0, 10),
+      forceUpdate: Boolean(input.isForceUpdate),
+      updateAvailable: true,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+  }
+
+  return mapApkReleaseSnapshot(releaseDocId, payload);
+}
+
+export async function updateApkReleaseEntry(
+  releaseId: string,
+  patch: {
+    published?: boolean;
+    releaseNotes?: string;
+    isForceUpdate?: boolean;
+  }
+): Promise<void> {
+  const path = `apkReleases/${releaseId}`;
+  try {
+    const cleanPatch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof patch.published === 'boolean') cleanPatch.published = patch.published;
+    if (typeof patch.releaseNotes === 'string') {
+      cleanPatch.releaseNotes = patch.releaseNotes.trim().slice(0, 3000);
+    }
+    if (typeof patch.isForceUpdate === 'boolean') {
+      cleanPatch.isForceUpdate = patch.isForceUpdate;
+    }
+    await updateDoc(doc(db, 'apkReleases', releaseId), cleanPatch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 

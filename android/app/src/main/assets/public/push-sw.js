@@ -33,6 +33,8 @@ self.addEventListener('push', (event) => {
   const badge = '/pwa-192x192.png';
   const notificationId = String(dataObj.notificationId || '');
   const category = String(dataObj.category || '');
+  const destination = String(dataObj.destination || '');
+  const ticketId = String(dataObj.ticketId || '');
   const tag = String(
     notificationId || dataObj.tag || notifObj.tag || payload.tag || `agbattle-${Date.now()}`
   );
@@ -78,6 +80,8 @@ self.addEventListener('push', (event) => {
             url,
             notificationId,
             category,
+            destination,
+            ticketId,
           },
         });
       }
@@ -91,6 +95,8 @@ self.addEventListener('push', (event) => {
           icon,
           url,
           category,
+          destination,
+          ticketId,
         });
       }
     })()

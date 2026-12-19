@@ -1,25 +1,28 @@
 import {
   AlertTriangle,
+  Archive,
   CheckCircle2,
   Coins,
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Globe,
   Image as ImageIcon,
   Layers,
   Palette,
+  Plus,
   RotateCcw,
   Save,
   Settings,
   ShieldCheck,
   Smartphone,
-  Trash2,
   UploadCloud,
   Wallet,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { auth, DEFAULT_LOGO_URL } from '../firebase';
 import {
   DEFAULT_ABOUT_TEXT,
@@ -39,11 +42,27 @@ import {
   DEFAULT_WITHDRAW_COIN_RATE,
   parseHiddenModes,
   parseSpinSlices,
+  publishNewApkRelease,
   saveAppSettings,
   seedSampleTournaments,
+  subscribeAllApkReleases,
+  updateApkReleaseEntry,
+  uploadApkToFirebaseStorage,
 } from '../services/agBattleService';
-import { FEATURED_CATEGORIES, PaymentSettings, PublicSettings } from '../types/ag';
+import {
+  ApkReleaseRecord,
+  FEATURED_CATEGORIES,
+  PaymentSettings,
+  PublicSettings,
+} from '../types/ag';
+import {
+  formatApkReleaseDateTime,
+  formatApkSizeLabel,
+  suggestNextApkVersion,
+} from '../utils/apkVersionUtils';
+import { buildMergedReleaseArchive } from '../utils/appUpdateBridge';
 import { resolveApiUrl } from '../utils/capacitorBridge';
+import { createSmartInboxAndPushAlerts } from '../services/pushNotificationService';
 import { readCompressedImage } from '../utils/imageUtils';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import { SocialMediaBannerManager } from './AdminBannerManager';
@@ -97,11 +116,36 @@ export function AdminCustomizer({
   const [apkConnectorType, setApkConnectorType] = useState<'twa' | 'webview' | 'capacitor' | 'cordova' | 'external'>('capacitor');
   const [apkAssetLinksReady, setApkAssetLinksReady] = useState(false);
   const [apkBusy, setApkBusy] = useState(false);
+  const [firestoreReleases, setFirestoreReleases] = useState<ApkReleaseRecord[]>([]);
+  const [apiReleasesRaw, setApiReleasesRaw] = useState<Array<Record<string, unknown>>>([]);
+  const [newRelVersionName, setNewRelVersionName] = useState('');
+  const [newRelVersionCode, setNewRelVersionCode] = useState<number>(241);
+  const [newRelNotes, setNewRelNotes] = useState('');
+  const [newRelExternalUrl, setNewRelExternalUrl] = useState('');
+  const [newRelForceUpdate, setNewRelForceUpdate] = useState(false);
+  const [newRelPublished, setNewRelPublished] = useState(true);
+  const [newRelFile, setNewRelFile] = useState<File | null>(null);
+  const [newRelProgress, setNewRelProgress] = useState<number>(0);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteDraft, setEditingNoteDraft] = useState('');
 
   const loadApkInfo = async (bypassCache = false) => {
     try {
       const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
-      const res = await fetch(resolveApiUrl(endpoint), { cache: 'no-store' });
+      const [res, relRes] = await Promise.all([
+        fetch(resolveApiUrl(endpoint), { cache: 'no-store' }),
+        fetch(resolveApiUrl(bypassCache ? '/api/app/releases?refresh=1' : '/api/app/releases'), {
+          cache: 'no-store',
+        }).catch(() => null),
+      ]);
+      if (relRes && relRes.ok) {
+        const relJson = (await relRes.json().catch(() => null)) as {
+          releases?: Array<Record<string, unknown>>;
+        } | null;
+        if (Array.isArray(relJson?.releases)) {
+          setApiReleasesRaw(relJson.releases);
+        }
+      }
       if (!res.ok) return;
       const data = (await res.json()) as {
         source?: 'github_release' | 'server_file' | 'external_url' | 'pwa_only';
@@ -114,6 +158,7 @@ export function AdminCustomizer({
         sha256Fingerprints?: string[];
         connectorType?: 'twa' | 'webview' | 'capacitor' | 'cordova' | 'external';
         assetLinksReady?: boolean;
+        releases?: Array<Record<string, unknown>>;
       };
       setApkHostedSource(data.source || 'pwa_only');
       setApkHostedSize(data.sizeBytes || 0);
@@ -125,6 +170,9 @@ export function AdminCustomizer({
       }
       if (data.connectorType) setApkConnectorType(data.connectorType);
       setApkAssetLinksReady(Boolean(data.assetLinksReady));
+      if (Array.isArray(data.releases) && data.releases.length > 0) {
+        setApiReleasesRaw(data.releases);
+      }
       if (data.externalUrl) {
         setApkExternalUrl(data.externalUrl);
       } else if (data.source === 'external_url' && data.downloadUrl) {
@@ -139,7 +187,31 @@ export function AdminCustomizer({
 
   useEffect(() => {
     void loadApkInfo();
+    const unsub = subscribeAllApkReleases(
+      (list) => setFirestoreReleases(list),
+      () => {
+        // Non-fatal if rules deny unauthenticated preview
+      }
+    );
+    return () => unsub();
   }, []);
+
+  const allUnifiedReleases = useMemo(
+    () => buildMergedReleaseArchive(firestoreReleases, apiReleasesRaw, [], null, true),
+    [firestoreReleases, apiReleasesRaw]
+  );
+
+  useEffect(() => {
+    if (!newRelVersionName) {
+      const suggestion = suggestNextApkVersion(
+        allUnifiedReleases.length > 0
+          ? allUnifiedReleases
+          : [{ versionName: setDraft.appVersion || '2.4.0', versionCode: setDraft.latestVersionCode || 240 }]
+      );
+      setNewRelVersionName(suggestion.versionName);
+      setNewRelVersionCode(suggestion.versionCode);
+    }
+  }, [allUnifiedReleases, newRelVersionName, setDraft.appVersion, setDraft.latestVersionCode]);
 
   const copyConnectorValue = (label: string, value: string) => {
     if (!value) return;
@@ -178,6 +250,7 @@ export function AdminCustomizer({
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to save APK Connector settings');
+      setSetDraft((s) => ({ ...s, apkGithubRepo: cleanRepo }));
       await loadApkInfo(true);
       showToast('APK Connector & GitHub Release sync saved cleanly');
     } catch (err) {
@@ -187,81 +260,175 @@ export function AdminCustomizer({
     }
   };
 
-  const handleSaveApkUrl = async () => {
+  const handlePublishPermanentRelease = async () => {
     const user = auth.currentUser;
     if (!user) return showToast('Admin login session required');
-    setApkBusy(true);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(resolveApiUrl('/api/admin/apk-config'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          externalUrl: apkExternalUrl.trim(),
-          fileName: apkFileName.trim() || 'ag-battle.apk',
-          version: setDraft.appVersion || '2.4.0',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Failed to save APK URL');
-      await loadApkInfo();
-      showToast('APK download link saved cleanly');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to save APK config');
-    } finally {
-      setApkBusy(false);
+    const cleanVer = newRelVersionName.trim().replace(/^v/i, '');
+    const cleanCode = Math.floor(Number(newRelVersionCode) || 0);
+    if (!cleanVer || cleanCode <= 0) {
+      return showToast('Enter a valid Version Name (e.g. 2.5.0) and positive Version Code.');
     }
-  };
+    if (allUnifiedReleases.some((r) => r.versionCode === cleanCode)) {
+      return showToast(
+        `Version Code #${cleanCode} already exists in All APK Releases. Every upload must use a brand-new Version Code.`
+      );
+    }
 
-  const handleUploadApkFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.apk')) {
-      showToast('Please select a valid .apk Android package file');
-      return;
+    const trimmedUrl = newRelExternalUrl.trim();
+    if (!newRelFile && !trimmedUrl) {
+      return showToast('Select a .apk file OR paste a permanent HTTPS APK download URL.');
     }
-    const user = auth.currentUser;
-    if (!user) return showToast('Admin login session required');
-    setApkBusy(true);
-    try {
-      const token = await user.getIdToken();
-      const res = await fetch(resolveApiUrl('/api/admin/apk-upload'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/octet-stream',
-          'X-Apk-Filename': file.name,
-          'X-Apk-Version': setDraft.appVersion || '2.4.0',
-        },
-        body: file,
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Failed to upload APK binary');
-      await loadApkInfo();
-      showToast(`Uploaded ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'APK upload failed');
-    } finally {
-      setApkBusy(false);
+    if (trimmedUrl && !trimmedUrl.startsWith('https://')) {
+      return showToast('External APK download link must start with https://');
     }
-  };
 
-  const handleDeleteApkFile = async () => {
-    const user = auth.currentUser;
-    if (!user) return;
     setApkBusy(true);
+    setNewRelProgress(0);
     try {
-      const token = await user.getIdToken();
-      const res = await fetch(resolveApiUrl('/api/admin/apk-binary'), {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        await loadApkInfo();
-        showToast('Removed hosted APK binary');
+      let downloadUrl = trimmedUrl;
+      let fileName = `AG-BATTLE-v${cleanVer}-c${cleanCode}.apk`;
+      let sizeBytes = 0;
+      let storageProvider: 'firebase_storage' | 'server_vault' | 'external_https' = 'external_https';
+      let storagePath: string | undefined;
+
+      if (newRelFile) {
+        if (!newRelFile.name.toLowerCase().endsWith('.apk')) {
+          throw new Error('Only signed/valid .apk files are allowed.');
+        }
+        try {
+          const uploaded = await uploadApkToFirebaseStorage(
+            newRelFile,
+            cleanVer,
+            cleanCode,
+            (pct) => setNewRelProgress(pct)
+          );
+          downloadUrl = uploaded.downloadUrl;
+          fileName = uploaded.fileName;
+          sizeBytes = uploaded.sizeBytes;
+          storagePath = uploaded.storagePath;
+          storageProvider = 'firebase_storage';
+        } catch {
+          // Fallback cleanly to Express persistent release vault when Firebase Storage is unavailable
+          const token = await user.getIdToken();
+          const res = await fetch(resolveApiUrl('/api/admin/apk-upload'), {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/octet-stream',
+              'X-Apk-Filename': newRelFile.name,
+              'X-Apk-Version': cleanVer,
+              'X-Apk-Version-Code': String(cleanCode),
+              'X-Apk-Notes': encodeURIComponent(newRelNotes.trim()),
+            },
+            body: newRelFile,
+          });
+          const data = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            downloadUrl?: string;
+            fileName?: string;
+            sizeBytes?: number;
+          };
+          if (!res.ok || !data.downloadUrl) {
+            throw new Error(data.error || 'APK binary upload failed');
+          }
+          downloadUrl = data.downloadUrl;
+          fileName = data.fileName || fileName;
+          sizeBytes = data.sizeBytes || newRelFile.size;
+          storageProvider = 'server_vault';
+          setNewRelProgress(100);
+        }
       }
+
+      const created = await publishNewApkRelease({
+        versionName: cleanVer,
+        versionCode: cleanCode,
+        downloadUrl,
+        fileName,
+        storageProvider,
+        storagePath,
+        sizeBytes,
+        releaseNotes: newRelNotes,
+        published: newRelPublished,
+        isForceUpdate: newRelForceUpdate,
+        minSupportedVersion: setDraft.minSupportedVersion || '2.0.0',
+        minSupportedVersionCode: setDraft.minSupportedVersionCode ?? 200,
+        packageName: apkPackageName.trim() || 'com.agbattle.app',
+        actorEmail: user.email || '',
+        actorUid: user.uid,
+      });
+
+      if (created.published) {
+        setSetDraft((s) => ({
+          ...s,
+          appVersion: created.versionName,
+          latestVersionCode: created.versionCode,
+          apkDownloadUrl: created.downloadUrl,
+          apkFileSizeBytes: created.sizeBytes,
+          releaseNotes: created.releaseNotes,
+          releaseDate: new Date(created.releasedAtMs).toISOString().slice(0, 10),
+          forceUpdate: Boolean(created.isForceUpdate),
+          updateAvailable: true,
+        }));
+        setApkExternalUrl(created.downloadUrl);
+        void createSmartInboxAndPushAlerts({
+          notificationId: `apk_${created.versionCode}`,
+          title: created.isForceUpdate
+            ? `Required Update: AG BATTLE v${created.versionName}`
+            : `New Update Available: AG BATTLE v${created.versionName}`,
+          message:
+            (created.releaseNotes || '').trim().slice(0, 260) ||
+            `AG BATTLE v${created.versionName} (#${created.versionCode}) is now available to download.`,
+          category: 'app_update',
+          priority: created.isForceUpdate ? 'urgent' : 'normal',
+          targetType: 'all',
+          actionLabel: 'Update Now',
+          actionUrl: '/download',
+          url: '/download',
+        });
+      }
+
+      setNewRelFile(null);
+      setNewRelNotes('');
+      setNewRelExternalUrl('');
+      setNewRelProgress(0);
+      const nextHint = suggestNextApkVersion([created, ...allUnifiedReleases]);
+      setNewRelVersionName(nextHint.versionName);
+      setNewRelVersionCode(nextHint.versionCode);
+      await loadApkInfo(true);
+      showToast(
+        `Archived & ${created.published ? 'published' : 'staged'} AG BATTLE v${created.versionName} (#${created.versionCode}). Previous builds preserved!`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to publish APK release');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleToggleReleasePublish = async (rel: ApkReleaseRecord) => {
+    setApkBusy(true);
+    try {
+      await updateApkReleaseEntry(rel.id, { published: !rel.published });
+      showToast(
+        !rel.published
+          ? `Published v${rel.versionName} (#${rel.versionCode}) to All APK Releases`
+          : `Unpublished v${rel.versionName} (#${rel.versionCode}) from public list (history preserved)`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update release visibility');
+    } finally {
+      setApkBusy(false);
+    }
+  };
+
+  const handleSaveReleaseNotesEdit = async (rel: ApkReleaseRecord) => {
+    setApkBusy(true);
+    try {
+      await updateApkReleaseEntry(rel.id, { releaseNotes: editingNoteDraft });
+      setEditingNoteId(null);
+      showToast(`Updated release notes for v${rel.versionName}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save release notes');
     } finally {
       setApkBusy(false);
     }
@@ -1225,94 +1392,140 @@ export function AdminCustomizer({
 
       {/* 5. SUPPORT & SOCIAL LINKS */}
       {subTab === 'support' && (
-        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Official Support Email
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.supportEmail || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, supportEmail: e.target.value }))}
-              placeholder={DEFAULT_SUPPORT_EMAIL}
-            />
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Official Support Email
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.supportEmail || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, supportEmail: e.target.value }))}
+                placeholder={DEFAULT_SUPPORT_EMAIL}
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                WhatsApp Display Label / Number
+              </span>
+              <input
+                className="ag-input"
+                value={setDraft.whatsappNumber || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, whatsappNumber: e.target.value }))}
+                placeholder="WhatsApp Official Channel or +91..."
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                WhatsApp Channel URL
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.whatsappUrl || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, whatsappUrl: e.target.value }))}
+                placeholder={DEFAULT_WHATSAPP_CHANNEL_URL}
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Telegram Support Handle
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.telegramHandle || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, telegramHandle: e.target.value }))}
+                placeholder={DEFAULT_TELEGRAM_HANDLE}
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Telegram Support URL
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.telegramUrl || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, telegramUrl: e.target.value }))}
+                placeholder={DEFAULT_TELEGRAM_URL}
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Official Instagram URL
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.instagramUrl || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, instagramUrl: e.target.value }))}
+                placeholder={DEFAULT_INSTAGRAM_URL}
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                Official Website URL
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.websiteUrl || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, websiteUrl: e.target.value }))}
+                placeholder="https://agbattle.app"
+              />
+            </div>
+            <div>
+              <span className="ag-lbl" style={{ marginTop: 0 }}>
+                YouTube Channel URL (optional)
+              </span>
+              <input
+                className="ag-input font-mono"
+                value={setDraft.youtubeUrl || ''}
+                onChange={(e) => setSetDraft((s) => ({ ...s, youtubeUrl: e.target.value }))}
+                placeholder="https://youtube.com/@..."
+              />
+            </div>
           </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              WhatsApp Display Label / Number
-            </span>
-            <input
-              className="ag-input"
-              value={setDraft.whatsappNumber || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, whatsappNumber: e.target.value }))}
-              placeholder="WhatsApp Official Channel or +91..."
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              WhatsApp Channel URL
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.whatsappUrl || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, whatsappUrl: e.target.value }))}
-              placeholder={DEFAULT_WHATSAPP_CHANNEL_URL}
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Telegram Support Handle
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.telegramHandle || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, telegramHandle: e.target.value }))}
-              placeholder={DEFAULT_TELEGRAM_HANDLE}
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Telegram Support URL
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.telegramUrl || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, telegramUrl: e.target.value }))}
-              placeholder={DEFAULT_TELEGRAM_URL}
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Official Instagram URL
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.instagramUrl || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, instagramUrl: e.target.value }))}
-              placeholder={DEFAULT_INSTAGRAM_URL}
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              Official Website URL
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.websiteUrl || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, websiteUrl: e.target.value }))}
-              placeholder="https://agbattle.app"
-            />
-          </div>
-          <div>
-            <span className="ag-lbl" style={{ marginTop: 0 }}>
-              YouTube Channel URL (optional)
-            </span>
-            <input
-              className="ag-input font-mono"
-              value={setDraft.youtubeUrl || ''}
-              onChange={(e) => setSetDraft((s) => ({ ...s, youtubeUrl: e.target.value }))}
-              placeholder="https://youtube.com/@..."
-            />
+
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-3.5">
+            <div>
+              <h3 className="text-sm font-extrabold text-white">
+                Support Desk Availability &amp; Expected Response Notice
+              </h3>
+              <p className="text-[11px] text-[#94a3b8]">
+                Shown on Support Home ONLY when configured here. Leave empty to hide response timing notices.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Support Availability Info (optional)
+                </span>
+                <input
+                  className="ag-input text-xs"
+                  value={setDraft.supportAvailabilityText || ''}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({ ...s, supportAvailabilityText: e.target.value }))
+                  }
+                  placeholder="e.g. Daily 10:00 AM – 11:00 PM IST"
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Expected Response Time Info (optional)
+                </span>
+                <input
+                  className="ag-input text-xs"
+                  value={setDraft.supportExpectedResponseText || ''}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({ ...s, supportExpectedResponseText: e.target.value }))
+                  }
+                  placeholder="e.g. Typical reply within 15–30 minutes"
+                />
+              </div>
+            </div>
+            {renderToggleRow(
+              'supportAcceptingChat',
+              'Accepting Live Chat & Support Tickets',
+              'Allow players to start real-time chat conversations and open new support tickets.'
+            )}
           </div>
         </div>
       )}
@@ -1440,23 +1653,73 @@ export function AdminCustomizer({
       {subTab === 'system' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-3">
-              <h3 className="text-sm font-extrabold text-white">App Version &amp; Update Notices</h3>
+            <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-white">
+                    APK Auto-Update &amp; Force Update Release Manager
+                  </h3>
+                  <p className="text-[11px] text-[#94a3b8]">
+                    Control latest Android APK version, version code, download URL, release notes, and mandatory lockouts.
+                  </p>
+                </div>
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-extrabold uppercase tracking-wider ${
+                    setDraft.updateAvailable === false
+                      ? 'border-slate-500/40 bg-slate-800/60 text-slate-300'
+                      : setDraft.forceUpdate
+                      ? 'border-red-500/40 bg-red-950/50 text-red-200'
+                      : 'border-sky-500/40 bg-sky-950/50 text-sky-200'
+                  }`}
+                >
+                  {setDraft.updateAvailable === false
+                    ? 'Updates Paused'
+                    : setDraft.forceUpdate
+                    ? 'Force Update Active'
+                    : 'Optional Prompt'}
+                </span>
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <span className="ag-lbl" style={{ marginTop: 0 }}>
-                    Current App Version
+                    Latest Version Name
                   </span>
                   <input
                     className="ag-input font-mono text-xs"
                     value={setDraft.appVersion || '2.4.0'}
                     onChange={(e) => setSetDraft((s) => ({ ...s, appVersion: e.target.value }))}
-                    placeholder="2.4.0"
+                    placeholder="2.5.0"
                   />
                 </div>
                 <div>
                   <span className="ag-lbl" style={{ marginTop: 0 }}>
-                    Min Supported Version
+                    Latest Version Code (Integer)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999999}
+                    className="ag-input font-mono text-xs"
+                    value={setDraft.latestVersionCode ?? 240}
+                    onChange={(e) =>
+                      setSetDraft((s) => ({
+                        ...s,
+                        latestVersionCode: Math.max(
+                          1,
+                          Math.min(999999, Math.floor(Number(e.target.value) || 1))
+                        ),
+                      }))
+                    }
+                    placeholder="250"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Min Supported Version Name
                   </span>
                   <input
                     className="ag-input font-mono text-xs"
@@ -1464,13 +1727,121 @@ export function AdminCustomizer({
                     onChange={(e) =>
                       setSetDraft((s) => ({ ...s, minSupportedVersion: e.target.value }))
                     }
-                    placeholder="2.0.0"
+                    placeholder="2.4.0"
+                  />
+                </div>
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Min Supported Version Code
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999999}
+                    className="ag-input font-mono text-xs"
+                    value={setDraft.minSupportedVersionCode ?? 200}
+                    onChange={(e) =>
+                      setSetDraft((s) => ({
+                        ...s,
+                        minSupportedVersionCode: Math.max(
+                          1,
+                          Math.min(999999, Math.floor(Number(e.target.value) || 1))
+                        ),
+                      }))
+                    }
+                    placeholder="240"
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {renderToggleRow(
+                  'updateAvailable',
+                  'Update Availability Active',
+                  'Enable update checks and live APK download links'
+                )}
+                {renderToggleRow(
+                  'forceUpdate',
+                  'Mandatory Force Update',
+                  'Require ALL older APK versions to update before using app',
+                  true
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Official HTTPS APK Download URL
+                  </span>
+                  <input
+                    className="ag-input font-mono text-xs"
+                    value={setDraft.apkDownloadUrl ?? apkExternalUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setApkExternalUrl(val);
+                      setSetDraft((s) => ({ ...s, apkDownloadUrl: val }));
+                    }}
+                    placeholder="https://github.com/.../AG-BATTLE.apk"
+                  />
+                </div>
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Release Date
+                  </span>
+                  <input
+                    type="date"
+                    className="ag-input font-mono text-xs"
+                    value={(setDraft.releaseDate || '').slice(0, 10)}
+                    onChange={(e) => setSetDraft((s) => ({ ...s, releaseDate: e.target.value }))}
+                  />
+                </div>
+              </div>
+
               <div>
                 <span className="ag-lbl" style={{ marginTop: 0 }}>
-                  App Update Notice Banner (leave empty to hide)
+                  Update Screen Title
+                </span>
+                <input
+                  className="ag-input text-xs"
+                  value={setDraft.updateTitle ?? 'NEW UPDATE AVAILABLE!'}
+                  onChange={(e) => setSetDraft((s) => ({ ...s, updateTitle: e.target.value }))}
+                  placeholder="NEW UPDATE AVAILABLE!"
+                />
+              </div>
+
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Update Screen Description
+                </span>
+                <textarea
+                  rows={2}
+                  className="ag-input text-xs"
+                  value={
+                    setDraft.updateDescription ??
+                    'Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience.'
+                  }
+                  onChange={(e) =>
+                    setSetDraft((s) => ({ ...s, updateDescription: e.target.value }))
+                  }
+                />
+              </div>
+
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  What&apos;s New / Release Notes
+                </span>
+                <textarea
+                  rows={3}
+                  className="ag-input text-xs"
+                  value={setDraft.releaseNotes || ''}
+                  onChange={(e) => setSetDraft((s) => ({ ...s, releaseNotes: e.target.value }))}
+                  placeholder="- Improved Watch & Earn rewarded ads&#10;- Faster tournament lobby & push alerts&#10;- Bug fixes and performance boost"
+                />
+              </div>
+
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  App Home Notice Banner (leave empty to hide)
                 </span>
                 <input
                   className="ag-input text-xs"
@@ -1479,6 +1850,7 @@ export function AdminCustomizer({
                   placeholder="e.g. New v2.4.0 live with instant room alerts!"
                 />
               </div>
+
               <div>
                 <span className="ag-lbl" style={{ marginTop: 0 }}>
                   Admin Idle Lock Timeout (Minutes, 5–240)
@@ -1828,16 +2200,16 @@ export function AdminCustomizer({
             </div>
           </div>
 
-          {/* Android APK Download Page & Package Hosting */}
-          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">
+          {/* Permanent APK Version Management & Release History (Append-Only — Never Overwrites or Deletes Previous Releases) */}
+          <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-extrabold text-white flex items-center gap-2">
-                  <Download className="w-4 h-4 text-[#38bdf8]" />
-                  <span>AG Battle APK Download (/ag-battle-apk-download)</span>
+                  <Archive className="w-4 h-4 text-[#38bdf8]" />
+                  <span>Permanent APK Release History &amp; Version Vault</span>
                 </h3>
                 <p className="text-[11.5px] text-[#94a3b8] mt-0.5">
-                  Share your public APK landing page or attach a direct .apk release file for players.
+                  Every uploaded release is archived permanently under a unique version code and filename. Historical builds are never deleted or overwritten.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1852,7 +2224,7 @@ export function AdminCustomizer({
                   className="ag-btn sm ghost"
                 >
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Link</span>
+                  <span>Copy Download Page</span>
                 </button>
                 <a
                   href="/ag-battle-apk-download"
@@ -1861,75 +2233,312 @@ export function AdminCustomizer({
                   className="ag-btn sm"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open Page</span>
+                  <span>View Archive Page</span>
                 </a>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 space-y-2.5">
-                <p className="text-xs font-extrabold text-white">
-                  Option A · Upload Signed .APK File Directly
-                </p>
-                <p className="text-[11px] text-[#94a3b8]">
-                  Current status:{' '}
-                  <strong className="text-[#38bdf8]">
-                    {apkHostedSource === 'github_release'
-                      ? `GitHub Release Live (${apkGithubRepo} · ${apkFileName}${apkHostedSize ? ` · ${(apkHostedSize / (1024 * 1024)).toFixed(2)} MB` : ''})`
-                      : apkHostedSource === 'server_file'
-                      ? `Hosted (${apkFileName} · ${(apkHostedSize / (1024 * 1024)).toFixed(2)} MB)`
-                      : apkHostedSource === 'external_url'
-                      ? 'External HTTPS APK URL active'
-                      : 'PWA Install Fallback (no .apk attached yet)'}
-                  </strong>
-                </p>
-                <input
-                  type="file"
-                  accept=".apk,application/vnd.android.package-archive"
-                  disabled={apkBusy}
-                  onChange={(e) => void handleUploadApkFile(e.target.files?.[0])}
-                  className="ag-input text-xs"
-                />
-                {apkHostedSource === 'server_file' ? (
-                  <button
-                    type="button"
-                    disabled={apkBusy}
-                    onClick={() => void handleDeleteApkFile()}
-                    className="ag-btn sm ghost text-red-300 border-red-500/40"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remove Hosted APK Binary</span>
-                  </button>
-                ) : null}
+            {/* Publish New APK Release Card */}
+            <div className="rounded-xl border border-sky-500/35 bg-[#071128] p-4 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Publish New Immutable APK Release</span>
+                  </h4>
+                  <p className="text-[11px] text-[#94a3b8] mt-0.5">
+                    Active source: <strong className="text-white">{apkHostedSource}</strong> · Latest filename:{' '}
+                    <span className="font-mono text-sky-300">{apkFileName}</span>
+                    {apkHostedSize ? ` (${formatApkSizeLabel(apkHostedSize)})` : ''}
+                  </p>
+                </div>
+                <span className="rounded-lg border border-emerald-500/35 bg-emerald-950/40 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300">
+                  Append-Only · Safe Archive
+                </span>
               </div>
 
-              <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 space-y-2.5">
-                <p className="text-xs font-extrabold text-white">
-                  Option B · External HTTPS APK Download Link
-                </p>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <span className="ag-lbl" style={{ marginTop: 0 }}>
-                    Direct HTTPS .APK URL (GitHub Releases / R2 / Firebase)
+                    Version Name
                   </span>
                   <input
                     className="ag-input font-mono text-xs"
-                    value={apkExternalUrl}
-                    onChange={(e) => setApkExternalUrl(e.target.value)}
-                    placeholder="https://example.com/downloads/ag-battle.apk"
+                    value={newRelVersionName}
+                    onChange={(e) => setNewRelVersionName(e.target.value)}
+                    placeholder="2.4.1"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Unique Version Code
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999999}
+                    className="ag-input font-mono text-xs"
+                    value={newRelVersionCode}
+                    onChange={(e) =>
+                      setNewRelVersionCode(Math.max(1, Math.floor(Number(e.target.value) || 1)))
+                    }
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Upload Signed .APK File (or paste HTTPS URL below)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".apk,application/vnd.android.package-archive"
                     disabled={apkBusy}
-                    onClick={() => void handleSaveApkUrl()}
-                    className="ag-btn sm"
-                  >
-                    <UploadCloud className="w-3.5 h-3.5" />
-                    <span>{apkBusy ? 'Saving...' : 'Save APK Link'}</span>
-                  </button>
+                    onChange={(e) => setNewRelFile(e.target.files?.[0] || null)}
+                    className="ag-input text-xs"
+                  />
                 </div>
               </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="ag-lbl" style={{ marginTop: 0 }}>
+                    Or External HTTPS APK URL (if not uploading binary)
+                  </span>
+                  <input
+                    className="ag-input font-mono text-xs"
+                    value={newRelExternalUrl}
+                    onChange={(e) => setNewRelExternalUrl(e.target.value)}
+                    placeholder="https://github.com/.../AG-BATTLE-v2.4.1.apk"
+                  />
+                </div>
+                <div className="flex flex-wrap items-end gap-4 pb-1">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRelPublished}
+                      onChange={(e) => setNewRelPublished(e.target.checked)}
+                      className="rounded border-[#2a4580]"
+                    />
+                    <span>Publish immediately (set Latest)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRelForceUpdate}
+                      onChange={(e) => setNewRelForceUpdate(e.target.checked)}
+                      className="rounded border-amber-500/50"
+                    />
+                    <span>Force Update</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  What&apos;s New / Release Notes
+                </span>
+                <textarea
+                  rows={2}
+                  className="ag-input text-xs"
+                  value={newRelNotes}
+                  onChange={(e) => setNewRelNotes(e.target.value)}
+                  placeholder="Describe improvements, fixes, and new features in this APK release..."
+                />
+              </div>
+
+              {newRelProgress > 0 && apkBusy ? (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-mono text-sky-300">
+                    <span>Uploading permanent APK binary...</span>
+                    <span>{newRelProgress}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-[#0e1b3b] overflow-hidden">
+                    <div
+                      className="h-full bg-[#1ea1ff] transition-all"
+                      style={{ width: `${newRelProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-[11px] text-[#94a3b8]">
+                  Filename will lock as{' '}
+                  <span className="font-mono text-white">
+                    AG-BATTLE-v{(newRelVersionName || '2.4.1').replace(/^v/i, '')}-c{newRelVersionCode}.apk
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  disabled={apkBusy}
+                  onClick={() => void handlePublishPermanentRelease()}
+                  className="ag-btn sm"
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  <span>{apkBusy ? 'Publishing Release...' : 'Publish New APK Release'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* All APK Releases Archive */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-white">
+                  All APK Releases ({allUnifiedReleases.length})
+                </h4>
+                <span className="text-[11px] text-[#94a3b8]">
+                  Ordered newest first · No delete or overwrite allowed
+                </span>
+              </div>
+
+              {allUnifiedReleases.length === 0 ? (
+                <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 text-xs text-[#94a3b8]">
+                  No archived APK releases yet. Publish your first release above or sync GitHub Releases.
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                  {allUnifiedReleases.map((rel, idx) => {
+                    const fsMatch = firestoreReleases.find(
+                      (r) =>
+                        r.id === rel.releaseId ||
+                        (r.versionCode === rel.versionCode && r.downloadUrl === rel.downloadUrl)
+                    );
+                    const isLatest = idx === 0 && rel.published !== false;
+                    return (
+                      <div
+                        key={`${rel.releaseId}_${rel.versionCode}_${idx}`}
+                        className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3.5 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-extrabold text-white">
+                                v{rel.versionName}
+                              </span>
+                              <span className="font-mono text-[11px] font-bold text-[#38bdf8]">
+                                #{rel.versionCode}
+                              </span>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                                  isLatest
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                    : 'bg-slate-800/80 text-slate-300 border border-slate-600/40'
+                                }`}
+                              >
+                                {isLatest ? 'Latest' : 'Previous'}
+                              </span>
+                              {rel.published === false ? (
+                                <span className="rounded-md px-2 py-0.5 text-[10px] font-bold uppercase bg-amber-950/60 text-amber-200 border border-amber-500/40">
+                                  Unpublished
+                                </span>
+                              ) : null}
+                              <span className="text-[11px] text-[#94a3b8]">
+                                {formatApkReleaseDateTime(rel.releasedAtMs || rel.releaseDateIso) || 'Archived'}
+                              </span>
+                              {rel.sizeBytes > 0 ? (
+                                <span className="font-mono text-[11px] text-sky-300">
+                                  {formatApkSizeLabel(rel.sizeBytes)}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="font-mono text-[11px] text-[#7d8db0] truncate">
+                              {rel.fileName} · {rel.storageProvider}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => copyConnectorValue(`v${rel.versionName} URL`, rel.downloadUrl)}
+                              className="ag-btn sm ghost"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Copy URL</span>
+                            </button>
+                            <a
+                              href={rel.downloadUrl}
+                              download={rel.fileName}
+                              rel="noopener noreferrer"
+                              className="ag-btn sm ghost"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>APK</span>
+                            </a>
+                            {fsMatch ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={apkBusy}
+                                  onClick={() => {
+                                    setEditingNoteId(editingNoteId === fsMatch.id ? null : fsMatch.id);
+                                    setEditingNoteDraft(fsMatch.releaseNotes || '');
+                                  }}
+                                  className="ag-btn sm ghost"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Notes</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={apkBusy}
+                                  onClick={() => void handleToggleReleasePublish(fsMatch)}
+                                  className="ag-btn sm ghost"
+                                >
+                                  {fsMatch.published ? (
+                                    <>
+                                      <EyeOff className="w-3 h-3" />
+                                      <span>Unpublish</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Eye className="w-3 h-3" />
+                                      <span>Publish</span>
+                                    </>
+                                  )}
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {rel.whatsNew && editingNoteId !== fsMatch?.id ? (
+                          <p className="text-[11.5px] text-[#cbd5e1] whitespace-pre-line border-t border-[#14254a] pt-2">
+                            {rel.whatsNew}
+                          </p>
+                        ) : null}
+
+                        {fsMatch && editingNoteId === fsMatch.id ? (
+                          <div className="border-t border-[#14254a] pt-2.5 space-y-2">
+                            <textarea
+                              rows={2}
+                              className="ag-input text-xs"
+                              value={editingNoteDraft}
+                              onChange={(e) => setEditingNoteDraft(e.target.value)}
+                              placeholder="Edit release notes for this archived release..."
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingNoteId(null)}
+                                className="ag-btn sm ghost"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                disabled={apkBusy}
+                                onClick={() => void handleSaveReleaseNotesEdit(fsMatch)}
+                                className="ag-btn sm"
+                              >
+                                Save Notes
+                              </button>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

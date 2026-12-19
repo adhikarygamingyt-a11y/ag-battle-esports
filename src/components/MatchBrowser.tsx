@@ -25,6 +25,7 @@ interface MatchBrowserProps {
   setActiveTab: (tab: MatchFilterTab) => void;
   onBack: () => void;
   onJoinMatch: (t: Tournament) => void;
+  onWatchJoinMatch?: (t: Tournament) => void;
   onCopyRoom: (text: string, label: string) => void;
   onOpenLeaderboard: () => void;
   suppressAds?: boolean;
@@ -42,6 +43,7 @@ export function MatchBrowser({
   setActiveTab,
   onBack,
   onJoinMatch,
+  onWatchJoinMatch,
   onCopyRoom,
   onOpenLeaderboard,
   suppressAds = false,
@@ -254,54 +256,93 @@ export function MatchBrowser({
 
                   {/* Footer CTA */}
                   {activeTab === 'upcoming' ? (
-                    <div className="pt-1 space-y-2">
-                      <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                        <div
-                          className="h-full bg-purple-600 rounded-full"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <p
-                            className={`text-[11px] font-semibold ${
-                              isFull ? 'text-red-600' : 'text-slate-600'
-                            }`}
-                          >
-                            {isFull
-                              ? 'No Spots Left! Match is Full.'
-                              : `${t.slots - t.filledSlots} Spots Left`}
-                          </p>
-                          <p className="text-[11px] font-bold text-slate-500 tabular-nums">
-                            {t.filledSlots}/{t.slots}
-                          </p>
+                    (() => {
+                      const canJoinOpen = !myReg && !isFull && t.status === 'open';
+                      const watchJoinMaster =
+                        pubSet.admobEnabled !== false &&
+                        pubSet.admobRewardedEnabled !== false &&
+                        pubSet.admobWatchJoinEnabled !== false;
+                      const isFreeWatchJoin =
+                        canJoinOpen &&
+                        t.fee <= 0 &&
+                        watchJoinMaster &&
+                        pubSet.admobWatchJoinFreeEnabled !== false &&
+                        Boolean(onWatchJoinMatch);
+                      const isPaidWatchJoin =
+                        canJoinOpen &&
+                        t.fee > 0 &&
+                        watchJoinMaster &&
+                        pubSet.admobWatchJoinPaidEnabled !== false &&
+                        Boolean(onWatchJoinMatch);
+
+                      return (
+                        <div className="pt-1 space-y-2">
+                          <div className="h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                            <div
+                              className="h-full bg-purple-600 rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p
+                                className={`text-[11px] font-semibold ${
+                                  isFull ? 'text-red-600' : 'text-slate-600'
+                                }`}
+                              >
+                                {isFull
+                                  ? 'No Spots Left! Match is Full.'
+                                  : `${t.slots - t.filledSlots} Spots Left`}
+                              </p>
+                              <p className="text-[11px] font-bold text-slate-500 tabular-nums">
+                                {t.filledSlots}/{t.slots}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={Boolean(myReg) || isFull || t.status !== 'open'}
+                              onClick={() =>
+                                isFreeWatchJoin && onWatchJoinMatch
+                                  ? onWatchJoinMatch(t)
+                                  : handleJoinClick(t)
+                              }
+                              className={`px-4 h-10 rounded-lg text-xs font-extrabold uppercase tracking-wide transition-colors inline-flex items-center gap-1.5 ${
+                                myReg
+                                  ? 'bg-emerald-600 text-white'
+                                  : isFull || t.status !== 'open'
+                                  ? 'bg-slate-400 text-white cursor-not-allowed'
+                                  : isFreeWatchJoin
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                                  : 'bg-[#1a6eff] hover:bg-[#1359d6] text-white'
+                              }`}
+                            >
+                              {myReg ? (
+                                `Slot #${myReg.slot}`
+                              ) : isFull ? (
+                                'MATCH FULL'
+                              ) : t.status === 'upcoming' ? (
+                                'COMING SOON'
+                              ) : t.status === 'closed' ? (
+                                'CLOSED'
+                              ) : isFreeWatchJoin ? (
+                                'WATCH AD & JOIN'
+                              ) : (
+                                'JOIN NOW'
+                              )}
+                            </button>
+                          </div>
+                          {isPaidWatchJoin && onWatchJoinMatch ? (
+                            <button
+                              type="button"
+                              onClick={() => onWatchJoinMatch(t)}
+                              className="w-full h-9 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-[11px] font-extrabold uppercase tracking-wide text-[#1a6eff] transition-colors"
+                            >
+                              WATCH AD &amp; JOIN
+                            </button>
+                          ) : null}
                         </div>
-                        <button
-                          type="button"
-                          disabled={Boolean(myReg) || isFull || t.status !== 'open'}
-                          onClick={() => handleJoinClick(t)}
-                          className={`px-4 h-10 rounded-lg text-xs font-extrabold uppercase tracking-wide transition-colors inline-flex items-center gap-1.5 ${
-                            myReg
-                              ? 'bg-emerald-600 text-white'
-                              : isFull || t.status !== 'open'
-                              ? 'bg-slate-400 text-white cursor-not-allowed'
-                              : 'bg-[#1a6eff] hover:bg-[#1359d6] text-white'
-                          }`}
-                        >
-                          {myReg ? (
-                            `Slot #${myReg.slot}`
-                          ) : isFull ? (
-                            'MATCH FULL'
-                          ) : t.status === 'upcoming' ? (
-                            'COMING SOON'
-                          ) : t.status === 'closed' ? (
-                            'CLOSED'
-                          ) : (
-                            'JOIN NOW'
-                          )}
-                        </button>
-                      </div>
-                    </div>
+                      );
+                    })()
                   ) : activeTab === 'results' ? (
                     <div className="pt-1">
                       {t.status === 'cancelled' ? (
