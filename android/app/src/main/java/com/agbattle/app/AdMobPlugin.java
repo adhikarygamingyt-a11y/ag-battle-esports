@@ -69,6 +69,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AdMobPlugin extends Plugin {
     private static final String TAG = "AGAdMob";
     private static final long RETRY_DELAY_MS = 3000L;
+    private static final String DEFAULT_REWARDED_AD_UNIT_ID = "ca-app-pub-1024293863647092/2458044195";
 
     private boolean sdkInitialized = false;
     private boolean sdkTestMode = true;
@@ -80,6 +81,9 @@ public class AdMobPlugin extends Plugin {
     private InterstitialAd interstitialAd = null;
     private RewardedAd rewardedAd = null;
     private RewardedInterstitialAd rewardedInterstitialAd = null;
+    private String lastRewardedUnitId = "";
+    private String lastRewardedUserId = "";
+    private String lastRewardedCustomData = "";
     private final AtomicBoolean rewardedLoading = new AtomicBoolean(false);
     private final AtomicBoolean rewardedInterstitialLoading = new AtomicBoolean(false);
     private final Map<String, NativeSlotHolder> nativeSlots = new HashMap<>();
@@ -510,11 +514,14 @@ public class AdMobPlugin extends Plugin {
         Activity activity = requireActivitySafe(call);
         if (activity == null) return;
         String adUnitId = call.getString("adUnitId");
-        if (adUnitId == null || adUnitId.trim().isEmpty()) {
+        String trimmedUnitId = adUnitId == null ? "" : adUnitId.trim();
+        if (trimmedUnitId.isEmpty() && !sdkTestMode) {
+            trimmedUnitId = DEFAULT_REWARDED_AD_UNIT_ID;
+        }
+        if (trimmedUnitId.isEmpty()) {
             call.reject("Missing rewarded adUnitId.");
             return;
         }
-        String trimmedUnitId = adUnitId.trim();
         if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
             call.reject("Sample Google test rewarded Ad Unit ID blocked in production mode.");
             return;
@@ -525,7 +532,10 @@ public class AdMobPlugin extends Plugin {
         }
         String userId = call.getString("userId", "");
         String customData = call.getString("customData", "");
-        loadRewardedInternal(activity, trimmedUnitId, userId, customData, call, 0);
+        lastRewardedUnitId = trimmedUnitId;
+        lastRewardedUserId = userId != null ? userId : "";
+        lastRewardedCustomData = customData != null ? customData : "";
+        loadRewardedInternal(activity, trimmedUnitId, lastRewardedUserId, lastRewardedCustomData, call, 0);
     }
 
     private void loadRewardedInternal(
@@ -582,6 +592,56 @@ public class AdMobPlugin extends Plugin {
         });
     }
 
+    private void preloadNextRewardedAd(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+        }
+        String unitId = lastRewardedUnitId != null ? lastRewardedUnitId.trim() : "";
+        if (unitId.isEmpty() || (!sdkTestMode && isSampleTestAdId(unitId))) {
+            return;
+        }
+        if (rewardedAd != null || !rewardedLoading.compareAndSet(false, true)) {
+            return;
+        }
+        final String ssvUserId = lastRewardedUserId;
+        final String ssvCustomData = lastRewardedCustomData;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                rewardedLoading.set(false);
+                return;
+            }
+            RewardedAd.load(
+                    activity,
+                    unitId,
+                    buildAdRequest(),
+                    new RewardedAdLoadCallback() {
+                        @Override
+                        public void onAdLoaded(@NonNull RewardedAd ad) {
+                            rewardedLoading.set(false);
+                            if (ssvUserId != null && !ssvUserId.isEmpty()) {
+                                ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
+                                        .setUserId(ssvUserId);
+                                if (ssvCustomData != null && !ssvCustomData.isEmpty()) {
+                                    ssv.setCustomData(ssvCustomData);
+                                }
+                                ad.setServerSideVerificationOptions(ssv.build());
+                            }
+                            rewardedAd = ad;
+                            emitAdLoaded("rewarded", unitId);
+                        }
+
+                        @Override
+                        public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                            rewardedAd = null;
+                            rewardedLoading.set(false);
+                            Log.w(TAG, "Rewarded preload failed: " + formatAdError(loadAdError));
+                            emitAdFailed("rewarded", unitId, loadAdError);
+                        }
+                    }
+            );
+        });
+    }
+
     @PluginMethod
     public void showRewarded(PluginCall call) {
         Activity activity = requireActivitySafe(call);
@@ -602,6 +662,7 @@ public class AdMobPlugin extends Plugin {
             ad.setFullScreenContentCallback(new FullScreenContentCallback() {
                 @Override
                 public void onAdDismissedFullScreenContent() {
+                    preloadNextRewardedAd(activity);
                     JSObject res = new JSObject();
                     res.put("rewarded", earned[0]);
                     res.put("type", rewardType[0]);
@@ -611,6 +672,7 @@ public class AdMobPlugin extends Plugin {
 
                 @Override
                 public void onAdFailedToShowFullScreenContent(@NonNull AdError adError) {
+                    preloadNextRewardedAd(activity);
                     call.reject(adError.getMessage());
                 }
 
@@ -633,6 +695,11 @@ public class AdMobPlugin extends Plugin {
                 earned[0] = true;
                 rewardType[0] = rewardItem.getType();
                 rewardAmount[0] = rewardItem.getAmount();
+                JSObject rewardEv = new JSObject();
+                rewardEv.put("format", "rewarded");
+                rewardEv.put("type", rewardType[0]);
+                rewardEv.put("amount", rewardAmount[0]);
+                notifyListeners("adMobRewardEarned", rewardEv);
             });
         });
     }

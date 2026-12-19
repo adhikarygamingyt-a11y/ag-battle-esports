@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
+import com.google.android.gms.ads.MobileAds;
 
 public class MainActivity extends BridgeActivity {
     private static final int AG_SYSTEM_BAR_BG = Color.parseColor("#04060B");
@@ -29,6 +30,13 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
 
         applySystemBarInsets();
+
+        try {
+            MobileAds.initialize(getApplicationContext(), initializationStatus -> {
+                // Google Mobile Ads SDK ready for AG BATTLE placements.
+            });
+        } catch (Throwable ignored) {
+        }
 
         try {
             AGMessagingService.ensureNotificationChannels(getApplicationContext());
