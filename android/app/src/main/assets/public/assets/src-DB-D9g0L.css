@@ -1751,10 +1751,6 @@
     height: 68vh;
   }
 
-  .h-\[140px\] {
-    height: 140px;
-  }
-
   .h-\[300px\] {
     height: 300px;
   }
@@ -2657,6 +2653,11 @@
     border-width: 1px;
   }
 
+  .border-0 {
+    border-style: var(--tw-border-style);
+    border-width: 0;
+  }
+
   .border-2 {
     border-style: var(--tw-border-style);
     border-width: 2px;
@@ -2793,10 +2794,6 @@
 
   .border-\[\#1d315c\] {
     border-color: #1d315c;
-  }
-
-  .border-\[\#1d315c\]\/60 {
-    border-color: oklab(32.1044% -.00889385 -.0804391 / .6);
   }
 
   .border-\[\#1d3363\] {
@@ -3967,14 +3964,6 @@
 
   .bg-\[\#0b1530\] {
     background-color: #0b1530;
-  }
-
-  .bg-\[\#0b1530\]\/40 {
-    background-color: oklab(20.3991% -.00360443 -.0555199 / .4);
-  }
-
-  .bg-\[\#0b1530\]\/50 {
-    background-color: oklab(20.3991% -.00360443 -.0555199 / .5);
   }
 
   .bg-\[\#0b1630\] {
@@ -7524,10 +7513,6 @@
 
   .opacity-90 {
     opacity: .9;
-  }
-
-  .opacity-100 {
-    opacity: 1;
   }
 
   .shadow {

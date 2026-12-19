@@ -863,7 +863,7 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   youtubeBannerEnabled: true,
   admobEnabled: true,
   admobTestMode: true,
-  admobAppId: 'ca-app-pub-3940256099942544~3347511713',
+  admobAppId: 'ca-app-pub-1024293863647092~1122755107',
   admobBannerEnabled: true,
   admobInterstitialEnabled: true,
   admobRewardedEnabled: true,

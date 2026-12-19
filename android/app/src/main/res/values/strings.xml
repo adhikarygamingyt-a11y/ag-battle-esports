@@ -4,5 +4,5 @@
     <string name="title_activity_main">AG BATTLE</string>
     <string name="package_name">com.agbattle.app</string>
     <string name="custom_url_scheme">com.agbattle.app</string>
-    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_app_id">ca-app-pub-1024293863647092~1122755107</string>
 </resources>

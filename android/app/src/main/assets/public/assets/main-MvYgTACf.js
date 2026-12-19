@@ -1,4 +1,4 @@
-import { $ as uploadNativeAndroidRecordingChunked, $i as __vitePreload, $n as AGAdMob, $r as Plus, $t as resolvePublicSettings, A as RedeemCodePhoto, Ai as Bell, An as initFcmForegroundIfConfigured, Ar as isOwnerEmail, At as enqueuePendingAdMobReward, B as isCameraHardwareSupported, Bi as query, Bn as openAppNotificationSettings, Br as Trophy, Bt as normalizeInstagramUrl, C as loadMyAdminGrant, Ci as CircleQuestionMark, Cn as fetchUserNotificationStates, Cr as app, Ct as claimWatchAdReward, D as uploadManualScreenRecording, Di as CheckCheck, Dn as hasDeliveredNotification, Dr as facebookProvider, Dt as confirmForcedPasswordResetViaEmail, E as recoverPendingScreenRecordings, Ei as Check, En as getNotificationPermissionAsync, Er as discordProvider, Et as clearPendingAdMobReward, F as openUnknownSourcesSettings, Fi as getDoc, Fn as markAllInboxNotificationsRead, Fr as VideoOff, Ft as formatAuthError, G as openCameraLocalStream, Gi as GoogleAuthProvider, Gn as scheduleBackgroundTestPush, Gr as Sparkles, Gt as performSpinAndWin, H as isDisplayCapturePolicyBlockedError, Hi as collection, Hn as resolvePushDestination, Hr as Trash2, Ht as parseQuickTopupPresets, I as startApkDownloadAndInstall, Ii as getDocFromServer, In as markInboxNotificationRead, Ir as Users, It as getTodayKey, J as requestCameraPermissionOnly, Ji as onAuthStateChanged, Jn as AG_PROMO_BANNER, Jr as ShieldCheck, Jt as recordBlockedLoginAttempt, K as openScreenShareStream, Ki as OAuthProvider, Kn as syncRawPushSubscription, Kr as Smartphone, Kt as readCachedProfileLocally, L as subscribeApkDownloadProgress, Li as limit, Ln as markNotificationBaselineInitialized, Lr as User, Lt as isAdminEmail, M as checkForApkUpdate, Mi as ArrowUpRight, Mn as isPushSupported, Mr as X, Mt as expireUserCoinsIfDue, N as mergeRemoteApkRelease, Ni as ArrowLeft, Nn as loadReadNotificationIds, Nr as Wallet, Nt as extractInstagramHandle, O as upsertRecordingMetadata, Oi as ChartColumn, On as hasDismissedPushPrompt, Or as googleProvider, Ot as createLoginEventId, P as openFallbackBrowserDownload, Pi as createLucideIcon, Pn as loadStoredActivityAlerts, Pr as Video, Pt as fetchTournamentCredentials, Q as stopNativeAndroidScreenRecording, Qi as signOut, Qn as require_jsx_runtime, Qr as RefreshCw, Qt as registerPlayerWithEmail, R as CameraPublisherClient, Ri as onSnapshot, Rn as markNotificationDelivered, Rr as UserPlus, Rt as joinTournamentSlot, S as validateSupportAttachmentFile, Si as Clock, Sn as fetchInboxNotificationsPage, Sr as OperationType, St as claimReferralBonus, T as createScreenRecordingId, Ti as CircleAlert, Tn as getNotificationPermission, Tr as db, Tt as clearCachedProfileLocally, U as isEmbeddedIframe, Ui as doc, Un as saveReadNotificationIds, Ur as Ticket, Ut as parseSpinSlices, V as isDisplayCapturePolicyAllowed, Vi as where, Vn as requestPushPermission, Vr as TriangleAlert, Vt as parseHiddenModes, W as isScreenShareSupported, Wi as FacebookAuthProvider, Wn as saveStoredActivityAlerts, Wr as Star, Wt as parseWithdrawTierOptions, X as isNativeAndroidScreenCaptureAvailable, Xi as signInWithPopup, Xn as getDefaultMatchBannerImage, Xr as Send, Xt as recordLogoutEvent, Y as addNativeScreenStopListener, Yi as signInWithCredential, Yn as MODE_CARD_CONFIG, Yr as ShieldAlert, Yt as recordLoginSuccess, Z as startNativeAndroidScreenRecording, Zi as signInWithRedirect, Zn as getDefaultModeImage, Zr as Search, Zt as recordUserActivity, _ as sendSupportChatMessage, _i as ExternalLink, _n as clearInboxHistory, _r as resolveApiUrl, _t as changePlayerPassword, a as BrandHeader, aa as __toESM, ai as Mail, an as updateCameraSessionState, ar as resolveAdMobUnitId, at as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, b as subscribeSupportPresence, bi as Coins, bn as ensureDevicePushSubscribed, bt as claimJoinMatchTask, c as SUPPORT_WELCOME_HEADING, ci as History, cn as updateOnlinePresence, cr as showInterstitialIfEligible, ct as DEFAULT_PUBLIC_SETTINGS, d as getSupportCategoryLabel, di as Gamepad2, dn as formatRelativeTimeAgo, dr as watchVerifiedAdMobRewardedAd, ea as require_client, ei as Play, en as restoreExistingSession, er as ensureAdMobReady, et as TOURNAMENT_MODES, f as getSupportPriorityMeta, fi as Film, fn as modeToBannerId, fr as clearPendingCapacitorAuth, g as normalizeTicketStatus, gi as EyeOff, gn as formatApkSizeLabel, gr as readPendingCapacitorAuth, gt as cacheProfileLocally, h as markSupportNotificationRead, hi as Eye, hn as formatApkReleaseDateTime, hr as openCapacitorAuthBridge, ht as applyReferralCode, i as GoogleSignInButton, ia as __toCommonJS, ii as Megaphone, in as subscribePublishedApkReleases, ir as recordSmartAdUserActivity, it as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, j as UpiMethodPhoto, ji as BadgeCheck, jn as isNotificationRelevantToUser, jr as Zap, jt as ensureUserProfile, k as AgCoinIcon, ki as Camera, kn as hasInitializedNotificationBaseline, kr as handleFirestoreError, kt as deleteMyPlayerAccount, l as SUPPORT_WELCOME_SUBTEXT, li as Headphones, ln as validatePromoCode, lr as tickSmartAutoAdTimer, lt as DEFAULT_SUPPORT_EMAIL, m as getTicketDisplayNumber, mi as FilePlay, mn as formatApkReleaseDate, mr as isCapacitorNative, n as AdminApp, na as __esmMin, ni as Monitor, nn as submitUtrPayment, nr as notifyNaturalScreenTransition, o as SupportChatThread, oi as LogOut, on as updateFullUserProfile, or as setSmartAutoAdAppActive, ot as DEFAULT_PAYMENT_SETTINGS, p as getSupportStatusMeta, pi as FileText, pn as readCompressedImage, pr as initCapacitorNativeBridge, q as queryCameraPermissionState, qi as getRedirectResult, qn as unsubscribeDevicePush, qr as Shield, qt as reconcilePendingAdMobRewards, r as ToastBar, ra as __exportAll, ri as MessageCircle, rn as submitWithdrawalRequest, rr as openAdMobPrivacyOptions, s as SUPPORT_SELECTABLE_CATEGORIES, si as Lock, sn as updateImportanceNotice, sr as showAppOpenIfEligible, t as ErrorBoundary, ta as require_react, ti as Paperclip, tn as sendResetPassword, tr as isPrivacyOptionsAvailable, u as createSupportTicketWithChat, ui as Globe, un as formatFirestoreTime, ur as watchJoinAdMobRewardedAd, v as subscribeSupportFaqs, vi as Download, vn as deleteInboxNotification, vr as syncCapacitorFcmToken, vt as claimDailyCheckInReward, w as ScreenRecorderController, wi as CircleCheck, wn as getDefaultPushDestinationUrl, wr as auth, wt as claimWatchAdsBonusTask, x as uploadSupportAttachmentFile, xi as CloudUpload, xn as extractTicketIdFromPushInput, xt as claimPlayGameTask, y as subscribeSupportNotifications, yi as Copy, yn as deliverLocalOsNotification, yt as claimDailyLoginReward, z as isAndroidDevice, zi as orderBy, zn as markPushPromptDismissed, zr as Upload, zt as loginPlayerWithEmail } from "./src-D2Yd--1b.js";
+import { $ as uploadNativeAndroidRecordingChunked, $i as __vitePreload, $n as AGAdMob, $r as Plus, $t as resolvePublicSettings, A as RedeemCodePhoto, Ai as Bell, An as initFcmForegroundIfConfigured, Ar as isOwnerEmail, At as enqueuePendingAdMobReward, B as isCameraHardwareSupported, Bi as query, Bn as openAppNotificationSettings, Br as Trophy, Bt as normalizeInstagramUrl, C as loadMyAdminGrant, Ci as CircleQuestionMark, Cn as fetchUserNotificationStates, Cr as app, Ct as claimWatchAdReward, D as uploadManualScreenRecording, Di as CheckCheck, Dn as hasDeliveredNotification, Dr as facebookProvider, Dt as confirmForcedPasswordResetViaEmail, E as recoverPendingScreenRecordings, Ei as Check, En as getNotificationPermissionAsync, Er as discordProvider, Et as clearPendingAdMobReward, F as openUnknownSourcesSettings, Fi as getDoc, Fn as markAllInboxNotificationsRead, Fr as VideoOff, Ft as formatAuthError, G as openCameraLocalStream, Gi as GoogleAuthProvider, Gn as scheduleBackgroundTestPush, Gr as Sparkles, Gt as performSpinAndWin, H as isDisplayCapturePolicyBlockedError, Hi as collection, Hn as resolvePushDestination, Hr as Trash2, Ht as parseQuickTopupPresets, I as startApkDownloadAndInstall, Ii as getDocFromServer, In as markInboxNotificationRead, Ir as Users, It as getTodayKey, J as requestCameraPermissionOnly, Ji as onAuthStateChanged, Jn as AG_PROMO_BANNER, Jr as ShieldCheck, Jt as recordBlockedLoginAttempt, K as openScreenShareStream, Ki as OAuthProvider, Kn as syncRawPushSubscription, Kr as Smartphone, Kt as readCachedProfileLocally, L as subscribeApkDownloadProgress, Li as limit, Ln as markNotificationBaselineInitialized, Lr as User, Lt as isAdminEmail, M as checkForApkUpdate, Mi as ArrowUpRight, Mn as isPushSupported, Mr as X, Mt as expireUserCoinsIfDue, N as mergeRemoteApkRelease, Ni as ArrowLeft, Nn as loadReadNotificationIds, Nr as Wallet, Nt as extractInstagramHandle, O as upsertRecordingMetadata, Oi as ChartColumn, On as hasDismissedPushPrompt, Or as googleProvider, Ot as createLoginEventId, P as openFallbackBrowserDownload, Pi as createLucideIcon, Pn as loadStoredActivityAlerts, Pr as Video, Pt as fetchTournamentCredentials, Q as stopNativeAndroidScreenRecording, Qi as signOut, Qn as require_jsx_runtime, Qr as RefreshCw, Qt as registerPlayerWithEmail, R as CameraPublisherClient, Ri as onSnapshot, Rn as markNotificationDelivered, Rr as UserPlus, Rt as joinTournamentSlot, S as validateSupportAttachmentFile, Si as Clock, Sn as fetchInboxNotificationsPage, Sr as OperationType, St as claimReferralBonus, T as createScreenRecordingId, Ti as CircleAlert, Tn as getNotificationPermission, Tr as db, Tt as clearCachedProfileLocally, U as isEmbeddedIframe, Ui as doc, Un as saveReadNotificationIds, Ur as Ticket, Ut as parseSpinSlices, V as isDisplayCapturePolicyAllowed, Vi as where, Vn as requestPushPermission, Vr as TriangleAlert, Vt as parseHiddenModes, W as isScreenShareSupported, Wi as FacebookAuthProvider, Wn as saveStoredActivityAlerts, Wr as Star, Wt as parseWithdrawTierOptions, X as isNativeAndroidScreenCaptureAvailable, Xi as signInWithPopup, Xn as getDefaultMatchBannerImage, Xr as Send, Xt as recordLogoutEvent, Y as addNativeScreenStopListener, Yi as signInWithCredential, Yn as MODE_CARD_CONFIG, Yr as ShieldAlert, Yt as recordLoginSuccess, Z as startNativeAndroidScreenRecording, Zi as signInWithRedirect, Zn as getDefaultModeImage, Zr as Search, Zt as recordUserActivity, _ as sendSupportChatMessage, _i as ExternalLink, _n as clearInboxHistory, _r as resolveApiUrl, _t as changePlayerPassword, a as BrandHeader, aa as __toESM, ai as Mail, an as updateCameraSessionState, ar as resolveAdMobUnitId, at as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, b as subscribeSupportPresence, bi as Coins, bn as ensureDevicePushSubscribed, bt as claimJoinMatchTask, c as SUPPORT_WELCOME_HEADING, ci as History, cn as updateOnlinePresence, cr as showInterstitialIfEligible, ct as DEFAULT_PUBLIC_SETTINGS, d as getSupportCategoryLabel, di as Gamepad2, dn as formatRelativeTimeAgo, dr as watchVerifiedAdMobRewardedAd, ea as require_client, ei as Play, en as restoreExistingSession, er as ensureAdMobReady, et as TOURNAMENT_MODES, f as getSupportPriorityMeta, fi as Film, fn as modeToBannerId, fr as clearPendingCapacitorAuth, g as normalizeTicketStatus, gi as EyeOff, gn as formatApkSizeLabel, gr as readPendingCapacitorAuth, gt as cacheProfileLocally, h as markSupportNotificationRead, hi as Eye, hn as formatApkReleaseDateTime, hr as openCapacitorAuthBridge, ht as applyReferralCode, i as GoogleSignInButton, ia as __toCommonJS, ii as Megaphone, in as subscribePublishedApkReleases, ir as recordSmartAdUserActivity, it as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, j as UpiMethodPhoto, ji as BadgeCheck, jn as isNotificationRelevantToUser, jr as Zap, jt as ensureUserProfile, k as AgCoinIcon, ki as Camera, kn as hasInitializedNotificationBaseline, kr as handleFirestoreError, kt as deleteMyPlayerAccount, l as SUPPORT_WELCOME_SUBTEXT, li as Headphones, ln as validatePromoCode, lr as tickSmartAutoAdTimer, lt as DEFAULT_SUPPORT_EMAIL, m as getTicketDisplayNumber, mi as FilePlay, mn as formatApkReleaseDate, mr as isCapacitorNative, n as AdminApp, na as __esmMin, ni as Monitor, nn as submitUtrPayment, nr as notifyNaturalScreenTransition, o as SupportChatThread, oi as LogOut, on as updateFullUserProfile, or as setSmartAutoAdAppActive, ot as DEFAULT_PAYMENT_SETTINGS, p as getSupportStatusMeta, pi as FileText, pn as readCompressedImage, pr as initCapacitorNativeBridge, q as queryCameraPermissionState, qi as getRedirectResult, qn as unsubscribeDevicePush, qr as Shield, qt as reconcilePendingAdMobRewards, r as ToastBar, ra as __exportAll, ri as MessageCircle, rn as submitWithdrawalRequest, rr as openAdMobPrivacyOptions, s as SUPPORT_SELECTABLE_CATEGORIES, si as Lock, sn as updateImportanceNotice, sr as showAppOpenIfEligible, t as ErrorBoundary, ta as require_react, ti as Paperclip, tn as sendResetPassword, tr as isPrivacyOptionsAvailable, u as createSupportTicketWithChat, ui as Globe, un as formatFirestoreTime, ur as watchJoinAdMobRewardedAd, v as subscribeSupportFaqs, vi as Download, vn as deleteInboxNotification, vr as syncCapacitorFcmToken, vt as claimDailyCheckInReward, w as ScreenRecorderController, wi as CircleCheck, wn as getDefaultPushDestinationUrl, wr as auth, wt as claimWatchAdsBonusTask, x as uploadSupportAttachmentFile, xi as CloudUpload, xn as extractTicketIdFromPushInput, xt as claimPlayGameTask, y as subscribeSupportNotifications, yi as Copy, yn as deliverLocalOsNotification, yt as claimDailyLoginReward, z as isAndroidDevice, zi as orderBy, zn as markPushPromptDismissed, zr as Upload, zt as loginPlayerWithEmail } from "./src-LRKepCaK.js";
 // ../../@vite-plugin-pwa/virtual:pwa-register
 var import_client = require_client();
 var autoUpdateMode = "true";
@@ -5444,6 +5444,13 @@ function parseBannerPlacements(csv) {
 	const raw = (csv || "home,tournaments,results,free_match,earn").toLowerCase();
 	return new Set(raw.split(",").map((s) => s.trim()).filter(Boolean));
 }
+var BANNER_HEIGHT_EVENT = "ag-banner-height-change";
+function setActiveBannerHeightDp(heightDp) {
+	if (typeof document === "undefined" || typeof window === "undefined") return;
+	const safe = Math.max(0, Math.round(heightDp));
+	document.documentElement.dataset.agBannerHeight = String(safe);
+	window.dispatchEvent(new CustomEvent(BANNER_HEIGHT_EVENT, { detail: safe }));
+}
 function AdMobBannerSlot({ pubSet, placement, suppressAds = false }) {
 	const [bannerHeightDp, setBannerHeightDp] = (0, import_react.useState)(0);
 	const isNative = isCapacitorNative();
@@ -5453,6 +5460,7 @@ function AdMobBannerSlot({ pubSet, placement, suppressAds = false }) {
 	(0, import_react.useEffect)(() => {
 		if (!enabled) {
 			setBannerHeightDp(0);
+			setActiveBannerHeightDp(0);
 			if (isNative) AGAdMob.removeBanner().catch(() => {});
 			return;
 		}
@@ -5465,13 +5473,21 @@ function AdMobBannerSlot({ pubSet, placement, suppressAds = false }) {
 					position: "bottom",
 					marginDp: 68
 				});
-				if (!cancelled && res?.shown) setBannerHeightDp(Math.max(50, res.heightDp || 60));
+				if (!cancelled && res?.shown) {
+					const resolvedHeight = Math.max(50, res.heightDp || 60);
+					setBannerHeightDp(resolvedHeight);
+					setActiveBannerHeightDp(resolvedHeight);
+				}
 			} catch {
-				if (!cancelled) setBannerHeightDp(0);
+				if (!cancelled) {
+					setBannerHeightDp(0);
+					setActiveBannerHeightDp(0);
+				}
 			}
 		})();
 		return () => {
 			cancelled = true;
+			setActiveBannerHeightDp(0);
 			AGAdMob.removeBanner().catch(() => {});
 		};
 	}, [
@@ -5485,7 +5501,7 @@ function AdMobBannerSlot({ pubSet, placement, suppressAds = false }) {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 		"aria-hidden": "true",
 		className: "w-full shrink-0",
-		style: { height: `${bannerHeightDp + 8}px` }
+		style: { height: `${bannerHeightDp + 12}px` }
 	});
 }
 function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false, className = "" }) {
@@ -5510,18 +5526,28 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 		}
 		let cancelled = false;
 		let rafId = 0;
+		let settleTimer = 0;
+		let loadTimeoutId = 0;
 		setStatus("loading");
+		loadTimeoutId = window.setTimeout(() => {
+			if (!cancelled) {
+				setStatus((prev) => prev === "loading" ? "failed" : prev);
+				AGAdMob.destroyNativeAd({ adId }).catch(() => {});
+			}
+		}, 1e4);
 		const getSafeRect = (expectedHeightDp) => {
 			const rect = el.getBoundingClientRect();
 			const headerEl = document.querySelector("header");
 			const navEl = document.querySelector("nav[aria-label=\"Primary Navigation\"]");
-			const topSafe = headerEl ? Math.ceil(headerEl.getBoundingClientRect().bottom) + 4 : 68;
-			const bottomMargin = (navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 64) + (bannerReserveActive ? 72 : 10);
-			const bottomSafe = window.innerHeight - bottomMargin;
+			const topSafe = headerEl ? Math.ceil(headerEl.getBoundingClientRect().bottom) : 0;
+			const navHeight = navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 64;
+			const activeBannerH = Number(document.documentElement.dataset.agBannerHeight || "0");
+			const bannerReserve = activeBannerH > 0 ? activeBannerH + 6 : bannerReserveActive ? 64 : 0;
+			const bottomSafe = window.innerHeight - (navHeight + bannerReserve);
 			const effectiveWidth = Math.max(200, Math.round(rect.width));
 			const effectiveHeight = Math.max(100, Math.round(expectedHeightDp ?? (rect.height > 20 ? rect.height : heightRef.current)));
 			const computedBottom = rect.top + effectiveHeight;
-			const visible = rect.width >= 200 && rect.left >= 0 && rect.right <= window.innerWidth + 1 && rect.top >= topSafe && computedBottom <= bottomSafe;
+			const visible = rect.width >= 200 && rect.left >= -2 && rect.right <= window.innerWidth + 2 && rect.top >= topSafe - 2 && computedBottom <= bottomSafe + 2;
 			return {
 				x: Math.max(0, Math.round(rect.left)),
 				y: Math.max(0, Math.round(rect.top)),
@@ -5548,6 +5574,7 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 		};
 		(async () => {
 			if (!await ensureAdMobReady(pubSet) || cancelled) {
+				if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
 				if (!cancelled) setStatus("failed");
 				return;
 			}
@@ -5563,6 +5590,7 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 					isAppPromo,
 					visible: rect.visible
 				});
+				if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
 				if (!cancelled && res?.loaded) {
 					const measured = typeof res.heightDp === "number" && res.heightDp >= 100 ? res.heightDp : 220;
 					heightRef.current = measured;
@@ -5571,8 +5599,12 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 					requestAnimationFrame(() => {
 						if (!cancelled) syncRect();
 					});
+					settleTimer = window.setTimeout(() => {
+						if (!cancelled) syncRect();
+					}, 140);
 				} else if (!cancelled) setStatus("failed");
 			} catch {
+				if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
 				if (!cancelled) setStatus("failed");
 			}
 		})();
@@ -5581,13 +5613,17 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 			capture: true
 		});
 		window.addEventListener("resize", syncRect, { passive: true });
+		window.addEventListener(BANNER_HEIGHT_EVENT, syncRect);
 		const obs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => syncRect()) : null;
 		obs?.observe(el);
 		return () => {
 			cancelled = true;
 			if (rafId) cancelAnimationFrame(rafId);
+			if (settleTimer) window.clearTimeout(settleTimer);
+			if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
 			window.removeEventListener("scroll", syncRect, true);
 			window.removeEventListener("resize", syncRect);
+			window.removeEventListener(BANNER_HEIGHT_EVENT, syncRect);
 			obs?.disconnect();
 			AGAdMob.destroyNativeAd({ adId }).catch(() => {});
 		};
@@ -5606,7 +5642,7 @@ function AdMobNativeCard({ pubSet, adId, isAppPromo = false, suppressAds = false
 		ref: containerRef,
 		"aria-label": isAppPromo ? "Recommended app promotion" : "Sponsored advertisement",
 		style: status === "loaded" ? { height: `${nativeHeightDp}px` } : void 0,
-		className: `w-full rounded-2xl border transition-all ${status === "loaded" ? "border-[#1d315c] bg-[#0b1530]/40 opacity-100" : "h-[140px] border-[#1d315c]/60 bg-[#0b1530]/50 animate-pulse"} ${className}`
+		className: `w-full rounded-2xl transition-all ${status === "loaded" ? "border border-transparent bg-transparent" : "h-0 overflow-hidden border-0 bg-transparent pointer-events-none"} ${className}`
 	});
 }
 // node_modules/framer-motion/dist/es/context/LayoutGroupContext.mjs

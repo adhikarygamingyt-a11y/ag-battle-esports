@@ -24,6 +24,15 @@ interface AdMobBannerSlotProps {
   suppressAds?: boolean;
 }
 
+const BANNER_HEIGHT_EVENT = 'ag-banner-height-change';
+
+function setActiveBannerHeightDp(heightDp: number) {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const safe = Math.max(0, Math.round(heightDp));
+  document.documentElement.dataset.agBannerHeight = String(safe);
+  window.dispatchEvent(new CustomEvent(BANNER_HEIGHT_EVENT, { detail: safe }));
+}
+
 export function AdMobBannerSlot({
   pubSet,
   placement,
@@ -44,6 +53,7 @@ export function AdMobBannerSlot({
   useEffect(() => {
     if (!enabled) {
       setBannerHeightDp(0);
+      setActiveBannerHeightDp(0);
       if (isNative) {
         void AGAdMob.removeBanner().catch(() => {});
       }
@@ -61,15 +71,21 @@ export function AdMobBannerSlot({
           marginDp: 68,
         });
         if (!cancelled && res?.shown) {
-          setBannerHeightDp(Math.max(50, res.heightDp || 60));
+          const resolvedHeight = Math.max(50, res.heightDp || 60);
+          setBannerHeightDp(resolvedHeight);
+          setActiveBannerHeightDp(resolvedHeight);
         }
       } catch {
-        if (!cancelled) setBannerHeightDp(0);
+        if (!cancelled) {
+          setBannerHeightDp(0);
+          setActiveBannerHeightDp(0);
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      setActiveBannerHeightDp(0);
       void AGAdMob.removeBanner().catch(() => {});
     };
   }, [enabled, isNative, bannerUnitId, pubSet.admobTestMode, pubSet.admobEnabled]);
@@ -82,7 +98,7 @@ export function AdMobBannerSlot({
     <div
       aria-hidden="true"
       className="w-full shrink-0"
-      style={{ height: `${bannerHeightDp + 8}px` }}
+      style={{ height: `${bannerHeightDp + 12}px` }}
     />
   );
 }
@@ -137,18 +153,29 @@ export function AdMobNativeCard({
 
     let cancelled = false;
     let rafId = 0;
+    let settleTimer = 0;
+    let loadTimeoutId = 0;
     setStatus('loading');
+
+    loadTimeoutId = window.setTimeout(() => {
+      if (!cancelled) {
+        setStatus((prev) => (prev === 'loading' ? 'failed' : prev));
+        void AGAdMob.destroyNativeAd({ adId }).catch(() => {});
+      }
+    }, 10000);
 
     const getSafeRect = (expectedHeightDp?: number) => {
       const rect = el.getBoundingClientRect();
       const headerEl = document.querySelector('header');
       const navEl = document.querySelector('nav[aria-label="Primary Navigation"]');
       const topSafe = headerEl
-        ? Math.ceil(headerEl.getBoundingClientRect().bottom) + 4
-        : 68;
+        ? Math.ceil(headerEl.getBoundingClientRect().bottom)
+        : 0;
       const navHeight = navEl ? Math.ceil(navEl.getBoundingClientRect().height) : 64;
-      const bottomMargin = navHeight + (bannerReserveActive ? 72 : 10);
-      const bottomSafe = window.innerHeight - bottomMargin;
+      const activeBannerH = Number(document.documentElement.dataset.agBannerHeight || '0');
+      const bannerReserve =
+        activeBannerH > 0 ? activeBannerH + 6 : bannerReserveActive ? 64 : 0;
+      const bottomSafe = window.innerHeight - (navHeight + bannerReserve);
 
       const effectiveWidth = Math.max(200, Math.round(rect.width));
       const effectiveHeight = Math.max(
@@ -159,10 +186,10 @@ export function AdMobNativeCard({
 
       const visible =
         rect.width >= 200 &&
-        rect.left >= 0 &&
-        rect.right <= window.innerWidth + 1 &&
-        rect.top >= topSafe &&
-        computedBottom <= bottomSafe;
+        rect.left >= -2 &&
+        rect.right <= window.innerWidth + 2 &&
+        rect.top >= topSafe - 2 &&
+        computedBottom <= bottomSafe + 2;
 
       return {
         x: Math.max(0, Math.round(rect.left)),
@@ -198,6 +225,7 @@ export function AdMobNativeCard({
     void (async () => {
       const ready = await ensureAdMobReady(pubSet);
       if (!ready || cancelled) {
+        if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
         if (!cancelled) setStatus('failed');
         return;
       }
@@ -213,6 +241,7 @@ export function AdMobNativeCard({
           isAppPromo,
           visible: rect.visible,
         });
+        if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
         if (!cancelled && res?.loaded) {
           const measured =
             typeof res.heightDp === 'number' && res.heightDp >= 100
@@ -224,16 +253,21 @@ export function AdMobNativeCard({
           requestAnimationFrame(() => {
             if (!cancelled) syncRect();
           });
+          settleTimer = window.setTimeout(() => {
+            if (!cancelled) syncRect();
+          }, 140);
         } else if (!cancelled) {
           setStatus('failed');
         }
       } catch {
+        if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
         if (!cancelled) setStatus('failed');
       }
     })();
 
     window.addEventListener('scroll', syncRect, { passive: true, capture: true });
     window.addEventListener('resize', syncRect, { passive: true });
+    window.addEventListener(BANNER_HEIGHT_EVENT, syncRect);
     const obs =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncRect()) : null;
     obs?.observe(el);
@@ -241,8 +275,11 @@ export function AdMobNativeCard({
     return () => {
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
+      if (settleTimer) window.clearTimeout(settleTimer);
+      if (loadTimeoutId) window.clearTimeout(loadTimeoutId);
       window.removeEventListener('scroll', syncRect, true);
       window.removeEventListener('resize', syncRect);
+      window.removeEventListener(BANNER_HEIGHT_EVENT, syncRect);
       obs?.disconnect();
       void AGAdMob.destroyNativeAd({ adId }).catch(() => {});
     };
@@ -266,10 +303,10 @@ export function AdMobNativeCard({
       ref={containerRef}
       aria-label={isAppPromo ? 'Recommended app promotion' : 'Sponsored advertisement'}
       style={status === 'loaded' ? { height: `${nativeHeightDp}px` } : undefined}
-      className={`w-full rounded-2xl border transition-all ${
+      className={`w-full rounded-2xl transition-all ${
         status === 'loaded'
-          ? 'border-[#1d315c] bg-[#0b1530]/40 opacity-100'
-          : 'h-[140px] border-[#1d315c]/60 bg-[#0b1530]/50 animate-pulse'
+          ? 'border border-transparent bg-transparent'
+          : 'h-0 overflow-hidden border-0 bg-transparent pointer-events-none'
       } ${className}`}
     />
   );

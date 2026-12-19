@@ -308,7 +308,9 @@ public class AdMobPlugin extends Plugin {
             }
 
             DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-            int widthDp = Math.max(320, Math.round(dm.widthPixels / dm.density));
+            int innerWidthPx = contentRoot.getWidth() - contentRoot.getPaddingLeft() - contentRoot.getPaddingRight();
+            int widthPx = innerWidthPx > 0 ? innerWidthPx : dm.widthPixels;
+            int widthDp = Math.max(320, Math.round(widthPx / dm.density));
             AdSize adSize = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp);
 
             AdView adView = new AdView(activity);
@@ -361,7 +363,9 @@ public class AdMobPlugin extends Plugin {
             });
 
             bannerAdView = adView;
+            adView.setElevation(12 * dm.density);
             contentRoot.addView(adView, lp);
+            adView.bringToFront();
             adView.loadAd(buildAdRequest());
 
             JSObject res = new JSObject();
@@ -1081,11 +1085,13 @@ public class AdMobPlugin extends Plugin {
                 }
 
                 float density = activity.getResources().getDisplayMetrics().density;
-                int rootWidthPx = contentRoot.getWidth() > 0
-                        ? contentRoot.getWidth()
+                int innerW = contentRoot.getWidth() - contentRoot.getPaddingLeft() - contentRoot.getPaddingRight();
+                int innerH = contentRoot.getHeight() - contentRoot.getPaddingTop() - contentRoot.getPaddingBottom();
+                int rootWidthPx = innerW > 0
+                        ? innerW
                         : activity.getResources().getDisplayMetrics().widthPixels;
-                int rootHeightPx = contentRoot.getHeight() > 0
-                        ? contentRoot.getHeight()
+                int rootHeightPx = innerH > 0
+                        ? innerH
                         : activity.getResources().getDisplayMetrics().heightPixels;
 
                 int measuredHeightDp = applyNativeRectToView(
@@ -1168,10 +1174,11 @@ public class AdMobPlugin extends Plugin {
         int measuredHeightDp = Math.max(100, (int) Math.ceil(measuredHeightPx / density));
 
         int topPx = Math.round(yDp * density);
+        int edgeSlackPx = Math.round(4 * density);
         boolean fitsInsideRoot = visible
-                && topPx >= 0
-                && (topPx + measuredHeightPx) <= rootHeightPx
-                && (safeLeftPx + adWidthPx) <= rootWidthPx;
+                && topPx >= -edgeSlackPx
+                && (topPx + measuredHeightPx) <= (rootHeightPx + edgeSlackPx)
+                && (safeLeftPx + adWidthPx) <= (rootWidthPx + edgeSlackPx);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 adWidthPx,
@@ -1179,9 +1186,15 @@ public class AdMobPlugin extends Plugin {
         );
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.leftMargin = fitsInsideRoot ? safeLeftPx : 0;
-        lp.topMargin = fitsInsideRoot ? topPx : 0;
+        lp.topMargin = fitsInsideRoot ? Math.max(0, topPx) : 0;
         adView.setLayoutParams(lp);
-        adView.setVisibility(fitsInsideRoot ? View.VISIBLE : View.GONE);
+        int nextVisibility = fitsInsideRoot ? View.VISIBLE : View.GONE;
+        boolean changedVisibility = adView.getVisibility() != nextVisibility;
+        adView.setVisibility(nextVisibility);
+        if (fitsInsideRoot && changedVisibility) {
+            adView.requestLayout();
+            adView.invalidate();
+        }
 
         return measuredHeightDp;
     }
@@ -1343,14 +1356,20 @@ public class AdMobPlugin extends Plugin {
         // Bind NativeAd ONLY after all asset views are populated inside NativeAdView
         adView.setNativeAd(nativeAd);
 
-        int rootWidthPx = contentRoot.getWidth() > 0
-                ? contentRoot.getWidth()
+        int innerW = contentRoot.getWidth() - contentRoot.getPaddingLeft() - contentRoot.getPaddingRight();
+        int innerH = contentRoot.getHeight() - contentRoot.getPaddingTop() - contentRoot.getPaddingBottom();
+        int rootWidthPx = innerW > 0
+                ? innerW
                 : activity.getResources().getDisplayMetrics().widthPixels;
-        int rootHeightPx = contentRoot.getHeight() > 0
-                ? contentRoot.getHeight()
+        int rootHeightPx = innerH > 0
+                ? innerH
                 : activity.getResources().getDisplayMetrics().heightPixels;
 
+        adView.setElevation(4 * density);
         contentRoot.addView(adView);
+        if (bannerAdView != null) {
+            bannerAdView.bringToFront();
+        }
         int measuredHeightDp = applyNativeRectToView(
                 adView,
                 xDp,
