@@ -15,6 +15,8 @@ export type AdMobFormat =
 export type AdMobPlacement = 'home' | 'tournaments' | 'results' | 'free_match' | 'earn';
 
 export const ADMOB_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
+export const ADMOB_PROD_APP_ID = 'ca-app-pub-1024293863647092~1122755107';
+export const ADMOB_PROD_REWARDED_UNIT_ID = 'ca-app-pub-1024293863647092/2458044195';
 
 export const ADMOB_TEST_UNIT_IDS: Record<AdMobFormat, string> = {
   banner: 'ca-app-pub-3940256099942544/9214589741',
@@ -241,6 +243,9 @@ export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat):
   };
   const custom = (map[format] || '').trim();
   if (!custom || isGoogleTestAdId(custom)) {
+    if (format === 'rewarded') {
+      return ADMOB_PROD_REWARDED_UNIT_ID;
+    }
     return '';
   }
   return custom;

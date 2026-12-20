@@ -12,6 +12,11 @@ import {
 } from 'firebase/auth';
 import { upsertUserInboxNotification } from './pushNotificationService';
 import {
+  ADMOB_PROD_APP_ID,
+  ADMOB_PROD_REWARDED_UNIT_ID,
+  isGoogleTestAdId,
+} from '../utils/admobBridge';
+import {
   collection,
   deleteDoc,
   doc,
@@ -1041,8 +1046,8 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   if (merged.admobEnabled === undefined) merged.admobEnabled = true;
   if (merged.admobTestMode === undefined) merged.admobTestMode = true;
   const useTestDefaults = merged.admobTestMode !== false;
-  if (!merged.admobAppId?.trim()) {
-    merged.admobAppId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppId : '';
+  if (!merged.admobAppId?.trim() || (!useTestDefaults && isGoogleTestAdId(merged.admobAppId))) {
+    merged.admobAppId = ADMOB_PROD_APP_ID;
   }
   if (merged.admobBannerEnabled === undefined) merged.admobBannerEnabled = true;
   if (merged.admobInterstitialEnabled === undefined) merged.admobInterstitialEnabled = true;
@@ -1060,10 +1065,11 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
       ? DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId
       : '';
   }
-  if (!merged.admobRewardedUnitId?.trim()) {
-    merged.admobRewardedUnitId = useTestDefaults
-      ? DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId
-      : '';
+  if (
+    !merged.admobRewardedUnitId?.trim() ||
+    (!useTestDefaults && isGoogleTestAdId(merged.admobRewardedUnitId))
+  ) {
+    merged.admobRewardedUnitId = ADMOB_PROD_REWARDED_UNIT_ID;
   }
   if (!merged.admobRewardedInterstitialUnitId?.trim()) {
     merged.admobRewardedInterstitialUnitId = useTestDefaults

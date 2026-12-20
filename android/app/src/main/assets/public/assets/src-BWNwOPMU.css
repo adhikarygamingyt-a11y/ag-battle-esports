@@ -8703,6 +8703,10 @@
       max-width: var(--container-xl);
     }
 
+    .sm\:flex-1 {
+      flex: 1;
+    }
+
     .sm\:flex-initial {
       flex: 0 auto;
     }

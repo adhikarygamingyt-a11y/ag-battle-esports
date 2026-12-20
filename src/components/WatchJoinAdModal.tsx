@@ -150,19 +150,19 @@ export function WatchJoinAdModal({
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row gap-2">
+              <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
                   onClick={() => void startAdFlow(tournament)}
-                  className="flex-1 h-11 rounded-xl bg-[#1a6eff] hover:bg-[#1359d6] text-xs font-extrabold uppercase tracking-wide text-white inline-flex items-center justify-center gap-2"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 shrink-0 rounded-xl bg-[#1a6eff] hover:bg-[#1359d6] text-xs font-extrabold uppercase tracking-wide text-white inline-flex items-center justify-center gap-2 transition-colors"
                 >
-                  <RefreshCw className="w-4 h-4" />
+                  <RefreshCw className="w-4 h-4 shrink-0" />
                   <span>Retry Watch Ad</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onFallbackContinueWithoutAd(tournament)}
-                  className="flex-1 h-11 rounded-xl border border-[#2b457e] bg-[#0e1b3c] hover:bg-[#162957] text-xs font-extrabold uppercase tracking-wide text-slate-100 inline-flex items-center justify-center gap-1.5"
+                  className="w-full sm:flex-1 min-h-[44px] py-2.5 px-4 shrink-0 rounded-xl border border-[#2b457e] bg-[#0e1b3c] hover:bg-[#162957] text-xs font-extrabold uppercase tracking-wide text-slate-100 inline-flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <span>Continue Without Ad</span>
                 </button>

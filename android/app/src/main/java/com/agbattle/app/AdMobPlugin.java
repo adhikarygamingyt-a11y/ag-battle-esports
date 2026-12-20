@@ -515,27 +515,58 @@ public class AdMobPlugin extends Plugin {
         if (activity == null) return;
         String adUnitId = call.getString("adUnitId");
         String trimmedUnitId = adUnitId == null ? "" : adUnitId.trim();
-        if (trimmedUnitId.isEmpty() && !sdkTestMode) {
+        if (!sdkTestMode && (trimmedUnitId.isEmpty() || isSampleTestAdId(trimmedUnitId))) {
             trimmedUnitId = DEFAULT_REWARDED_AD_UNIT_ID;
         }
         if (trimmedUnitId.isEmpty()) {
             call.reject("Missing rewarded adUnitId.");
             return;
         }
-        if (!sdkTestMode && isSampleTestAdId(trimmedUnitId)) {
-            call.reject("Sample Google test rewarded Ad Unit ID blocked in production mode.");
+        String userId = call.getString("userId", "");
+        String customData = call.getString("customData", "");
+        String safeUserId = userId != null ? userId : "";
+        String safeCustomData = customData != null ? customData : "";
+        final String finalUnitId = trimmedUnitId;
+
+        if (rewardedAd != null && finalUnitId.equals(lastRewardedUnitId)) {
+            activity.runOnUiThread(() -> {
+                if (rewardedAd != null) {
+                    if (!safeUserId.isEmpty()) {
+                        ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
+                                .setUserId(safeUserId);
+                        if (!safeCustomData.isEmpty()) {
+                            ssv.setCustomData(safeCustomData);
+                        }
+                        rewardedAd.setServerSideVerificationOptions(ssv.build());
+                    }
+                    lastRewardedUserId = safeUserId;
+                    lastRewardedCustomData = safeCustomData;
+                    JSObject res = new JSObject();
+                    res.put("loaded", true);
+                    res.put("cached", true);
+                    call.resolve(res);
+                    return;
+                }
+                if (!rewardedLoading.compareAndSet(false, true)) {
+                    call.reject("Rewarded ad is already loading.");
+                    return;
+                }
+                lastRewardedUnitId = finalUnitId;
+                lastRewardedUserId = safeUserId;
+                lastRewardedCustomData = safeCustomData;
+                loadRewardedInternal(activity, finalUnitId, safeUserId, safeCustomData, call, 0);
+            });
             return;
         }
+
         if (!rewardedLoading.compareAndSet(false, true)) {
             call.reject("Rewarded ad is already loading.");
             return;
         }
-        String userId = call.getString("userId", "");
-        String customData = call.getString("customData", "");
-        lastRewardedUnitId = trimmedUnitId;
-        lastRewardedUserId = userId != null ? userId : "";
-        lastRewardedCustomData = customData != null ? customData : "";
-        loadRewardedInternal(activity, trimmedUnitId, lastRewardedUserId, lastRewardedCustomData, call, 0);
+        lastRewardedUnitId = finalUnitId;
+        lastRewardedUserId = safeUserId;
+        lastRewardedCustomData = safeCustomData;
+        loadRewardedInternal(activity, finalUnitId, safeUserId, safeCustomData, call, 0);
     }
 
     private void loadRewardedInternal(

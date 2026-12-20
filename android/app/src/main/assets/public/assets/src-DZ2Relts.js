@@ -60734,11 +60734,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-CnsICEaX.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-Bqr3mS7t.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BBxGqwCs.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-yHdFc6-d.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-FD0iObGB.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-insjWDAQ.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -61222,6 +61222,8 @@ function initCapacitorNativeBridge(options) {
 }
 // src/utils/admobBridge.ts
 var ADMOB_TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713";
+var ADMOB_PROD_APP_ID = "ca-app-pub-1024293863647092~1122755107";
+var ADMOB_PROD_REWARDED_UNIT_ID = "ca-app-pub-1024293863647092/2458044195";
 var ADMOB_TEST_UNIT_IDS = {
 	banner: "ca-app-pub-3940256099942544/9214589741",
 	interstitial: "ca-app-pub-3940256099942544/1033173712",
@@ -61321,7 +61323,10 @@ function resolveAdMobUnitId(pubSet, format) {
 		app_promo: pubSet.admobAppPromoUnitId || pubSet.admobNativeUnitId,
 		app_open: pubSet.admobAppOpenUnitId
 	}[format] || "").trim();
-	if (!custom || isGoogleTestAdId(custom)) return "";
+	if (!custom || isGoogleTestAdId(custom)) {
+		if (format === "rewarded") return ADMOB_PROD_REWARDED_UNIT_ID;
+		return "";
+	}
 	return custom;
 }
 async function trackAdMobEvent(input) {
@@ -65858,7 +65863,7 @@ function resolvePublicSettings(raw) {
 	if (merged.admobEnabled === void 0) merged.admobEnabled = true;
 	if (merged.admobTestMode === void 0) merged.admobTestMode = true;
 	const useTestDefaults = merged.admobTestMode !== false;
-	if (!merged.admobAppId?.trim()) merged.admobAppId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppId : "";
+	if (!merged.admobAppId?.trim() || !useTestDefaults && isGoogleTestAdId(merged.admobAppId)) merged.admobAppId = ADMOB_PROD_APP_ID;
 	if (merged.admobBannerEnabled === void 0) merged.admobBannerEnabled = true;
 	if (merged.admobInterstitialEnabled === void 0) merged.admobInterstitialEnabled = true;
 	if (merged.admobRewardedEnabled === void 0) merged.admobRewardedEnabled = true;
@@ -65867,7 +65872,7 @@ function resolvePublicSettings(raw) {
 	if (merged.admobAppPromoEnabled === void 0) merged.admobAppPromoEnabled = true;
 	if (!merged.admobBannerUnitId?.trim()) merged.admobBannerUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobBannerUnitId : "";
 	if (!merged.admobInterstitialUnitId?.trim()) merged.admobInterstitialUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobInterstitialUnitId : "";
-	if (!merged.admobRewardedUnitId?.trim()) merged.admobRewardedUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobRewardedUnitId : "";
+	if (!merged.admobRewardedUnitId?.trim() || !useTestDefaults && isGoogleTestAdId(merged.admobRewardedUnitId)) merged.admobRewardedUnitId = ADMOB_PROD_REWARDED_UNIT_ID;
 	if (!merged.admobRewardedInterstitialUnitId?.trim()) merged.admobRewardedInterstitialUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobRewardedInterstitialUnitId : "";
 	if (!merged.admobNativeUnitId?.trim()) merged.admobNativeUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobNativeUnitId : "";
 	if (!merged.admobAppPromoUnitId?.trim()) merged.admobAppPromoUnitId = useTestDefaults ? DEFAULT_PUBLIC_SETTINGS.admobAppPromoUnitId : "";
