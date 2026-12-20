@@ -60734,11 +60734,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-Bqr3mS7t.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-CQcw3AyN.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-yHdFc6-d.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-Cmlp9-oK.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-insjWDAQ.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-CEhk_Y19.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -61221,18 +61221,8 @@ function initCapacitorNativeBridge(options) {
 	};
 }
 // src/utils/admobBridge.ts
-var ADMOB_TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713";
 var ADMOB_PROD_APP_ID = "ca-app-pub-1024293863647092~1122755107";
 var ADMOB_PROD_REWARDED_UNIT_ID = "ca-app-pub-1024293863647092/2458044195";
-var ADMOB_TEST_UNIT_IDS = {
-	banner: "ca-app-pub-3940256099942544/9214589741",
-	interstitial: "ca-app-pub-3940256099942544/1033173712",
-	rewarded: "ca-app-pub-3940256099942544/5224354917",
-	rewarded_interstitial: "ca-app-pub-3940256099942544/5354046379",
-	native: "ca-app-pub-3940256099942544/2247696110",
-	app_promo: "ca-app-pub-3940256099942544/2247696110",
-	app_open: "ca-app-pub-3940256099942544/9257395921"
-};
 var AGAdMob = registerPlugin("AGAdMob");
 var readyPromise = null;
 var listenersBound = false;
@@ -61244,14 +61234,9 @@ var smartTimerDue = false;
 var smartTimerLastTickMs = 0;
 var smartTimerLastActivityMs = Date.now();
 var smartTimerForegroundActive = typeof document !== "undefined" ? !document.hidden : true;
-var smartTimerLastInterstitialEndMs = 0;
-var smartTimerInFlight = false;
 function getSmartAutoTimerIntervalMs(pubSet) {
 	const raw = Number(pubSet?.admobAutoTimerMinutes ?? DEFAULT_AUTO_TIMER_MINUTES);
 	return (Number.isFinite(raw) ? Math.max(1, Math.min(60, Math.floor(raw))) : DEFAULT_AUTO_TIMER_MINUTES) * 6e4;
-}
-function getSmartAutoTimerCooldownMs(intervalMs) {
-	return Math.max(45e3, Math.min(9e4, Math.floor(intervalMs * .5)));
 }
 function recordSmartAdUserActivity(nowMs = Date.now()) {
 	smartTimerLastActivityMs = nowMs;
@@ -61262,12 +61247,6 @@ function setSmartAutoAdAppActive(active, nowMs = Date.now()) {
 		smartTimerLastTickMs = nowMs;
 		smartTimerLastActivityMs = nowMs;
 	} else smartTimerLastTickMs = 0;
-}
-function resetSmartAutoAdTimer(nowMs = Date.now()) {
-	smartTimerActiveUsageMs = 0;
-	smartTimerDue = false;
-	smartTimerLastTickMs = nowMs;
-	smartTimerLastInterstitialEndMs = nowMs;
 }
 function tickSmartAutoAdTimer(pubSet, options) {
 	const now = options?.nowMs ?? Date.now();
@@ -61281,7 +61260,7 @@ function tickSmartAutoAdTimer(pubSet, options) {
 			due: false
 		};
 	}
-	if (!(options?.isForeground ?? (smartTimerForegroundActive && (typeof document === "undefined" || !document.hidden))) || smartTimerInFlight || Boolean(activeRewardedWatchPromise)) {
+	if (!(options?.isForeground ?? (smartTimerForegroundActive && (typeof document === "undefined" || !document.hidden))) || Boolean(activeRewardedWatchPromise)) {
 		smartTimerLastTickMs = 0;
 		return {
 			activeUsageMs: smartTimerActiveUsageMs,
@@ -61313,21 +61292,12 @@ function isGoogleTestAdId(id) {
 	return (id || "").trim().includes("3940256099942544");
 }
 function resolveAdMobUnitId(pubSet, format) {
-	if (pubSet.admobTestMode !== false) return ADMOB_TEST_UNIT_IDS[format];
-	const custom = ({
-		banner: pubSet.admobBannerUnitId,
-		interstitial: pubSet.admobInterstitialUnitId,
-		rewarded: pubSet.admobRewardedUnitId,
-		rewarded_interstitial: pubSet.admobRewardedInterstitialUnitId,
-		native: pubSet.admobNativeUnitId,
-		app_promo: pubSet.admobAppPromoUnitId || pubSet.admobNativeUnitId,
-		app_open: pubSet.admobAppOpenUnitId
-	}[format] || "").trim();
-	if (!custom || isGoogleTestAdId(custom)) {
-		if (format === "rewarded") return ADMOB_PROD_REWARDED_UNIT_ID;
-		return "";
+	{
+		if (format !== "rewarded") return "";
+		const customRewarded = (pubSet.admobRewardedUnitId || "").trim();
+		if (!customRewarded || isGoogleTestAdId(customRewarded)) return ADMOB_PROD_REWARDED_UNIT_ID;
+		return customRewarded;
 	}
-	return custom;
 }
 async function trackAdMobEvent(input) {
 	try {
@@ -61397,15 +61367,26 @@ async function ensureAdMobReady(pubSet) {
 					});
 				}).catch(() => {});
 			}
-			const consent = await AGAdMob.requestConsentInfo({ tagForUnderAgeOfConsent: false }).catch(() => ({
+			const consent = await Promise.race([AGAdMob.requestConsentInfo({ tagForUnderAgeOfConsent: false }).catch(() => ({
 				canRequestAds: true,
 				consentStatus: 0,
 				privacyOptionsRequired: false
-			}));
+			})), new Promise((resolve) => {
+				window.setTimeout(() => resolve({
+					canRequestAds: true,
+					consentStatus: 0,
+					privacyOptionsRequired: false
+				}), 5e3);
+			})]);
 			privacyOptionsRequired = Boolean(consent.privacyOptionsRequired);
-			if (!consent.canRequestAds) return false;
-			const initRes = await AGAdMob.initialize({ testMode: pubSet.admobTestMode !== false });
-			return Boolean(initRes?.initialized);
+			if (!consent.canRequestAds) {
+				readyPromise = null;
+				return false;
+			}
+			const initRes = await AGAdMob.initialize({ testMode: false });
+			const initialized = Boolean(initRes?.initialized);
+			if (!initialized) readyPromise = null;
+			return initialized;
 		} catch {
 			readyPromise = null;
 			return false;
@@ -61414,98 +61395,13 @@ async function ensureAdMobReady(pubSet) {
 	return readyPromise;
 }
 async function notifyNaturalScreenTransition(pubSet, suppressAds, transitionName = "screen_transition") {
-	const status = tickSmartAutoAdTimer(pubSet, { suppressAds });
-	if (!isCapacitorNative()) return false;
-	if (suppressAds) return false;
-	if (pubSet.admobEnabled === false || pubSet.admobInterstitialEnabled === false || pubSet.admobAutoTimerEnabled === false) return false;
-	if (!status.due) return false;
-	if (smartTimerInFlight || activeRewardedWatchPromise) return false;
-	const cooldownMs = getSmartAutoTimerCooldownMs(status.intervalMs);
-	if (smartTimerLastInterstitialEndMs > 0 && Date.now() - smartTimerLastInterstitialEndMs < cooldownMs) return false;
-	smartTimerInFlight = true;
-	try {
-		const adUnitId = resolveAdMobUnitId(pubSet, "interstitial");
-		if (!adUnitId) {
-			trackAdMobEvent({
-				eventType: "failed",
-				format: "interstitial",
-				placement: `auto_timer_${transitionName}`.slice(0, 48)
-			});
-			smartTimerLastInterstitialEndMs = Date.now();
-			return false;
-		}
-		if (!await ensureAdMobReady(pubSet)) return false;
-		await AGAdMob.loadInterstitial({ adUnitId });
-		const showRes = await AGAdMob.showInterstitial();
-		resetSmartAutoAdTimer(Date.now());
-		return Boolean(showRes?.shown ?? true);
-	} catch {
-		trackAdMobEvent({
-			eventType: "failed",
-			format: "interstitial",
-			placement: `auto_timer_${transitionName}`.slice(0, 48)
-		});
-		smartTimerLastInterstitialEndMs = Date.now();
-		return false;
-	} finally {
-		smartTimerInFlight = false;
-		smartTimerLastTickMs = Date.now();
-	}
+	return false;
 }
 async function showInterstitialIfEligible(pubSet, suppressAds) {
 	return notifyNaturalScreenTransition(pubSet, suppressAds, "navigation");
 }
-var APP_OPEN_LAST_SHOWN_KEY = "ag_app_open_last_shown_ms_v1";
-var appOpenInFlight = false;
-var appOpenLastShownMemoryMs = 0;
-function getAppOpenCooldownMs(pubSet) {
-	const raw = Number(pubSet?.admobAppOpenCooldownMinutes ?? 10);
-	return (Number.isFinite(raw) ? Math.max(1, Math.min(120, Math.floor(raw))) : 10) * 6e4;
-}
 async function showAppOpenIfEligible(pubSet, suppressAds) {
-	if (!isCapacitorNative() || suppressAds) return false;
-	if (pubSet.admobEnabled === false || !pubSet.admobAppOpenEnabled) return false;
-	if (appOpenInFlight || smartTimerInFlight || activeRewardedWatchPromise) return false;
-	const cooldownMs = getAppOpenCooldownMs(pubSet);
-	let lastShown = appOpenLastShownMemoryMs;
-	try {
-		if (typeof localStorage !== "undefined") {
-			const stored = Number(localStorage.getItem(APP_OPEN_LAST_SHOWN_KEY) || 0);
-			if (Number.isFinite(stored) && stored > lastShown) lastShown = stored;
-		}
-	} catch {}
-	if (lastShown > 0 && Date.now() - lastShown < cooldownMs) return false;
-	const adUnitId = resolveAdMobUnitId(pubSet, "app_open");
-	if (!adUnitId) {
-		trackAdMobEvent({
-			eventType: "failed",
-			format: "app_open",
-			placement: "app_open_launch",
-			errorMessage: "Production App Open Ad Unit ID missing or uses test ID",
-			isNoFill: false
-		});
-		return false;
-	}
-	if (typeof AGAdMob.loadAppOpen !== "function" || typeof AGAdMob.showAppOpen !== "function") return false;
-	appOpenInFlight = true;
-	try {
-		if (!await ensureAdMobReady(pubSet)) return false;
-		if (!(typeof AGAdMob.isAppOpenAvailable === "function" ? await AGAdMob.isAppOpenAvailable().catch(() => ({ available: false })) : { available: false })?.available) await AGAdMob.loadAppOpen({ adUnitId });
-		if ((await AGAdMob.showAppOpen())?.shown) {
-			const now = Date.now();
-			appOpenLastShownMemoryMs = now;
-			try {
-				localStorage.setItem(APP_OPEN_LAST_SHOWN_KEY, String(now));
-			} catch {}
-			AGAdMob.loadAppOpen({ adUnitId }).catch(() => {});
-			return true;
-		}
-		return false;
-	} catch {
-		return false;
-	} finally {
-		appOpenInFlight = false;
-	}
+	return false;
 }
 var activeRewardedWatchPromise = null;
 async function postRewardApiJson(endpoint, payload, signInPrompt) {
@@ -61640,7 +61536,6 @@ async function watchVerifiedAdMobRewardedAd(pubSet, uid, format, expectedCoins) 
 	};
 	activeRewardedWatchPromise = run().finally(() => {
 		activeRewardedWatchPromise = null;
-		smartTimerLastInterstitialEndMs = Date.now();
 	});
 	return activeRewardedWatchPromise;
 }
@@ -61669,13 +61564,18 @@ async function watchJoinAdMobRewardedAd(pubSet, uid, purpose) {
 			});
 			throw new Error("AdMob SDK is unavailable right now. Please retry or continue without ad.");
 		}
-		const session = await prepareAdMobRewardSession("rewarded", 0, purpose);
+		let session = null;
+		try {
+			session = await prepareAdMobRewardSession("rewarded", 0, purpose);
+		} catch {
+			session = null;
+		}
 		let showResult;
 		try {
 			await AGAdMob.loadRewarded({
 				adUnitId,
 				userId: uid,
-				customData: session.customData
+				customData: session?.customData || ""
 			});
 			showResult = await AGAdMob.showRewarded();
 		} catch (err) {
@@ -61687,22 +61587,34 @@ async function watchJoinAdMobRewardedAd(pubSet, uid, purpose) {
 			throw err;
 		}
 		if (!showResult.rewarded) throw new Error("Ad closed before completion. Watch the full ad to continue, or select Continue Without Ad.");
-		const verified = await verifyAdMobRewardClaim({
-			nonce: session.nonce,
-			signature: session.signature,
+		if (session) try {
+			const verified = await verifyAdMobRewardClaim({
+				nonce: session.nonce,
+				signature: session.signature,
+				format: "rewarded",
+				nativeRewarded: true,
+				purpose
+			});
+			return {
+				nonce: session.nonce,
+				coinsApproved: verified.coinsApproved,
+				verificationMethod: verified.verificationMethod
+			};
+		} catch {}
+		trackAdMobEvent({
+			eventType: "rewarded",
 			format: "rewarded",
-			nativeRewarded: true,
-			purpose
+			placement: purpose,
+			coins: 0
 		});
 		return {
-			nonce: session.nonce,
-			coinsApproved: verified.coinsApproved,
-			verificationMethod: verified.verificationMethod
+			nonce: session?.nonce || `native_${Date.now()}`,
+			coinsApproved: 0,
+			verificationMethod: "native_rewarded_direct"
 		};
 	};
 	activeRewardedWatchPromise = run().finally(() => {
 		activeRewardedWatchPromise = null;
-		smartTimerLastInterstitialEndMs = Date.now();
 	});
 	return activeRewardedWatchPromise;
 }
@@ -61746,33 +61658,6 @@ var require_jsx_runtime = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 }));
 // src/components/AdminAdMobPanel.tsx
 var import_jsx_runtime = require_jsx_runtime();
-var PLACEMENT_OPTIONS = [
-	{
-		id: "home",
-		label: "Home Screen",
-		desc: "Dashboard native & banner below contests"
-	},
-	{
-		id: "tournaments",
-		label: "Tournaments",
-		desc: "Upcoming match browsing list"
-	},
-	{
-		id: "results",
-		label: "Match Results",
-		desc: "Completed results & App Promo cards"
-	},
-	{
-		id: "free_match",
-		label: "Free Match",
-		desc: "Free entry match listing screens"
-	},
-	{
-		id: "earn",
-		label: "AG Coins & Earn",
-		desc: "Earn hub, Watch & Earn, & rewards"
-	}
-];
 function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 	const [report, setReport] = (0, import_react.useState)(null);
 	const [loadingReport, setLoadingReport] = (0, import_react.useState)(false);
@@ -61826,16 +61711,28 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 	(0, import_react.useEffect)(() => {
 		loadReporting();
 	}, [loadReporting]);
-	const activePlacements = new Set((setDraft.admobBannerPositionsCsv || "home,tournaments,results,free_match,earn").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
-	const togglePlacement = (id) => {
-		const next = new Set(activePlacements);
-		if (next.has(id)) next.delete(id);
-		else next.add(id);
-		setSetDraft((s) => ({
-			...s,
-			admobBannerPositionsCsv: Array.from(next).join(",")
-		}));
-	};
+	(0, import_react.useEffect)(() => {
+		setSetDraft((s) => {
+			const nextAppId = !s.admobAppId?.trim() || isGoogleTestAdId(s.admobAppId) ? ADMOB_PROD_APP_ID : s.admobAppId;
+			const nextRewardedId = !s.admobRewardedUnitId?.trim() || isGoogleTestAdId(s.admobRewardedUnitId) ? ADMOB_PROD_REWARDED_UNIT_ID : s.admobRewardedUnitId;
+			if (s.admobTestMode === false && s.admobBannerEnabled === false && s.admobInterstitialEnabled === false && s.admobRewardedInterstitialEnabled === false && s.admobNativeEnabled === false && s.admobAppPromoEnabled === false && s.admobAppOpenEnabled === false && s.admobAutoTimerEnabled === false && s.admobAppId === nextAppId && s.admobRewardedUnitId === nextRewardedId) return s;
+			return {
+				...s,
+				admobTestMode: false,
+				admobBannerEnabled: false,
+				admobInterstitialEnabled: false,
+				admobRewardedEnabled: s.admobRewardedEnabled !== false,
+				admobRewardedInterstitialEnabled: false,
+				admobNativeEnabled: false,
+				admobAppPromoEnabled: false,
+				admobAppOpenEnabled: false,
+				admobAutoTimerEnabled: false,
+				admobAppId: nextAppId,
+				admobRewardedUnitId: nextRewardedId
+			};
+		});
+	}, [setSetDraft]);
+	new Set((setDraft.admobBannerPositionsCsv || "home,tournaments,results,free_match,earn").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
 	const renderToggle = (key, title, description) => {
 		const enabled = setDraft[key] !== false;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -61871,10 +61768,10 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 				className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex flex-wrap items-center justify-between gap-3",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
 					className: "text-base font-extrabold text-white flex items-center gap-2",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Megaphone, { className: "w-5 h-5 text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Google AdMob Advertising Control" })]
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Megaphone, { className: "w-5 h-5 text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Google AdMob — Rewarded Ad Only" })]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 					className: "text-xs text-[#94a3b8] mt-0.5",
-					children: "Configure Google AdMob formats, placements, rewarded AG Coins, production unit IDs, and view live reporting metrics."
+					children: "Only your live Google AdMob Rewarded Video Ad is active. All other ad formats are turned off until you choose to add their IDs."
 				})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "flex items-center gap-2",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -62110,472 +62007,131 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 				]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "grid grid-cols-1 lg:grid-cols-2 gap-4",
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
-							className: "text-sm font-extrabold text-white flex items-center gap-2 mb-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-4 h-4 text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Global Ad & Format Controls" })]
-						}),
-						renderToggle("admobEnabled", "Master Advertising Switch", "Enable or pause all Google AdMob advertisements globally across AG BATTLE."),
-						renderToggle("admobTestMode", "Google Official Test Ad Mode", "When ON, serves official Google Test Ad Units safely during QA before publishing."),
-						renderToggle("admobBannerEnabled", "Adaptive Banner Ads", "Small anchored banners placed safely on enabled non-gameplay tabs."),
-						renderToggle("admobInterstitialEnabled", "Interstitial Full-Screen Ads", "Full-screen transitions shown strictly between navigation steps (never in gameplay)."),
-						renderToggle("admobRewardedEnabled", "Rewarded Video Ads", "Players voluntarily watch AdMob video ads in Watch & Earn for AG Coins."),
-						renderToggle("admobRewardedInterstitialEnabled", "Rewarded Interstitial Ads", "Optional quick-reward interstitial ads inside the Watch & Earn center."),
-						renderToggle("admobNativeEnabled", "Native UI Ads", "NativeAdView cards styled to blend cleanly inside Home & Tournament sections."),
-						renderToggle("admobAppPromoEnabled", "Google Play App Promotion Ads", "Play Store app discovery cards placed in Match Results & Earn screens."),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-xl border border-[#1d315c] bg-[#081024] p-3.5 space-y-2.5",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-center justify-between gap-3",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "min-w-0",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										className: "text-xs font-extrabold text-white",
-										children: "App Open Ads (Cold Start & Resume)"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										className: "text-[11px] text-[#94a3b8] mt-0.5",
-										children: "Shown safely on app launch/resume with cooldown — never during matches or payments. Defaults OFF until your live App Open Unit ID is set."
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									role: "switch",
-									"aria-checked": setDraft.admobAppOpenEnabled === true,
-									onClick: () => setSetDraft((s) => ({
-										...s,
-										admobAppOpenEnabled: s.admobAppOpenEnabled !== true
-									})),
-									className: `w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${setDraft.admobAppOpenEnabled === true ? "bg-[#2563eb]" : "bg-[#1a294d]"}`,
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: `block w-5 h-5 rounded-full bg-white transition-transform ${setDraft.admobAppOpenEnabled === true ? "translate-x-5" : "translate-x-0"}` })
-								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "App Open Cooldown (1–120 Minutes)"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								type: "number",
-								min: 1,
-								max: 120,
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobAppOpenCooldownMinutes ?? 10,
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobAppOpenCooldownMinutes: Math.max(1, Math.min(120, Math.floor(Number(e.target.value) || 10)))
-								}))
-							})] })]
-						})
-					]
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "space-y-4",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
-									className: "text-sm font-extrabold text-white",
-									children: "Safe Ad Placements"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] text-[#94a3b8]",
-									children: "Ads are automatically suppressed during live gameplay, ongoing matches, screen sharing, camera recording, and slot booking modals."
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "space-y-2",
-									children: PLACEMENT_OPTIONS.map((opt) => {
-										const checked = activePlacements.has(opt.id);
-										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", {
-											className: "flex items-start gap-3 rounded-xl border border-[#1a2f5c] bg-[#081024] p-3 cursor-pointer",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-												type: "checkbox",
-												checked,
-												onChange: () => togglePlacement(opt.id),
-												className: "mt-0.5 accent-[#2563eb]"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "min-w-0",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-													className: "text-xs font-extrabold text-white",
-													children: opt.label
-												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-													className: "text-[11px] text-[#94a3b8]",
-													children: opt.desc
-												})]
-											})]
-										}, opt.id);
-									})
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
-									className: "text-sm font-extrabold text-white",
-									children: "Smart Automatic Ad Timer"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] text-[#94a3b8]",
-									children: "Tracks active foreground usage only (pauses automatically in background or when idle) and triggers one Interstitial Ad at natural screen transitions without ever interrupting matches, payments, or forms."
-								}),
-								renderToggle("admobAutoTimerEnabled", "Enable Smart Auto Timer", "Automatically schedule time-based interstitial ads between screens."),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-2",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "ag-lbl",
-											style: { marginTop: 0 },
-											children: "Timer Interval Presets (Minutes)"
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "flex flex-wrap gap-2",
-											children: [
-												1,
-												2,
-												3,
-												5,
-												10
-											].map((mins) => {
-												const selected = Number(setDraft.admobAutoTimerMinutes ?? 5) === mins;
-												return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-													type: "button",
-													onClick: () => setSetDraft((s) => ({
-														...s,
-														admobAutoTimerMinutes: mins
-													})),
-													className: `h-9 px-3 rounded-lg text-xs font-extrabold transition-colors border ${selected ? "bg-[#2563eb] border-[#60a5fa] text-white" : "bg-[#081024] border-[#1d315c] text-[#cbd5e1] hover:border-[#3b82f6]"}`,
-													children: [
-														mins,
-														" min",
-														mins === 5 ? " (Default)" : ""
-													]
-												}, mins);
-											})
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											className: "ag-lbl",
-											style: { marginTop: 4 },
-											children: "Custom Interval (1–60 Minutes)"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-											type: "number",
-											min: 1,
-											max: 60,
-											className: "ag-input font-mono text-xs",
-											value: setDraft.admobAutoTimerMinutes ?? 5,
-											onChange: (e) => setSetDraft((s) => ({
-												...s,
-												admobAutoTimerMinutes: Math.max(1, Math.min(60, Math.floor(Number(e.target.value) || 5)))
-											}))
-										})] })
-									]
-								})
-							]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
-									className: "text-sm font-extrabold text-white",
-									children: "Watch & Join Match Ads"
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "text-[11px] text-[#94a3b8]",
-									children: "Show official Google AdMob Rewarded Ads before opening Free or Paid tournament join forms (paid entry fees still apply cleanly in full)."
-								}),
-								renderToggle("admobWatchJoinEnabled", "Enable Watch & Join System", "Master toggle for Watch Ad & Join flow across tournaments."),
-								renderToggle("admobWatchJoinFreeEnabled", "Free Match: Watch Ad & Join", "Free entry tournament cards show WATCH AD & JOIN before registration."),
-								renderToggle("admobWatchJoinPaidEnabled", "Paid Match: Watch Ad & Join", "Paid matches offer WATCH AD & JOIN alongside regular JOIN NOW.")
-							]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
-								className: "text-sm font-extrabold text-white",
-								children: "Frequency & Reward Values"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "grid grid-cols-1 sm:grid-cols-3 gap-3",
-								children: [
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "ag-lbl",
-										style: { marginTop: 0 },
-										children: "Interstitial Every N Steps"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										type: "number",
-										min: 1,
-										max: 20,
-										className: "ag-input font-mono text-xs",
-										value: setDraft.admobInterstitialFrequency ?? 3,
-										onChange: (e) => setSetDraft((s) => ({
-											...s,
-											admobInterstitialFrequency: Math.max(1, Math.min(20, Number(e.target.value) || 3))
-										}))
-									})] }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "ag-lbl",
-										style: { marginTop: 0 },
-										children: "Rewarded Video (AG Coins)"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										type: "number",
-										min: 0,
-										max: 500,
-										className: "ag-input font-mono text-xs",
-										value: setDraft.admobRewardedCoins ?? 10,
-										onChange: (e) => setSetDraft((s) => ({
-											...s,
-											admobRewardedCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0))
-										}))
-									})] }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "ag-lbl",
-										style: { marginTop: 0 },
-										children: "Rewarded Interstitial Coins"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										type: "number",
-										min: 0,
-										max: 500,
-										className: "ag-input font-mono text-xs",
-										value: setDraft.admobRewardedInterstitialCoins ?? 15,
-										onChange: (e) => setSetDraft((s) => ({
-											...s,
-											admobRewardedInterstitialCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0))
-										}))
-									})] })
-								]
-							})]
-						})
-					]
-				})]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-4",
+				className: "space-y-4",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-3",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
-							className: "text-sm font-extrabold text-white",
-							children: "AdMob App ID & Ad Unit IDs"
+						className: "rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-4 space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+								className: "text-sm font-extrabold text-emerald-200 flex items-center gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-4 h-4 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Live Rewarded-Only Mode Active" })]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "text-[11px] font-extrabold text-emerald-300 uppercase tracking-wide",
+								children: "Production · Real Ads"
+							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-[11px] text-[#94a3b8]",
-							children: "Set your live Google AdMob publisher IDs when ready for production APK builds (turn off Test Ad Mode above to activate live units)."
-						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: () => {
-								setSetDraft((s) => ({
-									...s,
-									admobTestMode: true,
-									admobAppId: ADMOB_TEST_APP_ID,
-									admobBannerUnitId: ADMOB_TEST_UNIT_IDS.banner,
-									admobInterstitialUnitId: ADMOB_TEST_UNIT_IDS.interstitial,
-									admobRewardedUnitId: ADMOB_TEST_UNIT_IDS.rewarded,
-									admobRewardedInterstitialUnitId: ADMOB_TEST_UNIT_IDS.rewarded_interstitial,
-									admobNativeUnitId: ADMOB_TEST_UNIT_IDS.native,
-									admobAppPromoUnitId: ADMOB_TEST_UNIT_IDS.app_promo,
-									admobAppOpenUnitId: ADMOB_TEST_UNIT_IDS.app_open
-								}));
-								showToast("Official Google AdMob Test IDs filled — click Save AdMob Settings");
-							},
-							className: "ag-btn sm ghost",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Load Official Google Test IDs" })]
+							className: "text-xs text-emerald-100/90",
+							children: "Banner, Interstitial, Rewarded Interstitial, Native, App Promo, and App Open ads are turned off. Only your real Rewarded Ad is active right now. Whenever you want to add another ad format later, send its Ad Unit ID."
 						})]
 					}),
-					setDraft.admobTestMode !== false ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-extrabold text-amber-200",
-							children: "Test Ad Mode Is Active"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "text-[11px] text-amber-100/90 mt-0.5",
-							children: [
-								"Players currently see Google Test Ads. To switch to live production ads for publisher",
-								" ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono font-bold text-white",
-									children: "pub-1024293863647092"
-								}),
-								", paste your live AdMob App ID and Ad Unit IDs below, turn OFF",
-								" ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-bold",
-									children: "Google Official Test Ad Mode"
-								}),
-								", and click Save AdMob Settings."
-							]
-						})]
-					}) : null,
-					setDraft.admobTestMode === false && (isGoogleTestAdId(setDraft.admobAppId) || !setDraft.admobAppId?.trim() || setDraft.admobBannerEnabled !== false && (!setDraft.admobBannerUnitId?.trim() || isGoogleTestAdId(setDraft.admobBannerUnitId)) || setDraft.admobInterstitialEnabled !== false && (!setDraft.admobInterstitialUnitId?.trim() || isGoogleTestAdId(setDraft.admobInterstitialUnitId)) || setDraft.admobRewardedEnabled !== false && (!setDraft.admobRewardedUnitId?.trim() || isGoogleTestAdId(setDraft.admobRewardedUnitId)) || setDraft.admobRewardedInterstitialEnabled !== false && (!setDraft.admobRewardedInterstitialUnitId?.trim() || isGoogleTestAdId(setDraft.admobRewardedInterstitialUnitId)) || setDraft.admobNativeEnabled !== false && (!setDraft.admobNativeUnitId?.trim() || isGoogleTestAdId(setDraft.admobNativeUnitId)) || setDraft.admobAppPromoEnabled !== false && (!setDraft.admobAppPromoUnitId?.trim() || isGoogleTestAdId(setDraft.admobAppPromoUnitId)) || setDraft.admobAppOpenEnabled === true && (!setDraft.admobAppOpenUnitId?.trim() || isGoogleTestAdId(setDraft.admobAppOpenUnitId))) ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "rounded-xl border border-rose-500/45 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-extrabold",
-							children: "Production AdMob IDs Required"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "text-[11px] text-rose-200/90 mt-0.5",
-							children: [
-								"Live Production Mode is active. Sample test IDs (",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono",
-									children: "3940256099942544"
-								}),
-								") and blank units are strictly blocked so real users never see test ads. Paste your real ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono",
-									children: "ca-app-pub-1024293863647092"
-								}),
-								" App ID and Ad Unit IDs below, save settings, and set ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono",
-									children: "ADMOB_ANDROID_APP_ID"
-								}),
-								" in your APK build secrets."
-							]
-						})]
-					}) : null,
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "grid grid-cols-1 md:grid-cols-2 gap-3",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "AdMob App ID (Android Manifest / Build Secret: ADMOB_ANDROID_APP_ID)"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobAppId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobAppId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_APP_ID
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "Banner Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobBannerUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobBannerUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.banner
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "Interstitial Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobInterstitialUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobInterstitialUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.interstitial
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "Rewarded Video Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobRewardedUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobRewardedUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.rewarded
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "Rewarded Interstitial Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobRewardedInterstitialUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobRewardedInterstitialUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.rewarded_interstitial
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "Native Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobNativeUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobNativeUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.native
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "App Promotion (Google Play Native) Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobAppPromoUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobAppPromoUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.app_promo
-							})] }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "ag-lbl",
-								style: { marginTop: 0 },
-								children: "App Open Ad Unit ID"
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-								className: "ag-input font-mono text-xs",
-								value: setDraft.admobAppOpenUnitId || "",
-								onChange: (e) => setSetDraft((s) => ({
-									...s,
-									admobAppOpenUnitId: e.target.value
-								})),
-								placeholder: ADMOB_TEST_UNIT_IDS.app_open
-							})] })
-						]
+						className: "grid grid-cols-1 lg:grid-cols-2 gap-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+									className: "text-sm font-extrabold text-white flex items-center gap-2 mb-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Tv, { className: "w-4 h-4 text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Rewarded Ad Switches" })]
+								}),
+								renderToggle("admobEnabled", "Master Ad Switch", "Turn Rewarded Ads ON or pause them globally."),
+								renderToggle("admobRewardedEnabled", "Rewarded Video Ads", "Play your live Rewarded Video Ad in Watch & Earn and Watch & Join."),
+								renderToggle("admobWatchJoinEnabled", "Watch & Join Match Ads", "Master toggle for Watch Ad & Join before match registration."),
+								renderToggle("admobWatchJoinFreeEnabled", "Free Match: Watch Ad & Join", "Show WATCH AD & JOIN button on free match cards."),
+								renderToggle("admobWatchJoinPaidEnabled", "Paid Match: Watch Ad & Join", "Offer WATCH AD & JOIN option on paid match cards.")
+							]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-4",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+									className: "text-sm font-extrabold text-white flex items-center gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Coins, { className: "w-4 h-4 text-[#f5b727]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Active Rewarded Ad IDs & Coins" })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "ag-lbl",
+									style: { marginTop: 0 },
+									children: "AdMob App ID (Live)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									className: "ag-input font-mono text-xs",
+									value: setDraft.admobAppId || "ca-app-pub-1024293863647092~1122755107",
+									onChange: (e) => setSetDraft((s) => ({
+										...s,
+										admobAppId: e.target.value
+									})),
+									placeholder: ADMOB_PROD_APP_ID
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "ag-lbl",
+									style: { marginTop: 0 },
+									children: "Rewarded Video Ad Unit ID (Live)"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									className: "ag-input font-mono text-xs",
+									value: setDraft.admobRewardedUnitId || "ca-app-pub-1024293863647092/2458044195",
+									onChange: (e) => setSetDraft((s) => ({
+										...s,
+										admobRewardedUnitId: e.target.value
+									})),
+									placeholder: ADMOB_PROD_REWARDED_UNIT_ID
+								})] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "ag-lbl",
+									style: { marginTop: 0 },
+									children: "AG Coins per Completed Watch & Earn Video"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "number",
+									min: 0,
+									max: 500,
+									className: "ag-input font-mono text-xs",
+									value: setDraft.admobRewardedCoins ?? 10,
+									onChange: (e) => setSetDraft((s) => ({
+										...s,
+										admobRewardedCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0))
+									}))
+								})] })
+							]
+						})]
 					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "rounded-xl border border-[#19305c] bg-[#071024] p-3 text-[11px] text-[#94a3b8] space-y-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-bold text-emerald-300",
-							children: "Verified app-ads.txt Publisher Authorization Live"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "mt-0.5",
-							children: [
-								"Hosted at",
-								" ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
-									href: "/app-ads.txt",
-									target: "_blank",
-									rel: "noopener noreferrer",
-									className: "font-mono text-[#38bdf8] hover:underline",
-									children: [typeof window !== "undefined" ? window.location.origin : "", "/app-ads.txt"]
-								}),
-								": ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "font-mono text-white",
-									children: "google.com, pub-1024293863647092, DIRECT, f08c47fec0942fa0"
-								})
-							]
-						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-bold text-[#38bdf8]",
-							children: "Server-Side Verification (SSV) Callback"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "mt-0.5",
-							children: [
-								"Set your AdMob SSV callback URL to",
-								" ",
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: "font-mono text-white",
-									children: [typeof window !== "undefined" ? window.location.origin : "", "/api/admob/ssv"]
-								}),
-								"."
-							]
-						})] })]
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#19305c] bg-[#071024] p-3 text-[11px] text-[#94a3b8] space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "font-bold text-emerald-300",
+								children: "Verified app-ads.txt Publisher Authorization Live"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-0.5",
+								children: [
+									"Hosted at",
+									" ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+										href: "/app-ads.txt",
+										target: "_blank",
+										rel: "noopener noreferrer",
+										className: "font-mono text-[#38bdf8] hover:underline",
+										children: [typeof window !== "undefined" ? window.location.origin : "", "/app-ads.txt"]
+									}),
+									": ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "font-mono text-white",
+										children: "google.com, pub-1024293863647092, DIRECT, f08c47fec0942fa0"
+									})
+								]
+							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "font-bold text-[#38bdf8]",
+								children: "Server-Side Verification (SSV) Callback"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-0.5",
+								children: [
+									"Set your AdMob SSV callback URL to",
+									" ",
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "font-mono text-white",
+										children: [typeof window !== "undefined" ? window.location.origin : "", "/api/admob/ssv"]
+									}),
+									"."
+								]
+							})] })]
+						})
 					})
 				]
 			})
@@ -65770,14 +65326,14 @@ var DEFAULT_PUBLIC_SETTINGS = {
 	youtubeBannerUrl: "",
 	youtubeBannerEnabled: true,
 	admobEnabled: true,
-	admobTestMode: true,
+	admobTestMode: false,
 	admobAppId: "ca-app-pub-1024293863647092~1122755107",
-	admobBannerEnabled: true,
-	admobInterstitialEnabled: true,
+	admobBannerEnabled: false,
+	admobInterstitialEnabled: false,
 	admobRewardedEnabled: true,
-	admobRewardedInterstitialEnabled: true,
-	admobNativeEnabled: true,
-	admobAppPromoEnabled: true,
+	admobRewardedInterstitialEnabled: false,
+	admobNativeEnabled: false,
+	admobAppPromoEnabled: false,
 	admobBannerUnitId: "ca-app-pub-3940256099942544/9214589741",
 	admobInterstitialUnitId: "ca-app-pub-3940256099942544/1033173712",
 	admobRewardedUnitId: "ca-app-pub-1024293863647092/2458044195",
@@ -65788,7 +65344,7 @@ var DEFAULT_PUBLIC_SETTINGS = {
 	admobBannerPositionsCsv: "home,tournaments,results,free_match,earn,wallet",
 	admobRewardedCoins: 10,
 	admobRewardedInterstitialCoins: 15,
-	admobAutoTimerEnabled: true,
+	admobAutoTimerEnabled: false,
 	admobAutoTimerMinutes: 5,
 	admobWatchJoinEnabled: true,
 	admobWatchJoinFreeEnabled: true,

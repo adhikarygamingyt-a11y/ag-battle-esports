@@ -35,7 +35,7 @@ import {
   reconcilePendingAdMobRewards,
 } from '../services/agBattleService';
 import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
-import { watchVerifiedAdMobRewardedAd } from '../utils/admobBridge';
+import { ADMOB_REWARDED_ONLY_MODE, watchVerifiedAdMobRewardedAd } from '../utils/admobBridge';
 import { isCapacitorNative } from '../utils/capacitorBridge';
 import { formatFirestoreTime } from '../utils/imageUtils';
 
@@ -907,7 +907,7 @@ export function EarnViews({
             </button>
           ) : null}
 
-          {pubSet.admobRewardedInterstitialEnabled !== false ? (
+          {!ADMOB_REWARDED_ONLY_MODE && pubSet.admobRewardedInterstitialEnabled !== false ? (
             <button
               type="button"
               disabled={adsToday >= watchAdsLimit || busyAction || Boolean(adLoadingFormat)}

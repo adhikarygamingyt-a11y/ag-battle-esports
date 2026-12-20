@@ -17,6 +17,7 @@ export type AdMobPlacement = 'home' | 'tournaments' | 'results' | 'free_match' |
 export const ADMOB_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
 export const ADMOB_PROD_APP_ID = 'ca-app-pub-1024293863647092~1122755107';
 export const ADMOB_PROD_REWARDED_UNIT_ID = 'ca-app-pub-1024293863647092/2458044195';
+export const ADMOB_REWARDED_ONLY_MODE = true;
 
 export const ADMOB_TEST_UNIT_IDS: Record<AdMobFormat, string> = {
   banner: 'ca-app-pub-3940256099942544/9214589741',
@@ -229,6 +230,16 @@ export function isGoogleTestAdId(id?: string): boolean {
 }
 
 export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat): string {
+  if (ADMOB_REWARDED_ONLY_MODE) {
+    if (format !== 'rewarded') {
+      return '';
+    }
+    const customRewarded = (pubSet.admobRewardedUnitId || '').trim();
+    if (!customRewarded || isGoogleTestAdId(customRewarded)) {
+      return ADMOB_PROD_REWARDED_UNIT_ID;
+    }
+    return customRewarded;
+  }
   if (pubSet.admobTestMode !== false) {
     return ADMOB_TEST_UNIT_IDS[format];
   }
@@ -334,18 +345,37 @@ export async function ensureAdMobReady(pubSet: PublicSettings): Promise<boolean>
         }).catch(() => {});
       }
 
-      const consent = await AGAdMob.requestConsentInfo({ tagForUnderAgeOfConsent: false }).catch(
-        () => ({ canRequestAds: true, consentStatus: 0, privacyOptionsRequired: false })
-      );
+      const consent = await Promise.race([
+        AGAdMob.requestConsentInfo({ tagForUnderAgeOfConsent: false }).catch(() => ({
+          canRequestAds: true,
+          consentStatus: 0,
+          privacyOptionsRequired: false,
+        })),
+        new Promise<{
+          canRequestAds: boolean;
+          consentStatus: number;
+          privacyOptionsRequired: boolean;
+        }>((resolve) => {
+          window.setTimeout(
+            () => resolve({ canRequestAds: true, consentStatus: 0, privacyOptionsRequired: false }),
+            5000
+          );
+        }),
+      ]);
       privacyOptionsRequired = Boolean(consent.privacyOptionsRequired);
       if (!consent.canRequestAds) {
+        readyPromise = null;
         return false;
       }
 
       const initRes = await AGAdMob.initialize({
-        testMode: pubSet.admobTestMode !== false,
+        testMode: ADMOB_REWARDED_ONLY_MODE ? false : pubSet.admobTestMode !== false,
       });
-      return Boolean(initRes?.initialized);
+      const initialized = Boolean(initRes?.initialized);
+      if (!initialized) {
+        readyPromise = null;
+      }
+      return initialized;
     } catch {
       readyPromise = null;
       return false;
@@ -360,6 +390,7 @@ export async function notifyNaturalScreenTransition(
   suppressAds: boolean,
   transitionName = 'screen_transition'
 ): Promise<boolean> {
+  if (ADMOB_REWARDED_ONLY_MODE) return false;
   const status = tickSmartAutoAdTimer(pubSet, { suppressAds });
   if (!isCapacitorNative()) return false;
   if (suppressAds) return false;
@@ -434,6 +465,7 @@ export async function showAppOpenIfEligible(
   pubSet: PublicSettings,
   suppressAds: boolean
 ): Promise<boolean> {
+  if (ADMOB_REWARDED_ONLY_MODE) return false;
   if (!isCapacitorNative() || suppressAds) return false;
   if (pubSet.admobEnabled === false || !pubSet.admobAppOpenEnabled) return false;
   if (appOpenInFlight || smartTimerInFlight || activeRewardedWatchPromise) return false;
@@ -785,14 +817,27 @@ export async function watchJoinAdMobRewardedAd(
       throw new Error('AdMob SDK is unavailable right now. Please retry or continue without ad.');
     }
 
-    const session = await prepareAdMobRewardSession('rewarded', 0, purpose);
+    let session: {
+      nonce: string;
+      signature: string;
+      customData: string;
+      expectedCoins: number;
+      purpose: AdMobRewardPurpose;
+    } | null = null;
+    try {
+      session = await prepareAdMobRewardSession('rewarded', 0, purpose);
+    } catch {
+      // Watch & Join awards 0 coins — never block the real Google AdMob Rewarded Ad
+      // if the reward session endpoint is temporarily unreachable.
+      session = null;
+    }
 
     let showResult: { rewarded: boolean; type?: string; amount?: number };
     try {
       await AGAdMob.loadRewarded({
         adUnitId,
         userId: uid,
-        customData: session.customData,
+        customData: session?.customData || '',
       });
       showResult = await AGAdMob.showRewarded();
     } catch (err) {
@@ -810,18 +855,38 @@ export async function watchJoinAdMobRewardedAd(
       );
     }
 
-    const verified = await verifyAdMobRewardClaim({
-      nonce: session.nonce,
-      signature: session.signature,
+    if (session) {
+      try {
+        const verified = await verifyAdMobRewardClaim({
+          nonce: session.nonce,
+          signature: session.signature,
+          format: 'rewarded',
+          nativeRewarded: true,
+          purpose,
+        });
+
+        return {
+          nonce: session.nonce,
+          coinsApproved: verified.coinsApproved,
+          verificationMethod: verified.verificationMethod,
+        };
+      } catch {
+        // Player already completed the native Google AdMob Rewarded Ad for 0 coins.
+        // Do not block registration if server verification is temporarily unreachable.
+      }
+    }
+
+    void trackAdMobEvent({
+      eventType: 'rewarded',
       format: 'rewarded',
-      nativeRewarded: true,
-      purpose,
+      placement: purpose,
+      coins: 0,
     });
 
     return {
-      nonce: session.nonce,
-      coinsApproved: verified.coinsApproved,
-      verificationMethod: verified.verificationMethod,
+      nonce: session?.nonce || `native_${Date.now()}`,
+      coinsApproved: 0,
+      verificationMethod: 'native_rewarded_direct',
     };
   };
 
