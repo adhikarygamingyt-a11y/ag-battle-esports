@@ -35,7 +35,11 @@ import {
   reconcilePendingAdMobRewards,
 } from '../services/agBattleService';
 import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
-import { ADMOB_REWARDED_ONLY_MODE, watchVerifiedAdMobRewardedAd } from '../utils/admobBridge';
+import {
+  ADMOB_REWARDED_ONLY_MODE,
+  formatFriendlyAdError,
+  watchVerifiedAdMobRewardedAd,
+} from '../utils/admobBridge';
 import { isCapacitorNative } from '../utils/capacitorBridge';
 import { formatFirestoreTime } from '../utils/imageUtils';
 
@@ -47,7 +51,7 @@ function toFriendlyError(err: unknown, fallback: string): string {
   } catch {
     // Plain error string
   }
-  return err.message;
+  return formatFriendlyAdError(err, fallback);
 }
 
 export type EarnSubView = 'hub' | 'daily' | 'spin' | 'watch';

@@ -262,6 +262,43 @@ export function resolveAdMobUnitId(pubSet: PublicSettings, format: AdMobFormat):
   return custom;
 }
 
+export function formatFriendlyAdError(err: unknown, fallback = 'No rewarded ad is available right now. Please try again shortly.'): string {
+  const raw = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const msg = raw.trim();
+  if (!msg) return fallback;
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('publisher data not found') ||
+    lower.includes('no fill') ||
+    lower.includes('code=3') ||
+    lower.includes('ad unit') && lower.includes('not found')
+  ) {
+    return 'No rewarded ad is available right now. Please try again shortly, or continue without watching an ad.';
+  }
+  if (
+    lower.includes('network error') ||
+    lower.includes('code=2') ||
+    lower.includes('timeout') ||
+    lower.includes('unable to resolve host')
+  ) {
+    return 'Unable to reach the ad server right now. Check your internet connection and retry.';
+  }
+  if (lower.includes('internal error') || lower.includes('code=0')) {
+    return 'The ad could not load right now. Please retry in a moment.';
+  }
+  if (lower.includes('invalid request') || lower.includes('code=1')) {
+    return 'Ad configuration is still updating. Please try again later.';
+  }
+  // Strip raw Google support URLs and SDK metadata brackets if any remain
+  const cleaned = msg
+    .replace(/<https?:\/\/[^>]+>/gi, '')
+    .replace(/https?:\/\/support\.google\.com\/\S+/gi, '')
+    .replace(/\[code=\d+[^\]]*\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
 export async function trackAdMobEvent(input: {
   eventType: 'impression' | 'click' | 'loaded' | 'failed' | 'rewarded';
   format: string;

@@ -1,7 +1,7 @@
 import { AlertTriangle, Coins, Film, Loader2, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { PublicSettings, Tournament } from '../types/ag';
-import { watchJoinAdMobRewardedAd } from '../utils/admobBridge';
+import { formatFriendlyAdError, watchJoinAdMobRewardedAd } from '../utils/admobBridge';
 import { AgCoinIcon } from './AgCoinIcon';
 
 interface WatchJoinAdModalProps {
@@ -36,9 +36,10 @@ export function WatchJoinAdModal({
       } catch (err) {
         setPhase('error');
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load the Google AdMob rewarded video right now.'
+          formatFriendlyAdError(
+            err,
+            'Unable to load the Google AdMob rewarded video right now.'
+          )
         );
       }
     },
@@ -142,11 +143,13 @@ export function WatchJoinAdModal({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3.5 flex items-start gap-2.5 text-xs text-rose-100">
+              <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3.5 flex items-start gap-2.5 text-xs text-rose-100 overflow-hidden">
                 <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
-                <div>
+                <div className="min-w-0 flex-1">
                   <p className="font-extrabold text-rose-200">Rewarded Ad Not Completed</p>
-                  <p className="text-[11px] text-rose-100/90 mt-0.5">{errorMessage}</p>
+                  <p className="text-[11px] text-rose-100/90 mt-0.5 break-words [overflow-wrap:anywhere]">
+                    {errorMessage}
+                  </p>
                 </div>
               </div>
 
