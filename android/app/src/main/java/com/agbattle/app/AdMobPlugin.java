@@ -69,6 +69,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AdMobPlugin extends Plugin {
     private static final String TAG = "AGAdMob";
     private static final long RETRY_DELAY_MS = 3000L;
+    private static final long REWARDED_MAX_AGE_MS = 3600_000L; // 1 hour Google AdMob expiration
+    private static final long NO_FILL_PRELOAD_COOLDOWN_MS = 30_000L;
+    private static final int MAX_REWARDED_TRANSIENT_RETRIES = 2;
     private static final String DEFAULT_REWARDED_AD_UNIT_ID = "ca-app-pub-1024293863647092/2458044195";
 
     private boolean sdkInitialized = false;
@@ -80,6 +83,8 @@ public class AdMobPlugin extends Plugin {
     private boolean isShowingAppOpenAd = false;
     private InterstitialAd interstitialAd = null;
     private RewardedAd rewardedAd = null;
+    private long rewardedLoadTimeMs = 0L;
+    private long rewardedLastNoFillMs = 0L;
     private RewardedInterstitialAd rewardedInterstitialAd = null;
     private String lastRewardedUnitId = "";
     private String lastRewardedUserId = "";
@@ -509,6 +514,29 @@ public class AdMobPlugin extends Plugin {
         });
     }
 
+    private boolean isRewardedReadyInternal() {
+        if (rewardedAd == null) {
+            return false;
+        }
+        if (rewardedLoadTimeMs <= 0L || (System.currentTimeMillis() - rewardedLoadTimeMs) >= REWARDED_MAX_AGE_MS) {
+            rewardedAd = null;
+            rewardedLoadTimeMs = 0L;
+            return false;
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void isRewardedReady(PluginCall call) {
+        boolean ready = isRewardedReadyInternal();
+        JSObject res = new JSObject();
+        res.put("ready", ready);
+        res.put("loading", rewardedLoading.get());
+        res.put("loadTimeMs", rewardedLoadTimeMs);
+        res.put("adUnitId", lastRewardedUnitId);
+        call.resolve(res);
+    }
+
     @PluginMethod
     public void loadRewarded(PluginCall call) {
         Activity activity = requireActivitySafe(call);
@@ -528,9 +556,9 @@ public class AdMobPlugin extends Plugin {
         String safeCustomData = customData != null ? customData : "";
         final String finalUnitId = trimmedUnitId;
 
-        if (rewardedAd != null && finalUnitId.equals(lastRewardedUnitId)) {
+        if (isRewardedReadyInternal() && finalUnitId.equals(lastRewardedUnitId)) {
             activity.runOnUiThread(() -> {
-                if (rewardedAd != null) {
+                if (isRewardedReadyInternal()) {
                     if (!safeUserId.isEmpty()) {
                         ServerSideVerificationOptions.Builder ssv = new ServerSideVerificationOptions.Builder()
                                 .setUserId(safeUserId);
@@ -544,6 +572,7 @@ public class AdMobPlugin extends Plugin {
                     JSObject res = new JSObject();
                     res.put("loaded", true);
                     res.put("cached", true);
+                    res.put("ready", true);
                     call.resolve(res);
                     return;
                 }
@@ -600,19 +629,31 @@ public class AdMobPlugin extends Plugin {
                                 ad.setServerSideVerificationOptions(ssv.build());
                             }
                             rewardedAd = ad;
+                            rewardedLoadTimeMs = System.currentTimeMillis();
+                            rewardedLastNoFillMs = 0L;
                             emitAdLoaded("rewarded", adUnitId);
                             JSObject res = new JSObject();
                             res.put("loaded", true);
+                            res.put("ready", true);
+                            res.put("loadTimeMs", rewardedLoadTimeMs);
                             call.resolve(res);
                         }
 
                         @Override
                         public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                             rewardedAd = null;
+                            rewardedLoadTimeMs = 0L;
                             Log.w(TAG, "Rewarded failed (attempt " + attempt + "): " + formatAdError(loadAdError));
-                            if (attempt == 0 && isTransientLoadError(loadAdError) && !activity.isFinishing() && !activity.isDestroyed()) {
-                                retryHandler.postDelayed(() -> loadRewardedInternal(activity, adUnitId, userId, customData, call, 1), RETRY_DELAY_MS);
+                            if (attempt < MAX_REWARDED_TRANSIENT_RETRIES
+                                    && isTransientLoadError(loadAdError)
+                                    && !activity.isFinishing()
+                                    && !activity.isDestroyed()) {
+                                long backoffMs = RETRY_DELAY_MS * (1L << attempt);
+                                retryHandler.postDelayed(() -> loadRewardedInternal(activity, adUnitId, userId, customData, call, attempt + 1), backoffMs);
                                 return;
+                            }
+                            if (isNoFillLoadError(loadAdError)) {
+                                rewardedLastNoFillMs = System.currentTimeMillis();
                             }
                             rewardedLoading.set(false);
                             emitAdFailed("rewarded", adUnitId, loadAdError);
@@ -631,7 +672,10 @@ public class AdMobPlugin extends Plugin {
         if (unitId.isEmpty() || (!sdkTestMode && isSampleTestAdId(unitId))) {
             return;
         }
-        if (rewardedAd != null || !rewardedLoading.compareAndSet(false, true)) {
+        if (rewardedLastNoFillMs > 0L && (System.currentTimeMillis() - rewardedLastNoFillMs) < NO_FILL_PRELOAD_COOLDOWN_MS) {
+            return;
+        }
+        if (isRewardedReadyInternal() || !rewardedLoading.compareAndSet(false, true)) {
             return;
         }
         final String ssvUserId = lastRewardedUserId;
@@ -658,12 +702,18 @@ public class AdMobPlugin extends Plugin {
                                 ad.setServerSideVerificationOptions(ssv.build());
                             }
                             rewardedAd = ad;
+                            rewardedLoadTimeMs = System.currentTimeMillis();
+                            rewardedLastNoFillMs = 0L;
                             emitAdLoaded("rewarded", unitId);
                         }
 
                         @Override
                         public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
                             rewardedAd = null;
+                            rewardedLoadTimeMs = 0L;
+                            if (isNoFillLoadError(loadAdError)) {
+                                rewardedLastNoFillMs = System.currentTimeMillis();
+                            }
                             rewardedLoading.set(false);
                             Log.w(TAG, "Rewarded preload failed: " + formatAdError(loadAdError));
                             emitAdFailed("rewarded", unitId, loadAdError);
@@ -679,12 +729,13 @@ public class AdMobPlugin extends Plugin {
         if (activity == null) return;
 
         activity.runOnUiThread(() -> {
-            if (rewardedAd == null) {
-                call.reject("Rewarded ad not loaded.");
+            if (!isRewardedReadyInternal()) {
+                call.reject("Rewarded ad not loaded or expired. Please try again.");
                 return;
             }
             RewardedAd ad = rewardedAd;
             rewardedAd = null;
+            rewardedLoadTimeMs = 0L;
 
             final boolean[] earned = {false};
             final String[] rewardType = {"coins"};
@@ -692,7 +743,18 @@ public class AdMobPlugin extends Plugin {
 
             ad.setFullScreenContentCallback(new FullScreenContentCallback() {
                 @Override
+                public void onAdShowedFullScreenContent() {
+                    JSObject ev = new JSObject();
+                    ev.put("format", "rewarded");
+                    notifyListeners("adMobOpened", ev);
+                }
+
+                @Override
                 public void onAdDismissedFullScreenContent() {
+                    JSObject closedEv = new JSObject();
+                    closedEv.put("format", "rewarded");
+                    closedEv.put("rewarded", earned[0]);
+                    notifyListeners("adMobClosed", closedEv);
                     preloadNextRewardedAd(activity);
                     JSObject res = new JSObject();
                     res.put("rewarded", earned[0]);

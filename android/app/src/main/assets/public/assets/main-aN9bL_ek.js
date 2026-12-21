@@ -1,4 +1,4 @@
-import { $ as uploadNativeAndroidRecordingChunked, $i as signInWithRedirect, $n as AGAdMob, $r as RefreshCw, $t as resolvePublicSettings, A as RedeemCodePhoto, Ai as ChartColumn, An as initFcmForegroundIfConfigured, Ar as handleFirestoreError, At as enqueuePendingAdMobReward, B as isCameraHardwareSupported, Bi as onSnapshot, Bn as openAppNotificationSettings, Br as Upload, Bt as normalizeInstagramUrl, C as loadMyAdminGrant, Ci as CloudUpload, Cn as fetchUserNotificationStates, Cr as OperationType, Ct as claimWatchAdReward, D as uploadManualScreenRecording, Di as CircleAlert, Dn as hasDeliveredNotification, Dr as discordProvider, Dt as confirmForcedPasswordResetViaEmail, E as recoverPendingScreenRecordings, Ei as CircleCheck, En as getNotificationPermissionAsync, Er as db, Et as clearPendingAdMobReward, F as openUnknownSourcesSettings, Fi as ArrowLeft, Fn as markAllInboxNotificationsRead, Fr as Video, Ft as formatAuthError, G as openCameraLocalStream, Gi as doc, Gn as scheduleBackgroundTestPush, Gr as Star, Gt as performSpinAndWin, H as isDisplayCapturePolicyBlockedError, Hi as query, Hn as resolvePushDestination, Hr as TriangleAlert, Ht as parseQuickTopupPresets, I as startApkDownloadAndInstall, Ii as createLucideIcon, In as markInboxNotificationRead, Ir as VideoOff, It as getTodayKey, J as requestCameraPermissionOnly, Ji as OAuthProvider, Jn as AG_PROMO_BANNER, Jr as Shield, Jt as recordBlockedLoginAttempt, K as openScreenShareStream, Ki as FacebookAuthProvider, Kn as syncRawPushSubscription, Kr as Sparkles, Kt as readCachedProfileLocally, L as subscribeApkDownloadProgress, Li as getDoc, Ln as markNotificationBaselineInitialized, Lr as Users, Lt as isAdminEmail, M as checkForApkUpdate, Mi as Bell, Mn as isPushSupported, Mr as Zap, Mt as expireUserCoinsIfDue, N as mergeRemoteApkRelease, Ni as BadgeCheck, Nn as loadReadNotificationIds, Nr as X, Nt as extractInstagramHandle, O as upsertRecordingMetadata, Oi as Check, On as hasDismissedPushPrompt, Or as facebookProvider, Ot as createLoginEventId, P as openFallbackBrowserDownload, Pi as ArrowUpRight, Pn as loadStoredActivityAlerts, Pr as Wallet, Pt as fetchTournamentCredentials, Q as stopNativeAndroidScreenRecording, Qi as signInWithPopup, Qn as require_jsx_runtime, Qr as Search, Qt as registerPlayerWithEmail, R as CameraPublisherClient, Ri as getDocFromServer, Rn as markNotificationDelivered, Rr as User, Rt as joinTournamentSlot, S as validateSupportAttachmentFile, Si as Coins, Sn as fetchInboxNotificationsPage, St as claimReferralBonus, T as createScreenRecordingId, Ti as CircleQuestionMark, Tn as getNotificationPermission, Tr as auth, Tt as clearCachedProfileLocally, U as isEmbeddedIframe, Ui as where, Un as saveReadNotificationIds, Ur as Trash2, Ut as parseSpinSlices, V as isDisplayCapturePolicyAllowed, Vi as orderBy, Vn as requestPushPermission, Vr as Trophy, Vt as parseHiddenModes, W as isScreenShareSupported, Wi as collection, Wn as saveStoredActivityAlerts, Wr as Ticket, Wt as parseWithdrawTierOptions, X as isNativeAndroidScreenCaptureAvailable, Xi as onAuthStateChanged, Xn as getDefaultMatchBannerImage, Xr as ShieldAlert, Xt as recordLogoutEvent, Y as addNativeScreenStopListener, Yi as getRedirectResult, Yn as MODE_CARD_CONFIG, Yr as ShieldCheck, Yt as recordLoginSuccess, Z as startNativeAndroidScreenRecording, Zi as signInWithCredential, Zn as getDefaultModeImage, Zr as Send, Zt as recordUserActivity, _ as sendSupportChatMessage, _i as Eye, _n as clearInboxHistory, _r as readPendingCapacitorAuth, _t as changePlayerPassword, a as BrandHeader, aa as __exportAll, ai as Megaphone, an as updateCameraSessionState, ar as recordSmartAdUserActivity, at as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, b as subscribeSupportPresence, bi as Download, bn as ensureDevicePushSubscribed, bt as claimJoinMatchTask, c as SUPPORT_WELCOME_HEADING, ci as Lock, cn as updateOnlinePresence, cr as showAppOpenIfEligible, ct as DEFAULT_PUBLIC_SETTINGS, d as getSupportCategoryLabel, di as Headphones, dn as formatRelativeTimeAgo, dr as watchJoinAdMobRewardedAd, ea as signOut, ei as Plus, en as restoreExistingSession, er as ensureAdMobReady, et as TOURNAMENT_MODES, f as getSupportPriorityMeta, fi as Globe, fn as modeToBannerId, fr as watchVerifiedAdMobRewardedAd, g as normalizeTicketStatus, gi as FilePlay, gn as formatApkSizeLabel, gr as openCapacitorAuthBridge, gt as cacheProfileLocally, h as markSupportNotificationRead, hi as FileText, hn as formatApkReleaseDateTime, hr as isCapacitorNative, ht as applyReferralCode, i as GoogleSignInButton, ia as __esmMin, ii as MessageCircle, in as subscribePublishedApkReleases, ir as openAdMobPrivacyOptions, it as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, j as UpiMethodPhoto, ji as Camera, jn as isNotificationRelevantToUser, jr as isOwnerEmail, jt as ensureUserProfile, k as AgCoinIcon, ki as CheckCheck, kn as hasInitializedNotificationBaseline, kr as googleProvider, kt as deleteMyPlayerAccount, l as SUPPORT_WELCOME_SUBTEXT, li as KeyRound, ln as validatePromoCode, lr as showInterstitialIfEligible, lt as DEFAULT_SUPPORT_EMAIL, m as getTicketDisplayNumber, mi as Film, mn as formatApkReleaseDate, mr as initCapacitorNativeBridge, n as AdminApp, na as require_client, ni as Paperclip, nn as submitUtrPayment, nr as isPrivacyOptionsAvailable, o as SupportChatThread, oa as __toCommonJS, oi as Mail, on as updateFullUserProfile, or as resolveAdMobUnitId, ot as DEFAULT_PAYMENT_SETTINGS, p as getSupportStatusMeta, pi as Gamepad2, pn as readCompressedImage, pr as clearPendingCapacitorAuth, q as queryCameraPermissionState, qi as GoogleAuthProvider, qn as unsubscribeDevicePush, qr as Smartphone, qt as reconcilePendingAdMobRewards, r as ToastBar, ra as require_react, ri as Monitor, rn as submitWithdrawalRequest, rr as notifyNaturalScreenTransition, s as SUPPORT_SELECTABLE_CATEGORIES, sa as __toESM, si as LogOut, sn as updateImportanceNotice, sr as setSmartAutoAdAppActive, t as ErrorBoundary, ta as __vitePreload, ti as Play, tn as sendResetPassword, tr as formatFriendlyAdError, u as createSupportTicketWithChat, ui as History, un as formatFirestoreTime, ur as tickSmartAutoAdTimer, v as subscribeSupportFaqs, vi as EyeOff, vn as deleteInboxNotification, vr as resolveApiUrl, vt as claimDailyCheckInReward, w as ScreenRecorderController, wi as Clock, wn as getDefaultPushDestinationUrl, wr as app, wt as claimWatchAdsBonusTask, x as uploadSupportAttachmentFile, xi as Copy, xn as extractTicketIdFromPushInput, xt as claimPlayGameTask, y as subscribeSupportNotifications, yi as ExternalLink, yn as deliverLocalOsNotification, yr as syncCapacitorFcmToken, yt as claimDailyLoginReward, z as isAndroidDevice, zi as limit, zn as markPushPromptDismissed, zr as UserPlus, zt as loginPlayerWithEmail } from "./src-MsOVUcU0.js";
+import { $i as onAuthStateChanged, $n as checkRewardedAdReady, $r as ShieldAlert, $t as submitUtrPayment, A as RedeemCodePhoto, Ai as CircleAlert, An as isPushSupported, Ar as discordProvider, At as extractInstagramHandle, B as isEmbeddedIframe, Bi as getDoc, Bn as resolvePushDestination, Br as Users, Bt as parseSpinSlices, C as loadMyAdminGrant, Ci as Download, Cn as getNotificationPermission, Ct as clearPendingAdMobReward, D as uploadManualScreenRecording, Di as Clock, Dn as hasInitializedNotificationBaseline, Dr as app, Dt as enqueuePendingAdMobReward, E as recoverPendingScreenRecordings, Ei as CloudUpload, En as hasDismissedPushPrompt, Er as OperationType, Et as deleteMyPlayerAccount, F as CameraPublisherClient, Fi as Bell, Fn as markNotificationBaselineInitialized, Fr as Zap, Ft as joinTournamentSlot, G as requestCameraPermissionOnly, Gi as query, Gn as unsubscribeDevicePush, Gr as TriangleAlert, Gt as recordBlockedLoginAttempt, H as openCameraLocalStream, Hi as limit, Hn as saveStoredActivityAlerts, Hr as UserPlus, Ht as performSpinAndWin, I as isAndroidDevice, Ii as BadgeCheck, In as markNotificationDelivered, Ir as X, It as loginPlayerWithEmail, J as startNativeAndroidScreenRecording, Ji as doc, Jn as getDefaultMatchBannerImage, Jr as Star, Jt as recordUserActivity, K as addNativeScreenStopListener, Ki as where, Kn as AG_PROMO_BANNER, Kr as Trash2, Kt as recordLoginSuccess, L as isCameraHardwareSupported, Li as ArrowUpRight, Ln as markPushPromptDismissed, Lr as Wallet, Lt as normalizeInstagramUrl, M as checkForApkUpdate, Mi as CheckCheck, Mn as loadStoredActivityAlerts, Mr as googleProvider, Mt as formatAuthError, N as mergeRemoteApkRelease, Ni as ChartColumn, Nn as markAllInboxNotificationsRead, Nr as handleFirestoreError, Nt as getTodayKey, O as upsertRecordingMetadata, Oi as CircleQuestionMark, On as initFcmForegroundIfConfigured, Or as auth, Ot as ensureUserProfile, P as openFallbackBrowserDownload, Pi as Camera, Pn as markInboxNotificationRead, Pr as isOwnerEmail, Pt as isAdminEmail, Qi as getRedirectResult, Qn as RewardVerificationDeferredError, Qr as ShieldCheck, Qt as sendResetPassword, R as isDisplayCapturePolicyAllowed, Ri as ArrowLeft, Rn as openAppNotificationSettings, Rr as Video, Rt as parseHiddenModes, S as validateSupportAttachmentFile, Si as ExternalLink, Sn as getDefaultPushDestinationUrl, Sr as App$1, St as clearCachedProfileLocally, T as createScreenRecordingId, Ti as Coins, Tn as hasDeliveredNotification, Tt as createLoginEventId, U as openScreenShareStream, Ui as onSnapshot, Un as scheduleBackgroundTestPush, Ur as Upload, Ut as readCachedProfileLocally, V as isScreenShareSupported, Vi as getDocFromServer, Vn as saveReadNotificationIds, Vr as User, Vt as parseWithdrawTierOptions, W as queryCameraPermissionState, Wi as orderBy, Wn as syncRawPushSubscription, Wr as Trophy, Wt as reconcilePendingAdMobRewards, X as uploadNativeAndroidRecordingChunked, Xi as GoogleAuthProvider, Xn as require_jsx_runtime, Xr as Smartphone, Xt as resolvePublicSettings, Y as stopNativeAndroidScreenRecording, Yi as FacebookAuthProvider, Yn as getDefaultModeImage, Yr as Sparkles, Yt as registerPlayerWithEmail, Z as TOURNAMENT_MODES, Zi as OAuthProvider, Zn as AGAdMob, Zr as Shield, Zt as restoreExistingSession, _ as sendSupportChatMessage, _i as Film, _n as deliverLocalOsNotification, _r as isCapacitorNative, _t as claimJoinMatchTask, a as BrandHeader, aa as require_client, ai as Paperclip, an as updateOnlinePresence, ar as preloadRewardedAd, at as DEFAULT_PUBLIC_SETTINGS, b as subscribeSupportPresence, bi as Eye, bn as fetchInboxNotificationsPage, br as resolveApiUrl, bt as claimWatchAdReward, c as SUPPORT_WELCOME_HEADING, ca as __exportAll, ci as Megaphone, cn as formatRelativeTimeAgo, cr as retryPendingAdMobVerifications, d as getSupportCategoryLabel, di as Lock, dr as showInterstitialIfEligible, ea as signInWithCredential, ei as Send, en as submitWithdrawalRequest, er as ensureAdMobReady, f as getSupportPriorityMeta, fi as KeyRound, fn as formatApkReleaseDate, fr as tickSmartAutoAdTimer, ft as applyReferralCode, g as normalizeTicketStatus, gi as Gamepad2, gn as deleteInboxNotification, gr as initCapacitorNativeBridge, gt as claimDailyLoginReward, h as markSupportNotificationRead, hi as Globe, hn as clearInboxHistory, hr as clearPendingCapacitorAuth, ht as claimDailyCheckInReward, i as GoogleSignInButton, ia as __vitePreload, ii as Play, in as updateImportanceNotice, ir as openAdMobPrivacyOptions, j as UpiMethodPhoto, ji as Check, jn as loadReadNotificationIds, jr as facebookProvider, jt as fetchTournamentCredentials, k as AgCoinIcon, ki as CircleCheck, kn as isNotificationRelevantToUser, kr as db, kt as expireUserCoinsIfDue, l as SUPPORT_WELCOME_SUBTEXT, la as __toCommonJS, li as Mail, ln as modeToBannerId, lr as setSmartAutoAdAppActive, m as getTicketDisplayNumber, mi as Headphones, mn as formatApkSizeLabel, mr as watchVerifiedAdMobRewardedAd, mt as changePlayerPassword, n as AdminApp, na as signInWithRedirect, ni as RefreshCw, nn as updateCameraSessionState, nr as isPrivacyOptionsAvailable, nt as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, o as SupportChatThread, oa as require_react, oi as Monitor, on as validatePromoCode, or as recordSmartAdUserActivity, ot as DEFAULT_SUPPORT_EMAIL, p as getSupportStatusMeta, pi as History, pn as formatApkReleaseDateTime, pr as watchJoinAdMobRewardedAd, pt as cacheProfileLocally, q as isNativeAndroidScreenCaptureAvailable, qi as collection, qn as MODE_CARD_CONFIG, qr as Ticket, qt as recordLogoutEvent, r as ToastBar, ra as signOut, ri as Plus, rn as updateFullUserProfile, rr as notifyNaturalScreenTransition, rt as DEFAULT_PAYMENT_SETTINGS, s as SUPPORT_SELECTABLE_CATEGORIES, sa as __esmMin, si as MessageCircle, sn as formatFirestoreTime, sr as resolveAdMobUnitId, t as ErrorBoundary, ta as signInWithPopup, ti as Search, tn as subscribePublishedApkReleases, tr as formatFriendlyAdError, tt as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, u as createSupportTicketWithChat, ua as __toESM, ui as LogOut, un as readCompressedImage, ur as showAppOpenIfEligible, v as subscribeSupportFaqs, vi as FileText, vn as ensureDevicePushSubscribed, vr as openCapacitorAuthBridge, vt as claimPlayGameTask, w as ScreenRecorderController, wi as Copy, wn as getNotificationPermissionAsync, wt as confirmForcedPasswordResetViaEmail, x as uploadSupportAttachmentFile, xi as EyeOff, xn as fetchUserNotificationStates, xr as syncCapacitorFcmToken, xt as claimWatchAdsBonusTask, y as subscribeSupportNotifications, yi as FilePlay, yn as extractTicketIdFromPushInput, yr as readPendingCapacitorAuth, yt as claimReferralBonus, z as isDisplayCapturePolicyBlockedError, zi as createLucideIcon, zn as requestPushPermission, zr as VideoOff, zt as parseQuickTopupPresets } from "./src-3XmU6CVi.js";
 // ../../@vite-plugin-pwa/virtual:pwa-register
 var import_client = require_client();
 var autoUpdateMode = "true";
@@ -76,26 +76,6 @@ function registerSW(options = {}) {
 	registerPromise = register();
 	return updateServiceWorker;
 }
-/**
-* @license lucide-react v0.546.0 - ISC
-*
-* This source code is licensed under the ISC license.
-* See the LICENSE file in the root directory of this source tree.
-*/
-var ArrowDownToLine = createLucideIcon("arrow-down-to-line", [
-	["path", {
-		d: "M12 17V3",
-		key: "1cwfxf"
-	}],
-	["path", {
-		d: "m6 11 6 6 6-6",
-		key: "12ii2o"
-	}],
-	["path", {
-		d: "M19 21H5",
-		key: "150jfl"
-	}]
-]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -15757,9 +15737,14 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 	const [spinRulesOpen, setSpinRulesOpen] = (0, import_react.useState)(false);
 	const [lastSpinBanner, setLastSpinBanner] = (0, import_react.useState)(null);
 	const [adLoadingFormat, setAdLoadingFormat] = (0, import_react.useState)(null);
+	const [adReadyState, setAdReadyState] = (0, import_react.useState)("idle");
+	const [adStatusMessage, setAdStatusMessage] = (0, import_react.useState)("");
+	const [lastEarnedCoins, setLastEarnedCoins] = (0, import_react.useState)(0);
 	const [watchHistoryOpen, setWatchHistoryOpen] = (0, import_react.useState)(false);
 	const [learnMoreOpen, setLearnMoreOpen] = (0, import_react.useState)(false);
 	const spinTimerRef = (0, import_react.useRef)(null);
+	const watchInFlightRef = (0, import_react.useRef)(false);
+	const preloadedWatchUidRef = (0, import_react.useRef)(null);
 	(0, import_react.useEffect)(() => {
 		return () => {
 			if (spinTimerRef.current !== null) {
@@ -15770,27 +15755,82 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 	}, []);
 	(0, import_react.useEffect)(() => {
 		let active = true;
-		reconcilePendingAdMobRewards(profile.uid, adsToday, watchAdsLimit).then((credited) => {
+		const syncPending = async () => {
+			const recovered = await retryPendingAdMobVerifications(profile.uid);
+			if (active && recovered.length > 0) for (const item of recovered) enqueuePendingAdMobReward(profile.uid, {
+				nonce: item.nonce,
+				format: "watch_ad",
+				amount: item.coinsApproved || watchAdCoins,
+				dailyLimit: watchAdsLimit,
+				verifiedAtMs: Date.now()
+			});
+			const credited = await reconcilePendingAdMobRewards(profile.uid, adsToday, watchAdsLimit);
 			if (active && credited > 0) showToast(`+${credited} pending 𝐀𝐆 Coins credited to your wallet!`);
-		});
+		};
+		syncPending();
+		const onOnline = () => {
+			syncPending();
+		};
+		if (typeof window !== "undefined") window.addEventListener("online", onOnline);
 		return () => {
 			active = false;
+			if (typeof window !== "undefined") window.removeEventListener("online", onOnline);
 		};
 	}, [
 		profile.uid,
 		adsToday,
 		watchAdsLimit,
+		watchAdCoins,
 		showToast
 	]);
+	const runPreloadRewarded = async (force = false) => {
+		if (!isNativeAndroid || pubSet.admobEnabled === false || pubSet.admobRewardedEnabled === false) return;
+		if (adsToday >= watchAdsLimit || watchInFlightRef.current) return;
+		if (force) {
+			setAdReadyState("loading");
+			setAdStatusMessage("");
+		}
+		if ((await checkRewardedAdReady()).ready) {
+			setAdReadyState("ready");
+			setAdStatusMessage("");
+			return;
+		}
+		if (force) {
+			if (await preloadRewardedAd(pubSet, profile.uid, "rewarded", { force: true })) {
+				setAdReadyState("ready");
+				setAdStatusMessage("");
+			} else {
+				setAdReadyState("error");
+				setAdStatusMessage("NO AD AVAILABLE RIGHT NOW. PLEASE TRY AGAIN SHORTLY.");
+			}
+			return;
+		}
+		if (await preloadRewardedAd(pubSet, profile.uid, "rewarded")) setAdReadyState((prev) => prev === "success" ? prev : "ready");
+	};
+	(0, import_react.useEffect)(() => {
+		if (subView !== "watch" || !isNativeAndroid) return;
+		const key = `${profile.uid}:${pubSet.admobRewardedUnitId || ""}`;
+		if (preloadedWatchUidRef.current === key) return;
+		preloadedWatchUidRef.current = key;
+		runPreloadRewarded(false);
+	}, [
+		subView,
+		isNativeAndroid,
+		profile.uid,
+		pubSet.admobRewardedUnitId
+	]);
 	const handleStartWatchAd = async (format = "rewarded") => {
-		if (busyAction || adLoadingFormat) return;
+		if (watchInFlightRef.current || busyAction || adLoadingFormat) return;
 		if (adsToday >= watchAdsLimit) {
 			showToast(`Daily limit of ${watchAdsLimit} ads reached. Come back tomorrow!`);
 			return;
 		}
 		const rewardAmount = format === "rewarded_interstitial" ? rewardedInterstitialCoins : watchAdCoins;
 		const claimFormat = format === "rewarded_interstitial" ? "rewarded_interstitial" : "watch_ad";
+		watchInFlightRef.current = true;
 		setAdLoadingFormat(format);
+		setAdReadyState("loading");
+		setAdStatusMessage("");
 		setBusyAction(true);
 		try {
 			const verified = await watchVerifiedAdMobRewardedAd(pubSet, profile.uid, format, rewardAmount);
@@ -15804,10 +15844,28 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 			});
 			const earned = await claimWatchAdReward(profile.uid, adsToday, approvedCoins, watchAdsLimit, claimFormat);
 			clearPendingAdMobReward(profile.uid, verified.nonce);
+			setLastEarnedCoins(earned);
+			setAdReadyState("success");
+			setAdStatusMessage(`+${earned} AG COINS ADDED SUCCESSFULLY!`);
 			showToast(`+${earned} 𝐀𝐆 Coins verified and added to your wallet!`);
+			if (isNativeAndroid && adsToday + 1 < watchAdsLimit) preloadRewardedAd(pubSet, profile.uid, "rewarded").then((loaded) => {
+				if (loaded) setAdReadyState((prev) => prev === "error" ? "ready" : prev);
+			});
 		} catch (err) {
-			showToast(toFriendlyError(err, "Could not verify AdMob reward"));
+			if (err instanceof RewardVerificationDeferredError) {
+				setAdReadyState("error");
+				setAdStatusMessage(err.message);
+				showToast(err.message);
+			} else {
+				const friendly = toFriendlyError(err, "Could not verify AdMob reward");
+				const lower = friendly.toLowerCase();
+				const isUnavailable = lower.includes("no rewarded ad") || lower.includes("no fill") || lower.includes("publisher data not found") || lower.includes("could not load") || lower.includes("unavailable");
+				setAdReadyState("error");
+				setAdStatusMessage(isUnavailable ? "NO AD AVAILABLE RIGHT NOW. PLEASE TRY AGAIN SHORTLY." : friendly);
+				showToast(friendly);
+			}
 		} finally {
+			watchInFlightRef.current = false;
 			setAdLoadingFormat(null);
 			setBusyAction(false);
 		}
@@ -16554,10 +16612,31 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 						className: "w-full h-14 rounded-2xl bg-gradient-to-r from-[#5851ea] to-[#9844ff] px-5 flex items-center justify-between text-white font-extrabold shadow-[0_10px_28px_rgba(120,68,255,0.35)] disabled:opacity-50",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 							className: "flex items-center gap-3 text-sm tracking-wide",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-current" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: adLoadingFormat === "rewarded" ? "LOADING GOOGLE ADMOB VIDEO AD..." : adsToday >= watchAdsLimit ? "DAILY AD LIMIT REACHED" : `WATCH REWARDED AD (+${watchAdCoins} COINS)` })]
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-current" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: adLoadingFormat === "rewarded" || adReadyState === "loading" ? "LOADING REWARDED AD..." : adsToday >= watchAdsLimit ? "DAILY AD LIMIT REACHED" : adReadyState === "ready" ? "PLAY REWARDED AD" : `WATCH REWARDED AD (+${watchAdCoins} COINS)` })]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 							className: "w-8 h-8 rounded-full bg-white/20 flex items-center justify-center",
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChevronRight, { className: "w-5 h-5" })
+						})]
+					}) : null,
+					adReadyState === "success" && lastEarnedCoins > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-4 py-3 text-center text-xs font-extrabold text-emerald-300",
+						children: [
+							"+",
+							lastEarnedCoins,
+							" AG COINS ADDED SUCCESSFULLY!"
+						]
+					}) : null,
+					adReadyState === "error" && adStatusMessage ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "font-bold flex-1 min-w-[180px]",
+							children: adStatusMessage
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+							type: "button",
+							disabled: adsToday >= watchAdsLimit || busyAction || Boolean(adLoadingFormat),
+							onClick: () => void handleStartWatchAd("rewarded"),
+							className: "shrink-0 h-8 px-3 rounded-lg bg-[#1a6eff] hover:bg-[#1359d6] text-[11px] font-extrabold text-white disabled:opacity-50",
+							children: "Retry"
 						})]
 					}) : null,
 					null,
@@ -16724,20 +16803,57 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-4 h-4" })
 						})]
 					}), rewardLogs.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "space-y-2",
-						children: rewardLogs.map((log) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-xl border border-[#1d315c] bg-[#081024] px-3.5 py-2.5 flex items-center justify-between gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-xs font-bold text-white",
-								children: log.label
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-								className: "text-[11px] text-[#7c8eb2]",
-								children: formatFirestoreTime(log.createdAt)
-							})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "text-sm font-extrabold text-[#f5b727] tabular-nums",
-								children: ["+", log.amount]
-							})]
-						}, log.id))
+						className: "space-y-2.5",
+						children: rewardLogs.map((log) => {
+							const isAdReward = log.type === "watch_ad" || log.type === "rewarded_interstitial";
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-[#1d315c] bg-[#081024] px-3.5 py-3 space-y-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-start justify-between gap-2",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "text-xs font-extrabold text-white",
+												children: isAdReward ? "AG BATTLE REWARD" : log.label
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: "text-[11px] text-[#94a3b8]",
+												children: [
+													"Source:",
+													" ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-sky-300 font-semibold",
+														children: isAdReward ? "Google AdMob Rewarded Advertisement" : log.label || "AG BATTLE Earn Task"
+													})
+												]
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "text-sm font-extrabold text-[#f5b727] tabular-nums shrink-0",
+											children: [
+												"+",
+												log.amount,
+												" AG Coins"
+											]
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#14254a] text-[10.5px] text-[#7c8eb2]",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											className: "font-mono truncate max-w-[65%]",
+											title: log.id,
+											children: ["TX: ", log.id]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-extrabold text-emerald-400",
+											children: "Status: SUCCESS"
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10.5px] text-[#7c8eb2]",
+										children: formatFirestoreTime(log.createdAt)
+									})
+								]
+							}, log.id);
+						})
 					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 						className: "text-xs text-[#94a3b8]",
 						children: "No reward claims recorded yet."
@@ -16944,293 +17060,290 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 function ForceUpdateOverlay({ evaluation, logoUrl, onDismissOptional, onRecheckInstalledVersion }) {
 	const { mode, installed, release } = evaluation;
 	const isMandatory = mode === "force_update";
-	const [phase, setPhase] = (0, import_react.useState)("idle");
-	const [progress, setProgress] = (0, import_react.useState)(0);
-	const [downloadedBytes, setDownloadedBytes] = (0, import_react.useState)(0);
-	const [totalBytes, setTotalBytes] = (0, import_react.useState)(release.sizeBytes || 0);
-	const [errorMsg, setErrorMsg] = (0, import_react.useState)("");
-	const [installAttempted, setInstallAttempted] = (0, import_react.useState)(false);
-	(0, import_react.useEffect)(() => {
-		let active = true;
-		let handle = null;
-		subscribeApkDownloadProgress((ev) => {
-			if (!active) return;
-			if (ev.status === "downloading") {
-				setPhase("downloading");
-				setProgress(Math.max(0, Math.min(99, ev.progress || 0)));
-				setDownloadedBytes(ev.downloadedBytes || 0);
-				if (ev.totalBytes > 0) setTotalBytes(ev.totalBytes);
-			} else if (ev.status === "verifying") {
-				setPhase("verifying");
-				setProgress(100);
-			} else if (ev.status === "installing") {
-				setPhase("installing");
-				setProgress(100);
-			}
-		}).then((h) => {
-			if (!active && h) h.remove().catch(() => {});
-			else handle = h;
-		});
-		return () => {
-			active = false;
-			if (handle) handle.remove().catch(() => {});
-		};
-	}, []);
-	const sizeLabel = formatApkSizeLabel(totalBytes || release.sizeBytes);
-	const downloadedLabel = formatApkSizeLabel(downloadedBytes);
+	const [openingSite, setOpeningSite] = (0, import_react.useState)(false);
+	const [checkingVersion, setCheckingVersion] = (0, import_react.useState)(false);
+	const [openedOnce, setOpenedOnce] = (0, import_react.useState)(false);
+	const [noticeMsg, setNoticeMsg] = (0, import_react.useState)("");
+	const sizeLabel = formatApkSizeLabel(release.sizeBytes);
 	const releaseDateLabel = formatApkReleaseDate(release.releaseDate);
 	const resolvedLogo = (logoUrl || "").trim() || "/assets/aistudio/file_000000005a6081f5a78b367b744c2d17_96617be5.png";
-	const handleUpdateNow = async () => {
-		setErrorMsg("");
-		setInstallAttempted(true);
-		setPhase("downloading");
-		setProgress(0);
-		try {
-			if ((await startApkDownloadAndInstall({
-				url: release.downloadUrl,
-				expectedPackageName: release.packageName || "com.agbattle.app",
-				minVersionCode: release.versionCode
-			})).needsInstallPermission) {
-				setPhase("needs_permission");
-				return;
+	const officialSiteUrl = (release.officialDownloadPageUrl || "").trim() || "https://ag-battle.vercel.app/ag-battle-apk-download";
+	(0, import_react.useEffect)(() => {
+		if (!isMandatory) return void 0;
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
 			}
-			setPhase("installing");
-		} catch (err) {
-			setPhase("error");
-			setErrorMsg(err instanceof Error && err.message ? err.message : "Could not download the latest AG BATTLE APK. Please check your internet connection.");
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		let backHandle = null;
+		if (isCapacitorNative()) App$1.addListener("backButton", () => {}).then((h) => {
+			backHandle = h;
+		}).catch(() => {});
+		return () => {
+			window.removeEventListener("keydown", onKeyDown, true);
+			if (backHandle) backHandle.remove().catch(() => {});
+		};
+	}, [isMandatory]);
+	(0, import_react.useEffect)(() => {
+		const triggerRecheck = () => {
+			onRecheckInstalledVersion?.();
+		};
+		const onVisibility = () => {
+			if (document.visibilityState === "visible") triggerRecheck();
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+		window.addEventListener("focus", triggerRecheck);
+		window.addEventListener("online", triggerRecheck);
+		let resumeHandle = null;
+		if (isCapacitorNative()) App$1.addListener("appStateChange", ({ isActive }) => {
+			if (isActive) triggerRecheck();
+		}).then((h) => {
+			resumeHandle = h;
+		}).catch(() => {});
+		return () => {
+			document.removeEventListener("visibilitychange", onVisibility);
+			window.removeEventListener("focus", triggerRecheck);
+			window.removeEventListener("online", triggerRecheck);
+			if (resumeHandle) resumeHandle.remove().catch(() => {});
+		};
+	}, [onRecheckInstalledVersion]);
+	const handleUpdateNow = async () => {
+		setNoticeMsg("");
+		setOpeningSite(true);
+		setOpenedOnce(true);
+		try {
+			if (!await openFallbackBrowserDownload(officialSiteUrl)) setNoticeMsg(`Please open ${officialSiteUrl} in your browser to download the latest AG BATTLE APK.`);
+		} catch {
+			setNoticeMsg(`Please open ${officialSiteUrl} in your browser to download the latest AG BATTLE APK.`);
+		} finally {
+			window.setTimeout(() => setOpeningSite(false), 600);
 		}
 	};
-	const handleGrantPermissionAndRetry = async () => {
-		setErrorMsg("");
-		await openUnknownSourcesSettings();
+	const handleManualRecheck = () => {
+		setCheckingVersion(true);
+		setNoticeMsg("");
 		onRecheckInstalledVersion?.();
+		window.setTimeout(() => setCheckingVersion(false), 900);
 	};
-	const isBusy = phase === "downloading" || phase === "verifying";
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-		className: "fixed inset-0 z-[100] bg-[#040814]/96 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto",
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "fixed inset-0 z-[100] bg-[#040711] flex flex-col items-center justify-between p-5 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] overflow-y-auto",
 		role: "dialog",
 		"aria-modal": "true",
 		"aria-labelledby": "ag-force-update-title",
-		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "w-full max-w-md rounded-3xl border border-[#244586] bg-gradient-to-b from-[#0b1736] to-[#060d20] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.85)] space-y-5 my-auto",
-			children: [
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "text-center space-y-3",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "pointer-events-none fixed inset-0 overflow-hidden",
+				"aria-hidden": "true",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "absolute -top-28 left-1/2 -translate-x-1/2 w-[560px] h-[380px] rounded-full opacity-35 blur-3xl",
+						style: { background: "radial-gradient(circle, rgba(30,161,255,0.65) 0%, rgba(13,108,232,0.18) 55%, transparent 80%)" }
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "absolute bottom-0 inset-x-0 h-56 opacity-25",
+						style: { background: "radial-gradient(ellipse at bottom, rgba(56,189,248,0.45) 0%, transparent 72%)" }
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "absolute inset-0 opacity-[0.06]",
+						style: {
+							backgroundImage: "linear-gradient(rgba(56,189,248,0.45) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.45) 1px, transparent 1px)",
+							backgroundSize: "42px 42px"
+						}
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "relative z-10 w-full flex-1 flex items-center justify-center py-4",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(motion.div, {
+					initial: {
+						opacity: 0,
+						y: 20,
+						scale: .97
+					},
+					animate: {
+						opacity: 1,
+						y: 0,
+						scale: 1
+					},
+					transition: {
+						duration: .4,
+						ease: [
+							.22,
+							1,
+							.36,
+							1
+						]
+					},
+					className: "w-full max-w-md rounded-3xl border border-[#254b91] bg-gradient-to-b from-[#0b1838]/95 to-[#060d20]/98 p-6 sm:p-7 shadow-[0_28px_90px_rgba(0,0,0,0.85),0_0_40px_rgba(30,161,255,0.14)] space-y-5",
 					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "relative w-18 h-18 mx-auto rounded-2xl border border-[#2f63c7] bg-[#07112a] p-1.5 shadow-[0_10px_30px_rgba(30,161,255,0.28)]",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
-								src: resolvedLogo,
-								alt: `${release.appName} logo`,
-								className: "w-full h-full rounded-xl object-cover",
-								referrerPolicy: "no-referrer"
-							})
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "text-center space-y-3.5",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(motion.div, {
+									initial: {
+										scale: .88,
+										opacity: 0
+									},
+									animate: {
+										scale: 1,
+										opacity: 1
+									},
+									transition: {
+										delay: .08,
+										duration: .38
+									},
+									className: "relative w-22 h-22 mx-auto rounded-2xl border border-[#326cd6] bg-[#07112a] p-1.5 shadow-[0_12px_36px_rgba(30,161,255,0.38)]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+										src: resolvedLogo,
+										alt: "AG BATTLE Logo",
+										className: "w-full h-full rounded-xl object-cover",
+										referrerPolicy: "no-referrer"
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "inline-flex items-center gap-1.5 rounded-full border border-[#2853a1] bg-[#09183a] px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#38bdf8]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isMandatory ? "Required Update" : "Update Available" })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+									id: "ag-force-update-title",
+									className: "text-[26px] sm:text-[28px] font-black uppercase tracking-tight leading-tight text-white",
+									style: { fontFamily: "var(--font-display)" },
+									children: "NEW VERSION AVAILABLE!"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-sm font-semibold text-sky-100 leading-snug",
+									children: "A new version of AG BATTLE is now available."
+								})
+							]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "inline-flex items-center gap-1.5 rounded-full border border-[#264b91] bg-[#091636] px-3 py-1 text-[11px] font-extrabold uppercase tracking-[0.16em] text-[#38bdf8]",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isMandatory ? "Mandatory Update" : "App Update Ready" })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-							id: "ag-force-update-title",
-							className: "text-2xl font-black uppercase tracking-tight text-white",
-							style: { fontFamily: "var(--font-display)" },
-							children: release.updateTitle || "NEW UPDATE AVAILABLE!"
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-xs sm:text-[13px] text-[#cbd5e1] leading-relaxed",
-							children: release.updateDescription || "Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience."
-						})
-					]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "grid grid-cols-2 gap-2.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "rounded-2xl border border-[#1d3363] bg-[#071026] px-3.5 py-3",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "block text-[10px] font-bold uppercase tracking-wider text-[#7d8db0]",
-								children: "Current Version"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "block text-sm font-extrabold text-slate-200 mt-1 tabular-nums",
-								children: ["v", installed.versionName]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "block text-[11px] font-mono text-[#7d8db0] mt-0.5 tabular-nums",
-								children: ["Code #", installed.versionCode]
-							})
-						]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "rounded-2xl border border-sky-500/45 bg-sky-950/35 px-3.5 py-3",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "block text-[10px] font-bold uppercase tracking-wider text-[#7dd3fc]",
-								children: "Latest Version"
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "block text-sm font-extrabold text-white mt-1 tabular-nums",
-								children: ["v", release.versionName]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-								className: "block text-[11px] font-mono text-[#38bdf8] mt-0.5 tabular-nums",
+							className: "grid grid-cols-2 gap-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-2xl border border-[#1d3464] bg-[#071026] px-3.5 py-3.5 text-center",
 								children: [
-									"Code #",
-									release.versionCode,
-									sizeLabel ? ` · ${sizeLabel}` : ""
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "block text-[10px] font-bold uppercase tracking-[0.14em] text-[#7d8db0]",
+										children: "Installed Version"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "block text-base font-black text-slate-200 mt-1 font-mono tabular-nums",
+										children: ["v", installed.versionName]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "block text-[10.5px] font-mono text-[#7d8db0] mt-0.5 tabular-nums",
+										children: ["Build #", installed.versionCode]
+									})
 								]
-							})
-						]
-					})]
-				}),
-				release.whatsNew ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-[#1a2f5c] bg-[#071026] p-4 space-y-1.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-between gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-[11px] font-extrabold uppercase tracking-[0.14em] text-[#38bdf8]",
-							children: "What's New"
-						}), releaseDateLabel ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-[11px] text-[#94a3b8]",
-							children: releaseDateLabel
-						}) : null]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "text-xs text-[#e2e8f0] whitespace-pre-line leading-relaxed max-h-32 overflow-y-auto pr-1",
-						children: release.whatsNew
-					})]
-				}) : null,
-				phase === "downloading" || phase === "verifying" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-[#1d3970] bg-[#08132d] p-3.5 space-y-2",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between text-xs font-bold text-white",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: phase === "verifying" ? "Verifying Official APK..." : "Downloading Latest APK..." }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-mono text-[#38bdf8] tabular-nums",
-								children: progress > 0 ? `${progress}%` : downloadedLabel || "..."
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-2xl border border-[#2c8fff]/60 bg-gradient-to-b from-[#0d285c]/80 to-[#081a3d]/90 px-3.5 py-3.5 text-center shadow-[0_0_24px_rgba(30,161,255,0.18)]",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "block text-[10px] font-bold uppercase tracking-[0.14em] text-[#7dd3fc]",
+										children: "Latest Version"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "block text-base font-black text-white mt-1 font-mono tabular-nums",
+										children: ["v", release.versionName]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+										className: "block text-[10.5px] font-mono text-[#38bdf8] mt-0.5 tabular-nums",
+										children: [
+											"Build #",
+											release.versionCode,
+											sizeLabel ? ` · ${sizeLabel}` : ""
+										]
+									})
+								]
 							})]
 						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "h-2 rounded-full bg-[#102046] overflow-hidden",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-								className: "h-full bg-gradient-to-r from-[#1ea1ff] to-[#38bdf8] rounded-full transition-all duration-200",
-								style: { width: `${Math.max(8, progress)}%` }
-							})
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-center text-xs sm:text-[13px] text-[#cbd5e1] leading-relaxed",
+							children: "Please update our app to continue enjoying the latest features and improvements."
 						}),
-						downloadedLabel && sizeLabel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "text-[11px] text-[#94a3b8] font-mono tabular-nums",
+						release.whatsNew ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl border border-[#1a2f5c] bg-[#071026] p-3.5 space-y-1.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-[10.5px] font-extrabold uppercase tracking-[0.14em] text-[#38bdf8]",
+									children: ["What's New in v", release.versionName]
+								}), releaseDateLabel ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "text-[10.5px] text-[#94a3b8]",
+									children: releaseDateLabel
+								}) : null]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-xs text-[#e2e8f0] whitespace-pre-line leading-relaxed max-h-28 overflow-y-auto pr-1",
+								children: release.whatsNew
+							})]
+						}) : null,
+						openedOnce ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-2xl border border-emerald-500/40 bg-emerald-950/30 p-3.5 flex items-start gap-2.5 text-xs text-emerald-100",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 text-emerald-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0 flex-1 space-y-1",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "font-extrabold text-emerald-200",
+									children: "Official Download Page Opened"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-[11px] text-emerald-100/85 leading-relaxed",
+									children: [
+										"Install AG BATTLE v",
+										release.versionName,
+										" from the download website, then reopen the app. This screen clears automatically once verified."
+									]
+								})]
+							})]
+						}) : null,
+						noticeMsg ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "rounded-xl border border-amber-500/40 bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-100 leading-relaxed break-words",
+							children: noticeMsg
+						}) : null,
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "space-y-2.5 pt-1",
 							children: [
-								downloadedLabel,
-								" / ",
-								sizeLabel
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(motion.button, {
+									type: "button",
+									whileTap: { scale: .985 },
+									disabled: openingSite,
+									onClick: () => void handleUpdateNow(),
+									className: "w-full min-h-[54px] rounded-2xl bg-gradient-to-b from-[#23a8ff] via-[#1282f7] to-[#0a5cd1] hover:brightness-110 px-6 py-3.5 text-sm font-black uppercase tracking-[0.12em] text-white flex items-center justify-center gap-2.5 shadow-[0_14px_38px_rgba(14,120,255,0.48)] transition-[filter,transform] disabled:opacity-75 cursor-pointer",
+									children: [
+										openingSite ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin shrink-0" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "UPDATE NOW" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUpRight, { className: "w-4 h-4 shrink-0 opacity-90" })
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									disabled: checkingVersion,
+									onClick: handleManualRecheck,
+									className: "w-full min-h-[44px] rounded-xl border border-[#1d3463] bg-[#081229] hover:bg-[#101c3b] text-xs font-bold uppercase tracking-wider text-sky-200 hover:text-white flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 ${checkingVersion ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: checkingVersion ? "Verifying Version..." : "Check Again After Updating" })]
+								}),
+								!isMandatory && onDismissOptional ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: onDismissOptional,
+									className: "w-full min-h-[40px] rounded-xl text-xs font-bold uppercase tracking-wider text-[#94a3b8] hover:text-white transition-colors cursor-pointer",
+									children: "Later"
+								}) : null
 							]
-						}) : null
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center justify-center gap-1.5 text-[11px] text-[#94a3b8] text-center pt-1",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Redirects securely to the official AG BATTLE download site." })]
+						})
 					]
-				}) : null,
-				phase === "needs_permission" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-amber-500/45 bg-amber-950/35 p-3.5 space-y-2.5 text-xs text-amber-100",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-start gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 text-amber-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-extrabold text-amber-200",
-							children: "Install Permission Required"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
-							className: "text-[11px] text-amber-100/90 mt-0.5 leading-relaxed",
-							children: [
-								"Verified APK downloaded! Allow “Install unknown apps” for",
-								" ",
-								release.appName,
-								", then tap Update Now to finish installing."
-							]
-						})] })]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex gap-2",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							onClick: () => void handleGrantPermissionAndRetry(),
-							className: "flex-1 min-h-[42px] rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs px-3",
-							children: "Allow Permission"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-							type: "button",
-							onClick: () => void handleUpdateNow(),
-							className: "flex-1 min-h-[42px] rounded-xl border border-amber-400/50 bg-[#0b1530] text-amber-100 font-bold text-xs px-3",
-							children: "Install Now"
-						})]
-					})]
-				}) : null,
-				phase === "installing" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-3.5 flex items-start gap-2.5 text-xs text-emerald-100",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-4 h-4 text-emerald-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "space-y-1",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "font-extrabold text-emerald-200",
-							children: "Android Installer Opened"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-[11px] text-emerald-100/85 leading-relaxed",
-							children: "Tap “Update” on the Android prompt. Your account, login session, and wallet coins remain safe."
-						})]
-					})]
-				}) : null,
-				phase === "error" && errorMsg ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-red-500/45 bg-red-950/40 p-3.5 space-y-2 text-xs text-red-100",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						className: "font-bold text-red-200",
-						children: errorMsg
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: () => void openFallbackBrowserDownload(release.downloadUrl),
-						className: "inline-flex items-center gap-1.5 text-[11px] font-extrabold text-[#38bdf8] hover:underline",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Download Latest APK via Browser Instead" })]
-					})]
-				}) : null,
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "space-y-2.5",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						disabled: isBusy,
-						onClick: () => void handleUpdateNow(),
-						className: "w-full min-h-[52px] rounded-2xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-black uppercase tracking-wider text-white flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.4)] disabled:opacity-60 cursor-pointer",
-						children: [isBusy ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: phase === "downloading" ? `DOWNLOADING (${progress}%)` : phase === "verifying" ? "VERIFYING APK..." : phase === "error" ? "RETRY UPDATE NOW" : installAttempted && phase === "installing" ? "LAUNCH INSTALLER AGAIN" : "UPDATE NOW" })]
-					}), !isMandatory && onDismissOptional ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						disabled: isBusy,
-						onClick: onDismissOptional,
-						className: "w-full min-h-[44px] rounded-xl border border-[#1d3463] bg-[#081229] hover:bg-[#101c3b] text-xs font-bold uppercase tracking-wider text-[#94a3b8] hover:text-white disabled:opacity-50",
-						children: "Later"
-					}) : null]
-				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "space-y-2",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex items-center justify-center gap-1.5 text-[11px] text-[#94a3b8] text-center",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Download the latest official version of AG BATTLE." })]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("details", {
-						className: "rounded-xl border border-[#1a2f5c] bg-[#071026]/80 px-3.5 py-2 text-[11px] text-[#cbd5e1]",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("summary", {
-							className: "cursor-pointer font-bold text-[#7dd3fc] select-none",
-							children: "Need help installing this update?"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("ol", {
-							className: "mt-2 list-decimal list-inside space-y-1 text-[#94a3b8] leading-relaxed",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
-									"Tap ",
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Update Now" }),
-									" to download the verified APK file."
-								] }),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
-									"If Android asks, approve ",
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Install unknown apps" }),
-									" for AG BATTLE or your browser."
-								] }),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { children: [
-									"Tap ",
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("strong", { children: "Update" }),
-									" on the Android system prompt. Your account and coins stay safe."
-								] })
-							]
-						})]
-					})]
 				})
-			]
-		})
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("footer", {
+				className: "relative z-10 text-center pt-3",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					className: "text-[11px] font-bold tracking-[0.14em] uppercase text-[#7d8db0]",
+					children: "AG BATTLE – Play. Compete. Win."
+				})
+			})
+		]
 	});
 }
 // src/hooks/usePlayerCameraSharing.ts
@@ -19603,7 +19716,10 @@ function NotificationActivitySheet({ open, onClose, items, readIds, appName, log
 function WatchJoinAdModal({ tournament, uid, pubSet, onClose, onAdVerifiedContinue, onFallbackContinueWithoutAd }) {
 	const [phase, setPhase] = (0, import_react.useState)("loading");
 	const [errorMessage, setErrorMessage] = (0, import_react.useState)("");
+	const inFlightRef = (0, import_react.useRef)(false);
 	const startAdFlow = (0, import_react.useCallback)(async (target) => {
+		if (inFlightRef.current) return;
+		inFlightRef.current = true;
 		setPhase("loading");
 		setErrorMessage("");
 		try {
@@ -19614,6 +19730,8 @@ function WatchJoinAdModal({ tournament, uid, pubSet, onClose, onAdVerifiedContin
 		} catch (err) {
 			setPhase("error");
 			setErrorMessage(formatFriendlyAdError(err, "Unable to load the Google AdMob rewarded video right now."));
+		} finally {
+			inFlightRef.current = false;
 		}
 	}, [
 		onAdVerifiedContinue,
@@ -19951,11 +20069,25 @@ function PlayerApp({ onOpenAdmin } = {}) {
 	(0, import_react.useEffect)(() => {
 		if (!isCapacitorNative()) return void 0;
 		let cancelled = false;
-		checkForApkUpdate(pubSet, false).then((evaluation) => {
-			if (!cancelled) setApkUpdateEval(evaluation);
-		}).catch(() => {});
+		const runCheck = (bypassCache) => {
+			checkForApkUpdate(pubSetRef.current, bypassCache).then((evaluation) => {
+				if (!cancelled) setApkUpdateEval(evaluation);
+			}).catch(() => {});
+		};
+		runCheck(false);
+		const onVisible = () => {
+			if (document.visibilityState === "visible") runCheck(true);
+		};
+		const onOnline = () => runCheck(true);
+		const onFocus = () => runCheck(true);
+		document.addEventListener("visibilitychange", onVisible);
+		window.addEventListener("online", onOnline);
+		window.addEventListener("focus", onFocus);
 		return () => {
 			cancelled = true;
+			document.removeEventListener("visibilitychange", onVisible);
+			window.removeEventListener("online", onOnline);
+			window.removeEventListener("focus", onFocus);
 		};
 	}, [
 		pubSet.appVersion,
@@ -23129,9 +23261,7 @@ function ApkDownloadPage() {
 	const sizeLabel = formatApkSizeLabel(resolvedRelease.sizeBytes);
 	const releaseDateLabel = formatApkReleaseDate(resolvedRelease.releaseDate) || formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
 	const whatsNewText = resolvedRelease.whatsNew;
-	const allArchiveReleases = resolvedRelease.allReleases;
 	const previousReleases = resolvedRelease.previousReleases;
-	const visibleReleases = showAllReleases ? allArchiveReleases : allArchiveReleases.slice(0, 12);
 	const packageName = resolvedRelease.packageName || "com.agbattle.app";
 	const githubRepo = resolvedRelease.githubRepo;
 	const updatePaused = resolvedRelease.updateAvailable === false;
@@ -23285,7 +23415,7 @@ function ApkDownloadPage() {
 									rel: "noopener noreferrer",
 									onClick: () => showToast(`Downloading ${directApkName}${sizeLabel ? ` (${sizeLabel})` : ""}...`),
 									className: "min-h-[50px] flex-1 rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.38)] transition-[filter,transform] whitespace-nowrap",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Download APK" })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDown, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Download Latest APK" })]
 								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
 									disabled: downloading,
@@ -23524,22 +23654,24 @@ function ApkDownloadPage() {
 										})
 									]
 								}) : null,
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
 									className: "mt-2 text-3xl sm:text-4xl font-black uppercase tracking-tight text-white leading-none",
 									style: {
 										fontFamily: "var(--font-display)",
 										textWrap: "balance"
 									},
-									children: "Ready To Compete?"
+									children: [
+										appName,
+										" v",
+										appVersion
+									]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 									className: "mt-3 text-sm text-[#94a3b8] max-w-md mx-auto",
 									children: [
-										"Get the official ",
-										appName,
-										" Android app",
+										"Latest stable official Android release",
 										hasDirectApk ? ` (${directApkName})` : "",
-										" or contact our support desk for help."
+										". Older versions remain archived separately below."
 									]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -23622,13 +23754,7 @@ function ApkDownloadPage() {
 											rel: "noopener noreferrer",
 											onClick: () => showToast(`Downloading ${directApkName}${sizeLabel ? ` (${sizeLabel})` : ""}...`),
 											className: "w-full min-h-[52px] rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_10px_30px_rgba(14,120,255,0.35)] transition-[filter,transform] whitespace-nowrap",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-												"Download ",
-												directApkName,
-												" · v",
-												appVersion,
-												sizeLabel ? ` (${sizeLabel})` : ""
-											] })]
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "DOWNLOAD LATEST APK" })]
 										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "rounded-2xl border border-amber-500/35 bg-amber-950/25 p-4 text-left space-y-3",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -23703,7 +23829,7 @@ function ApkDownloadPage() {
 									children: "Download only if you trust the source. Android may ask you to approve installation from your browser."
 								})
 							]
-						}), allArchiveReleases.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						}), previousReleases.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							id: "release-history",
 							className: "mt-6 max-w-2xl mx-auto rounded-3xl border border-[#16294f] bg-[#081022] p-5 sm:p-6 space-y-4 scroll-mt-20",
 							children: [
@@ -23711,27 +23837,26 @@ function ApkDownloadPage() {
 									className: "flex flex-wrap items-center justify-between gap-2",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
 										className: "text-sm font-extrabold uppercase tracking-wider text-white",
-										children: "All APK Releases & Release History"
+										children: "Previous Release History"
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 										className: "text-[11px] text-[#94a3b8] mt-0.5",
-										children: "Complete chronological archive of AG BATTLE Android builds (newest first)."
+										children: "Older archived builds remain available below. Always install the latest version above for the best experience."
 									})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
 										className: "text-[11px] font-mono text-[#7d8db0]",
 										children: [
-											allArchiveReleases.length,
-											" permanent build",
-											allArchiveReleases.length === 1 ? "" : "s"
+											previousReleases.length,
+											" older build",
+											previousReleases.length === 1 ? "" : "s"
 										]
 									})]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "space-y-3",
-									children: visibleReleases.map((rel, idx) => {
-										const isLatest = idx === 0;
+									children: (showAllReleases ? previousReleases : previousReleases.slice(0, 8)).map((rel, idx) => {
 										const prevSize = formatApkSizeLabel(rel.sizeBytes);
 										const prevDateTime = formatApkReleaseDateTime(rel.releasedAtMs || rel.releaseDateIso);
 										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: `rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isLatest ? "border-emerald-500/40 bg-[#091834]" : "border-[#1a2f5c] bg-[#060d1f]"}`,
+											className: `rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[#1a2f5c] bg-[#060d1f]`,
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 												className: "min-w-0 space-y-1",
 												children: [
@@ -23747,8 +23872,8 @@ function ApkDownloadPage() {
 																children: ["#", rel.versionCode]
 															}),
 															/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-																className: `rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${isLatest ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" : "bg-slate-800/80 text-slate-300 border border-slate-600/40"}`,
-																children: isLatest ? "Latest" : "Previous"
+																className: `rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider bg-slate-800/80 text-slate-300 border border-slate-600/40`,
+																children: "Previous"
 															}),
 															prevSize ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 																className: "text-[11px] font-mono text-[#7dd3fc]",
@@ -23770,19 +23895,19 @@ function ApkDownloadPage() {
 												download: rel.fileName || `AG-BATTLE-v${rel.versionName}.apk`,
 												rel: "noopener noreferrer",
 												onClick: () => showToast(`Downloading ${rel.fileName || `AG-BATTLE-v${rel.versionName}.apk`}...`),
-												className: `shrink-0 min-h-[42px] px-4 rounded-xl text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${isLatest ? "bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] text-white" : "border border-[#22417d] bg-[#0b1836] hover:bg-[#11244f] text-white"}`,
+												className: `shrink-0 min-h-[42px] px-4 rounded-xl text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-1.5 whitespace-nowrap border border-[#22417d] bg-[#0b1836] hover:bg-[#11244f] text-white`,
 												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Download APK" })]
 											})]
 										}, `${rel.releaseId}_${rel.versionCode}_${idx}`);
 									})
 								}),
-								allArchiveReleases.length > 12 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								previousReleases.length > 8 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 									className: "pt-1 text-center",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 										type: "button",
 										onClick: () => setShowAllReleases((s) => !s),
 										className: "min-h-[40px] px-4 rounded-xl border border-[#22417d] bg-[#0a1530] hover:bg-[#10214a] text-xs font-bold text-sky-300 cursor-pointer",
-										children: showAllReleases ? "Show Recent 12 Releases Only" : `View All ${allArchiveReleases.length} Historical Releases (${previousReleases.length} Previous)`
+										children: showAllReleases ? "Show Recent 8 Previous Releases" : `View All ${previousReleases.length} Previous Releases`
 									})
 								}) : null
 							]

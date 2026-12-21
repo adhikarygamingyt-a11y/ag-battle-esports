@@ -12,6 +12,14 @@ function parseVersionParts(raw?: string): number[] {
     });
 }
 
+export const OFFICIAL_APK_DOWNLOAD_PAGE_URL =
+  'https://ag-battle.vercel.app/ag-battle-apk-download';
+
+export function isValidSemverVersion(raw?: string): boolean {
+  const clean = (raw || '').trim().replace(/^v/i, '').split(/[-+]/)[0] || '';
+  return /^\d+(\.\d+){1,3}$/.test(clean);
+}
+
 export function compareSemverVersions(a?: string, b?: string): number {
   const pa = parseVersionParts(a);
   const pb = parseVersionParts(b);
@@ -136,6 +144,12 @@ export function sortApkReleasesChronological<T extends { versionCode?: number; v
   items: T[]
 ): T[] {
   return [...items].sort((a, b) => {
+    const hasSemA = isValidSemverVersion(a.versionName);
+    const hasSemB = isValidSemverVersion(b.versionName);
+    if (hasSemA && hasSemB) {
+      const semDiff = compareSemverVersions(b.versionName, a.versionName);
+      if (semDiff !== 0) return semDiff;
+    }
     const codeA = normalizeApkVersionCode(a.versionCode, 0);
     const codeB = normalizeApkVersionCode(b.versionCode, 0);
     if (codeA !== codeB) return codeB - codeA;

@@ -187,10 +187,9 @@ jobs:
           fi
 
           CERT_COLON=$(echo "$CERT_HEX" | sed 's/\(..\)/\1:/g; s/:$//')
-          TAG="v${VNAME}-c${VCODE}"
-          FILE_NAME="AG-BATTLE-v${VNAME}-c${VCODE}.apk"
+          TAG="v${VNAME}"
+          FILE_NAME="AG-BATTLE-v${VNAME}.apk"
           mv candidate.apk "${FILE_NAME}"
-          sha256sum "${FILE_NAME}" > SHA256SUMS.txt
 
           {
             echo "package_name=${PKG}"
@@ -201,7 +200,7 @@ jobs:
             echo "file_name=${FILE_NAME}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Publish Permanent GitHub Release (never overwrites existing tags)
+      - name: Create Draft Release, Upload APK, Verify Asset & Publish (never overwrites existing tags)
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,6 +210,7 @@ jobs:
           VCODE: ${{ steps.inspect.outputs.version_code }}
           RELEASE_TYPE: ${{ inputs.release_type }}
           RELEASE_NOTES: ${{ inputs.release_notes }}
+          FORCE_UPDATE: ${{ inputs.force_update }}
           SHA256: ${{ steps.download.outputs.sha256 }}
           CERT_SHA256: ${{ steps.inspect.outputs.cert_sha256 }}
         run: |
@@ -219,15 +219,30 @@ jobs:
             exit 1
           fi
           NOTES_BODY="${RELEASE_NOTES:-AG BATTLE v${VNAME} (Code #${VCODE})}"
-          printf "%s\n\nType: %s\nVersion: %s (Code #%s)\nAPK SHA-256: %s\nSigner SHA-256: %s\n" \
-            "$NOTES_BODY" "$RELEASE_TYPE" "$VNAME" "$VCODE" "$SHA256" "$CERT_SHA256" > RELEASE_BODY.md
+          printf "%s\n\n- **Version:** v%s (Code #%s)\n- **Type:** %s\n- **Mandatory Update:** %s\n- **APK Asset:** \`%s\`\n- **SHA-256:** \`%s\`\n- **Signer SHA-256:** \`%s\`\n- **Official Download Page:** https://ag-battle.vercel.app/ag-battle-apk-download\n" \
+            "$NOTES_BODY" "$VNAME" "$VCODE" "$RELEASE_TYPE" "$FORCE_UPDATE" "$FILE_NAME" "$SHA256" "$CERT_SHA256" > RELEASE_BODY.md
 
-          gh release create "$TAG" "${FILE_NAME}" SHA256SUMS.txt \
-            --title "AG BATTLE v${VNAME} (Code #${VCODE})" \
+          # Step 1: Create draft release
+          gh release create "$TAG" \
+            --draft \
+            --title "AG BATTLE v${VNAME}" \
             --notes-file RELEASE_BODY.md
 
+          # Step 2: Upload single clean versioned APK asset
+          gh release upload "$TAG" "${FILE_NAME}"
+
+          # Step 3: Verify uploaded APK asset exists and is non-empty
+          ASSET_SIZE=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"${FILE_NAME}\") | .size")
+          if [ -z "$ASSET_SIZE" ] || [ "$ASSET_SIZE" -lt 100000 ]; then
+            echo "ERROR: Uploaded APK asset failed size verification; keeping release as draft."
+            exit 1
+          fi
+
+          # Step 4: Publish release and mark latest
+          gh release edit "$TAG" --draft=false --latest
+
           DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${FILE_NAME}"
-          CHECKSUM_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/SHA256SUMS.txt"
+          CHECKSUM_URL=""
           HTML_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
           {
             echo "download_url=${DOWNLOAD_URL}"

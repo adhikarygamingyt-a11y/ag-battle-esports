@@ -27,12 +27,31 @@ import {
 import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
 
 interface AdMobErrorEntry {
-  atMs: number;
+  atMs?: number;
+  createdAtMs?: number;
+  format: string;
+  placement?: string;
+  errorCode?: string | number;
+  errorMessage?: string;
+  isNoFill?: boolean;
+}
+
+interface AdMobDailyStatEntry {
+  dayKey: string;
+  rewardedCompletions: number;
+  coinsDistributed: number;
+  failed: number;
+  noFill: number;
+}
+
+interface AdMobRewardTransactionEntry {
+  txId: string;
+  userId: string;
   format: string;
   placement: string;
-  errorCode: string;
-  errorMessage: string;
-  isNoFill: boolean;
+  coins: number;
+  atMs: number;
+  status: 'SUCCESS' | string;
 }
 
 interface AdMobReportingResponse {
@@ -41,7 +60,9 @@ interface AdMobReportingResponse {
     clicks: number;
     loaded: number;
     failed: number;
+    failedRewardRequests?: number;
     noFillCount?: number;
+    pendingVerificationCount?: number;
     rewardedCompletions: number;
     coinsDistributed: number;
     byFormat: Record<
@@ -52,6 +73,8 @@ interface AdMobReportingResponse {
       string,
       { impressions: number; clicks: number; rewarded: number; failed: number; noFill?: number }
     >;
+    dailyStats?: AdMobDailyStatEntry[];
+    recentRewards?: AdMobRewardTransactionEntry[];
     recentErrors?: AdMobErrorEntry[];
     updatedAtMs: number;
   };
@@ -91,6 +114,7 @@ export function AdminAdMobPanel({
   const [report, setReport] = useState<AdMobReportingResponse | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState('');
+  const [rewardFilterUid, setRewardFilterUid] = useState('');
 
   const loadReporting = useCallback(async () => {
     const user = auth.currentUser;
@@ -113,10 +137,14 @@ export function AdminAdMobPanel({
               clicks: 0,
               loaded: 0,
               failed: 0,
+              failedRewardRequests: 0,
               noFillCount: 0,
+              pendingVerificationCount: 0,
               rewardedCompletions: 0,
               coinsDistributed: 0,
               byFormat: {},
+              dailyStats: [],
+              recentRewards: [],
               recentErrors: [],
               updatedAtMs: Date.now(),
             },
@@ -376,10 +404,19 @@ export function AdminAdMobPanel({
           <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
             <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
               <Activity className="w-3.5 h-3.5 text-rose-400" />
-              <span>Ad Load Failures</span>
+              <span>Failed Reward Req</span>
             </div>
             <p className="text-lg font-black text-rose-300 mt-1 tabular-nums">
-              {(report?.tracked?.failed ?? 0).toLocaleString('en-IN')}
+              {(report?.tracked?.failedRewardRequests ?? report?.tracked?.failed ?? 0).toLocaleString('en-IN')}
+            </p>
+          </div>
+          <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3">
+            <div className="text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1">
+              <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
+              <span>Pending Verif</span>
+            </div>
+            <p className="text-lg font-black text-sky-300 mt-1 tabular-nums">
+              {(report?.tracked?.pendingVerificationCount ?? 0).toLocaleString('en-IN')}
             </p>
           </div>
         </div>
@@ -440,46 +477,155 @@ export function AdminAdMobPanel({
           </div>
         ) : null}
 
+        {report?.tracked?.dailyStats && report.tracked.dailyStats.length > 0 ? (
+          <div className="space-y-1.5 pt-1">
+            <p className="text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider">
+              Daily Reward Statistics (Last 7 Days)
+            </p>
+            <div className="overflow-x-auto rounded-xl border border-[#1a2f5c] bg-[#060d1f]">
+              <table className="w-full text-left text-[11px]">
+                <thead className="border-b border-[#18294f] text-[#94a3b8] uppercase">
+                  <tr>
+                    <th className="px-3 py-2 font-bold">Date</th>
+                    <th className="px-3 py-2 font-bold">Completed</th>
+                    <th className="px-3 py-2 font-bold">Coins</th>
+                    <th className="px-3 py-2 font-bold">Failed</th>
+                    <th className="px-3 py-2 font-bold">No-Fill</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#18294f] tabular-nums">
+                  {report.tracked.dailyStats.map((day) => (
+                    <tr key={day.dayKey}>
+                      <td className="px-3 py-2 font-mono text-white">{day.dayKey}</td>
+                      <td className="px-3 py-2 text-emerald-300 font-bold">
+                        {day.rewardedCompletions}
+                      </td>
+                      <td className="px-3 py-2 text-[#f5b727] font-bold">
+                        +{day.coinsDistributed}
+                      </td>
+                      <td className="px-3 py-2 text-rose-300">{day.failed}</td>
+                      <td className="px-3 py-2 text-orange-300">{day.noFill}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="space-y-1.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider">
+              Recent Verified Reward Transactions
+            </p>
+            <input
+              type="text"
+              value={rewardFilterUid}
+              onChange={(e) => setRewardFilterUid(e.target.value)}
+              placeholder="Filter by User ID or TX ID..."
+              className="h-7 px-2.5 rounded-lg border border-[#1d315c] bg-[#060d1f] text-[11px] text-white placeholder:text-slate-500 outline-none focus:border-[#38bdf8] w-52"
+            />
+          </div>
+          {(() => {
+            const q = rewardFilterUid.trim().toLowerCase();
+            const rows = (report?.tracked?.recentRewards || []).filter((r) =>
+              q
+                ? r.userId.toLowerCase().includes(q) ||
+                  r.txId.toLowerCase().includes(q) ||
+                  (r.placement || '').toLowerCase().includes(q)
+                : true
+            );
+            if (rows.length === 0) {
+              return (
+                <div className="rounded-xl border border-[#1a2f5c] bg-[#060d1f] px-3 py-2.5 text-[11px] text-slate-400">
+                  {q
+                    ? 'No matching verified reward transactions found.'
+                    : 'No verified reward transactions recorded yet.'}
+                </div>
+              );
+            }
+            return (
+              <div className="max-h-56 overflow-y-auto overflow-x-auto rounded-xl border border-[#1a2f5c] bg-[#060d1f]">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-[#18294f] text-[#94a3b8] uppercase sticky top-0 bg-[#060d1f]">
+                    <tr>
+                      <th className="px-3 py-2 font-bold">TX ID</th>
+                      <th className="px-3 py-2 font-bold">User</th>
+                      <th className="px-3 py-2 font-bold">Coins</th>
+                      <th className="px-3 py-2 font-bold">Status</th>
+                      <th className="px-3 py-2 font-bold">Date &amp; Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#18294f]">
+                    {rows.map((row) => (
+                      <tr key={row.txId}>
+                        <td className="px-3 py-2 font-mono text-sky-300 truncate max-w-[140px]" title={row.txId}>
+                          {row.txId}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-200 truncate max-w-[120px]" title={row.userId}>
+                          {row.userId || '—'}
+                        </td>
+                        <td className="px-3 py-2 font-extrabold text-[#f5b727] tabular-nums">
+                          +{row.coins}
+                        </td>
+                        <td className="px-3 py-2 font-extrabold text-emerald-400">
+                          {row.status || 'SUCCESS'}
+                        </td>
+                        <td className="px-3 py-2 font-mono text-slate-400 text-[10px] whitespace-nowrap">
+                          {row.atMs > 0 ? new Date(row.atMs).toLocaleString('en-IN') : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </div>
+
         <div className="space-y-1.5 pt-1">
           <p className="text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider">
             Ad Loading, No-Fill &amp; Failure Error Logs
           </p>
           {report?.tracked?.recentErrors && report.tracked.recentErrors.length > 0 ? (
             <div className="max-h-56 overflow-y-auto divide-y divide-[#18294f] rounded-xl border border-[#1a2f5c] bg-[#060d1f]">
-              {report.tracked.recentErrors.slice(0, 25).map((err, idx) => (
-                <div
-                  key={`${err.atMs}_${err.format}_${idx}`}
-                  className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-extrabold uppercase text-sky-300">
-                        {err.format.replace(/_/g, ' ')}
-                      </span>
-                      <span className="text-slate-500">·</span>
-                      <span className="text-amber-300 font-semibold uppercase">
-                        {err.placement.replace(/_/g, ' ')}
-                      </span>
-                      {err.isNoFill ? (
-                        <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-extrabold uppercase text-[9.5px]">
-                          No-Fill
+              {report.tracked.recentErrors.slice(0, 25).map((err, idx) => {
+                const ts = Number(err.atMs || err.createdAtMs || 0);
+                return (
+                  <div
+                    key={`${ts}_${err.format}_${idx}`}
+                    className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-extrabold uppercase text-sky-300">
+                          {(err.format || 'rewarded').replace(/_/g, ' ')}
                         </span>
-                      ) : null}
-                      {err.errorCode ? (
-                        <span className="font-mono text-rose-300 font-bold">
-                          [{err.errorCode}]
+                        <span className="text-slate-500">·</span>
+                        <span className="text-amber-300 font-semibold uppercase">
+                          {(err.placement || 'unknown').replace(/_/g, ' ')}
                         </span>
-                      ) : null}
+                        {err.isNoFill ? (
+                          <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-extrabold uppercase text-[9.5px]">
+                            No-Fill
+                          </span>
+                        ) : null}
+                        {err.errorCode !== undefined && err.errorCode !== '' ? (
+                          <span className="font-mono text-rose-300 font-bold">
+                            [{err.errorCode}]
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-slate-300 break-words">
+                        {err.errorMessage || 'Ad failed to load'}
+                      </p>
                     </div>
-                    <p className="text-slate-300 break-words">
-                      {err.errorMessage || 'Ad failed to load'}
-                    </p>
+                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                      {ts > 0 ? new Date(ts).toLocaleString('en-IN') : ''}
+                    </span>
                   </div>
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                    {err.atMs > 0 ? new Date(err.atMs).toLocaleString('en-IN') : ''}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="rounded-xl border border-[#1a2f5c] bg-[#060d1f] px-3 py-2.5 text-[11px] text-slate-400">

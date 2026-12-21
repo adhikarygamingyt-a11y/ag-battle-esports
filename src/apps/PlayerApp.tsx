@@ -422,13 +422,33 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   useEffect(() => {
     if (!isCapacitorNative()) return undefined;
     let cancelled = false;
-    void checkForApkUpdate(pubSet, false)
-      .then((evaluation) => {
-        if (!cancelled) setApkUpdateEval(evaluation);
-      })
-      .catch(() => {});
+    const runCheck = (bypassCache: boolean) => {
+      void checkForApkUpdate(pubSetRef.current, bypassCache)
+        .then((evaluation) => {
+          if (!cancelled) setApkUpdateEval(evaluation);
+        })
+        .catch(() => {});
+    };
+
+    runCheck(false);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck(true);
+      }
+    };
+    const onOnline = () => runCheck(true);
+    const onFocus = () => runCheck(true);
+
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocus);
+
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocus);
     };
   }, [
     pubSet.appVersion,

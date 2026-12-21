@@ -60750,11 +60750,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-gkxJNkbc.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DyQEmizg.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BcYjcdyH.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-0F0gzFXi.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-4wZ_pJiJ.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-CrWyaNmj.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -61429,29 +61429,177 @@ async function showInterstitialIfEligible(pubSet, suppressAds) {
 async function showAppOpenIfEligible(pubSet, suppressAds) {
 	return false;
 }
+var REWARD_API_TIMEOUT_MS = 12e3;
+var PRELOAD_NO_FILL_COOLDOWN_MS = 3e4;
+var PENDING_VERIFY_KEY_PREFIX = "ag_admob_pending_verify_v1_";
+var preloadNoFillCooldownUntilMs = 0;
+var activeRewardedPreloadPromise = null;
+var RewardVerificationDeferredError = class extends Error {
+	constructor(message, nonce, expectedCoins) {
+		super(message);
+		this.name = "RewardVerificationDeferredError";
+		this.nonce = nonce;
+		this.expectedCoins = expectedCoins;
+	}
+};
+async function checkRewardedAdReady() {
+	if (!isCapacitorNative() || typeof AGAdMob.isRewardedReady !== "function") return {
+		ready: false,
+		loading: false
+	};
+	try {
+		const res = await AGAdMob.isRewardedReady();
+		return {
+			ready: Boolean(res?.ready),
+			loading: Boolean(res?.loading),
+			loadTimeMs: res?.loadTimeMs,
+			adUnitId: res?.adUnitId
+		};
+	} catch {
+		return {
+			ready: false,
+			loading: false
+		};
+	}
+}
+async function preloadRewardedAd(pubSet, uid, format = "rewarded", options) {
+	if (!isCapacitorNative()) return false;
+	if (pubSet.admobEnabled === false) return false;
+	if (format === "rewarded" && pubSet.admobRewardedEnabled === false) return false;
+	if (format === "rewarded_interstitial" && pubSet.admobRewardedInterstitialEnabled === false) return false;
+	if (!options?.force && Date.now() < preloadNoFillCooldownUntilMs) return false;
+	if (activeRewardedWatchPromise) return false;
+	if (activeRewardedPreloadPromise) return activeRewardedPreloadPromise;
+	const adUnitId = resolveAdMobUnitId(pubSet, format);
+	if (!adUnitId) return false;
+	activeRewardedPreloadPromise = (async () => {
+		try {
+			if (!await ensureAdMobReady(pubSet)) return false;
+			if (format === "rewarded") {
+				const status = await checkRewardedAdReady();
+				if (status.ready && (!status.adUnitId || status.adUnitId === adUnitId)) return true;
+				await AGAdMob.loadRewarded({
+					adUnitId,
+					userId: uid,
+					customData: ""
+				});
+			} else await AGAdMob.loadRewardedInterstitial({
+				adUnitId,
+				userId: uid,
+				customData: ""
+			});
+			preloadNoFillCooldownUntilMs = 0;
+			return true;
+		} catch (err) {
+			const raw = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+			if (raw.includes("no fill") || raw.includes("publisher data not found") || raw.includes("code=3")) preloadNoFillCooldownUntilMs = Date.now() + PRELOAD_NO_FILL_COOLDOWN_MS;
+			return false;
+		} finally {
+			activeRewardedPreloadPromise = null;
+		}
+	})();
+	return activeRewardedPreloadPromise;
+}
+function getPendingVerifyStorageKey(uid) {
+	return `${PENDING_VERIFY_KEY_PREFIX}${uid}`;
+}
+function readPendingAdMobVerifications(uid) {
+	if (!uid || typeof localStorage === "undefined") return [];
+	try {
+		const raw = localStorage.getItem(getPendingVerifyStorageKey(uid));
+		if (!raw) return [];
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const maxAgeMs = 864e5;
+		const now = Date.now();
+		return parsed.filter((item) => Boolean(item && typeof item.nonce === "string" && typeof item.signature === "string" && (item.format === "rewarded" || item.format === "rewarded_interstitial") && typeof item.watchedAtMs === "number" && now - item.watchedAtMs < maxAgeMs));
+	} catch {
+		return [];
+	}
+}
+function savePendingAdMobVerification(uid, item) {
+	if (!uid || typeof localStorage === "undefined") return;
+	try {
+		const existing = readPendingAdMobVerifications(uid).filter((x) => x.nonce !== item.nonce);
+		existing.push(item);
+		localStorage.setItem(getPendingVerifyStorageKey(uid), JSON.stringify(existing.slice(-10)));
+	} catch {}
+}
+function clearPendingAdMobVerification(uid, nonce) {
+	if (!uid || typeof localStorage === "undefined") return;
+	try {
+		const next = readPendingAdMobVerifications(uid).filter((x) => x.nonce !== nonce);
+		if (next.length === 0) localStorage.removeItem(getPendingVerifyStorageKey(uid));
+		else localStorage.setItem(getPendingVerifyStorageKey(uid), JSON.stringify(next));
+	} catch {}
+}
+function isTransientVerifyFailure(err, status) {
+	if (typeof status === "number" && (status === 408 || status === 429 || status >= 500)) return true;
+	const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+	return msg.includes("temporarily unavailable") || msg.includes("network") || msg.includes("timeout") || msg.includes("aborted") || msg.includes("failed to fetch") || msg.includes("load failed");
+}
+async function retryPendingAdMobVerifications(uid) {
+	const pending = readPendingAdMobVerifications(uid);
+	if (pending.length === 0) return [];
+	const resolved = [];
+	for (const item of pending) try {
+		const verified = await verifyAdMobRewardClaim({
+			nonce: item.nonce,
+			signature: item.signature,
+			format: item.format,
+			nativeRewarded: true,
+			purpose: item.purpose
+		});
+		clearPendingAdMobVerification(uid, item.nonce);
+		resolved.push({
+			nonce: item.nonce,
+			coinsApproved: verified.coinsApproved || item.expectedCoins,
+			verificationMethod: verified.verificationMethod,
+			transactionId: verified.transactionId
+		});
+	} catch (err) {
+		const msg = err instanceof Error ? err.message.toLowerCase() : "";
+		if (msg.includes("already claimed") || msg.includes("already used") || msg.includes("expired") || msg.includes("invalid") || msg.includes("mismatch")) clearPendingAdMobVerification(uid, item.nonce);
+	}
+	return resolved;
+}
 var activeRewardedWatchPromise = null;
+async function fetchWithTimeout(url, init, timeoutMs = REWARD_API_TIMEOUT_MS) {
+	const controller = new AbortController();
+	const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(url, {
+			...init,
+			signal: controller.signal
+		});
+	} finally {
+		globalThis.clearTimeout(timer);
+	}
+}
 async function postRewardApiJson(endpoint, payload, signInPrompt) {
 	const user = auth.currentUser;
 	if (!user) throw new Error(signInPrompt);
 	let token = await user.getIdToken();
-	let resp = await fetch(resolveApiUrl(endpoint), {
+	const makeRequest = (authToken) => fetchWithTimeout(resolveApiUrl(endpoint), {
 		method: "POST",
 		headers: {
-			Authorization: `Bearer ${token}`,
+			Authorization: `Bearer ${authToken}`,
 			"Content-Type": "application/json"
 		},
 		body: JSON.stringify(payload)
 	});
+	let resp;
+	try {
+		resp = await makeRequest(token);
+	} catch {
+		resp = await makeRequest(token);
+	}
 	if (resp.status === 401) {
 		token = await user.getIdToken(true);
-		resp = await fetch(resolveApiUrl(endpoint), {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${token}`,
-				"Content-Type": "application/json"
-			},
-			body: JSON.stringify(payload)
-		});
+		resp = await makeRequest(token);
+	} else if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+		await new Promise((resolve) => globalThis.setTimeout(resolve, 600));
+		resp = await makeRequest(token);
 	}
 	const data = await safeParseJsonResponse(resp);
 	return {
@@ -61547,18 +61695,34 @@ async function watchVerifiedAdMobRewardedAd(pubSet, uid, format, expectedCoins) 
 			throw err;
 		}
 		if (!showResult.rewarded) throw new Error("Ad closed before completion. Watch the full ad to earn AG Coins.");
-		const verified = await verifyAdMobRewardClaim({
-			nonce: session.nonce,
-			signature: session.signature,
-			format,
-			nativeRewarded: true,
-			purpose: "watch_and_earn"
-		});
-		return {
-			nonce: session.nonce,
-			coinsApproved: verified.coinsApproved,
-			verificationMethod: verified.verificationMethod
-		};
+		try {
+			const verified = await verifyAdMobRewardClaim({
+				nonce: session.nonce,
+				signature: session.signature,
+				format,
+				nativeRewarded: true,
+				purpose: "watch_and_earn"
+			});
+			return {
+				nonce: session.nonce,
+				coinsApproved: verified.coinsApproved,
+				verificationMethod: verified.verificationMethod,
+				transactionId: verified.transactionId
+			};
+		} catch (err) {
+			if (isTransientVerifyFailure(err)) {
+				savePendingAdMobVerification(uid, {
+					nonce: session.nonce,
+					signature: session.signature,
+					format,
+					purpose: "watch_and_earn",
+					expectedCoins: session.expectedCoins ?? expectedCoins,
+					watchedAtMs: Date.now()
+				});
+				throw new RewardVerificationDeferredError("Reward verification is temporarily pending. Your completed ad is saved and will verify automatically when the reward server reconnects.", session.nonce, session.expectedCoins ?? expectedCoins);
+			}
+			throw err;
+		}
 	};
 	activeRewardedWatchPromise = run().finally(() => {
 		activeRewardedWatchPromise = null;
@@ -61688,6 +61852,7 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 	const [report, setReport] = (0, import_react.useState)(null);
 	const [loadingReport, setLoadingReport] = (0, import_react.useState)(false);
 	const [reportError, setReportError] = (0, import_react.useState)("");
+	const [rewardFilterUid, setRewardFilterUid] = (0, import_react.useState)("");
 	const loadReporting = (0, import_react.useCallback)(async () => {
 		const user = auth.currentUser;
 		if (!user) return;
@@ -61708,10 +61873,14 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 						clicks: 0,
 						loaded: 0,
 						failed: 0,
+						failedRewardRequests: 0,
 						noFillCount: 0,
+						pendingVerificationCount: 0,
 						rewardedCompletions: 0,
 						coinsDistributed: 0,
 						byFormat: {},
+						dailyStats: [],
+						recentRewards: [],
 						recentErrors: [],
 						updatedAtMs: Date.now()
 					},
@@ -61914,10 +62083,20 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 								className: "rounded-xl border border-[#1a2f5c] bg-[#081024] p-3",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									className: "text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Activity, { className: "w-3.5 h-3.5 text-rose-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Ad Load Failures" })]
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Activity, { className: "w-3.5 h-3.5 text-rose-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Failed Reward Req" })]
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 									className: "text-lg font-black text-rose-300 mt-1 tabular-nums",
-									children: (report?.tracked?.failed ?? 0).toLocaleString("en-IN")
+									children: (report?.tracked?.failedRewardRequests ?? report?.tracked?.failed ?? 0).toLocaleString("en-IN")
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-[#1a2f5c] bg-[#081024] p-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "text-[10.5px] text-[#94a3b8] font-bold flex items-center gap-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5 text-sky-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pending Verif" })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-lg font-black text-sky-300 mt-1 tabular-nums",
+									children: (report?.tracked?.pendingVerificationCount ?? 0).toLocaleString("en-IN")
 								})]
 							})
 						]
@@ -61977,6 +62156,147 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 							}, pl))
 						})]
 					}) : null,
+					report?.tracked?.dailyStats && report.tracked.dailyStats.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "space-y-1.5 pt-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider",
+							children: "Daily Reward Statistics (Last 7 Days)"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "overflow-x-auto rounded-xl border border-[#1a2f5c] bg-[#060d1f]",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+								className: "w-full text-left text-[11px]",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", {
+									className: "border-b border-[#18294f] text-[#94a3b8] uppercase",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "px-3 py-2 font-bold",
+											children: "Date"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "px-3 py-2 font-bold",
+											children: "Completed"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "px-3 py-2 font-bold",
+											children: "Coins"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "px-3 py-2 font-bold",
+											children: "Failed"
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+											className: "px-3 py-2 font-bold",
+											children: "No-Fill"
+										})
+									] })
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
+									className: "divide-y divide-[#18294f] tabular-nums",
+									children: report.tracked.dailyStats.map((day) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "px-3 py-2 font-mono text-white",
+											children: day.dayKey
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "px-3 py-2 text-emerald-300 font-bold",
+											children: day.rewardedCompletions
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+											className: "px-3 py-2 text-[#f5b727] font-bold",
+											children: ["+", day.coinsDistributed]
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "px-3 py-2 text-rose-300",
+											children: day.failed
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+											className: "px-3 py-2 text-orange-300",
+											children: day.noFill
+										})
+									] }, day.dayKey))
+								})]
+							})
+						})]
+					}) : null,
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "space-y-1.5 pt-1",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] font-bold text-[#94a3b8] uppercase tracking-wider",
+								children: "Recent Verified Reward Transactions"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+								type: "text",
+								value: rewardFilterUid,
+								onChange: (e) => setRewardFilterUid(e.target.value),
+								placeholder: "Filter by User ID or TX ID...",
+								className: "h-7 px-2.5 rounded-lg border border-[#1d315c] bg-[#060d1f] text-[11px] text-white placeholder:text-slate-500 outline-none focus:border-[#38bdf8] w-52"
+							})]
+						}), (() => {
+							const q = rewardFilterUid.trim().toLowerCase();
+							const rows = (report?.tracked?.recentRewards || []).filter((r) => q ? r.userId.toLowerCase().includes(q) || r.txId.toLowerCase().includes(q) || (r.placement || "").toLowerCase().includes(q) : true);
+							if (rows.length === 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "rounded-xl border border-[#1a2f5c] bg-[#060d1f] px-3 py-2.5 text-[11px] text-slate-400",
+								children: q ? "No matching verified reward transactions found." : "No verified reward transactions recorded yet."
+							});
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "max-h-56 overflow-y-auto overflow-x-auto rounded-xl border border-[#1a2f5c] bg-[#060d1f]",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("table", {
+									className: "w-full text-left text-[11px]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("thead", {
+										className: "border-b border-[#18294f] text-[#94a3b8] uppercase sticky top-0 bg-[#060d1f]",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "px-3 py-2 font-bold",
+												children: "TX ID"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "px-3 py-2 font-bold",
+												children: "User"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "px-3 py-2 font-bold",
+												children: "Coins"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "px-3 py-2 font-bold",
+												children: "Status"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("th", {
+												className: "px-3 py-2 font-bold",
+												children: "Date & Time"
+											})
+										] })
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("tbody", {
+										className: "divide-y divide-[#18294f]",
+										children: rows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("tr", { children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "px-3 py-2 font-mono text-sky-300 truncate max-w-[140px]",
+												title: row.txId,
+												children: row.txId
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "px-3 py-2 font-mono text-slate-200 truncate max-w-[120px]",
+												title: row.userId,
+												children: row.userId || "—"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("td", {
+												className: "px-3 py-2 font-extrabold text-[#f5b727] tabular-nums",
+												children: ["+", row.coins]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "px-3 py-2 font-extrabold text-emerald-400",
+												children: row.status || "SUCCESS"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("td", {
+												className: "px-3 py-2 font-mono text-slate-400 text-[10px] whitespace-nowrap",
+												children: row.atMs > 0 ? new Date(row.atMs).toLocaleString("en-IN") : "—"
+											})
+										] }, row.txId))
+									})]
+								})
+							});
+						})()]
+					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "space-y-1.5 pt-1",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
@@ -61984,47 +62304,50 @@ function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 							children: "Ad Loading, No-Fill & Failure Error Logs"
 						}), report?.tracked?.recentErrors && report.tracked.recentErrors.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "max-h-56 overflow-y-auto divide-y divide-[#18294f] rounded-xl border border-[#1a2f5c] bg-[#060d1f]",
-							children: report.tracked.recentErrors.slice(0, 25).map((err, idx) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "min-w-0 flex-1 space-y-0.5",
+							children: report.tracked.recentErrors.slice(0, 25).map((err, idx) => {
+								const ts = Number(err.atMs || err.createdAtMs || 0);
+								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-1.5 flex-wrap",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "font-extrabold uppercase text-sky-300",
-												children: err.format.replace(/_/g, " ")
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-slate-500",
-												children: "·"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-amber-300 font-semibold uppercase",
-												children: err.placement.replace(/_/g, " ")
-											}),
-											err.isNoFill ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-extrabold uppercase text-[9.5px]",
-												children: "No-Fill"
-											}) : null,
-											err.errorCode ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												className: "font-mono text-rose-300 font-bold",
-												children: [
-													"[",
-													err.errorCode,
-													"]"
-												]
-											}) : null
-										]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-										className: "text-slate-300 break-words",
-										children: err.errorMessage || "Ad failed to load"
+										className: "min-w-0 flex-1 space-y-0.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex items-center gap-1.5 flex-wrap",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "font-extrabold uppercase text-sky-300",
+													children: (err.format || "rewarded").replace(/_/g, " ")
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-slate-500",
+													children: "·"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-amber-300 font-semibold uppercase",
+													children: (err.placement || "unknown").replace(/_/g, " ")
+												}),
+												err.isNoFill ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-300 font-extrabold uppercase text-[9.5px]",
+													children: "No-Fill"
+												}) : null,
+												err.errorCode !== void 0 && err.errorCode !== "" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: "font-mono text-rose-300 font-bold",
+													children: [
+														"[",
+														err.errorCode,
+														"]"
+													]
+												}) : null
+											]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: "text-slate-300 break-words",
+											children: err.errorMessage || "Ad failed to load"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "text-[10px] font-mono text-slate-400 shrink-0",
+										children: ts > 0 ? new Date(ts).toLocaleString("en-IN") : ""
 									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									className: "text-[10px] font-mono text-slate-400 shrink-0",
-									children: err.atMs > 0 ? new Date(err.atMs).toLocaleString("en-IN") : ""
-								})]
-							}, `${err.atMs}_${err.format}_${idx}`))
+								}, `${ts}_${err.format}_${idx}`);
+							})
 						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 							className: "rounded-xl border border-[#1a2f5c] bg-[#060d1f] px-3 py-2.5 text-[11px] text-slate-400",
 							children: "No recent AdMob load failures or no-fill events recorded."
@@ -64306,6 +64629,11 @@ function parseVersionParts(raw) {
 		return Number.isFinite(n) ? n : 0;
 	});
 }
+var OFFICIAL_APK_DOWNLOAD_PAGE_URL = "https://ag-battle.vercel.app/ag-battle-apk-download";
+function isValidSemverVersion(raw) {
+	const clean = (raw || "").trim().replace(/^v/i, "").split(/[-+]/)[0] || "";
+	return /^\d+(\.\d+){1,3}$/.test(clean);
+}
 function compareSemverVersions(a, b) {
 	const pa = parseVersionParts(a);
 	const pb = parseVersionParts(b);
@@ -64398,6 +64726,12 @@ function formatApkReleaseDateTime(isoOrRaw) {
 }
 function sortApkReleasesChronological(items) {
 	return [...items].sort((a, b) => {
+		const hasSemA = isValidSemverVersion(a.versionName);
+		const hasSemB = isValidSemverVersion(b.versionName);
+		if (hasSemA && hasSemB) {
+			const semDiff = compareSemverVersions(b.versionName, a.versionName);
+			if (semDiff !== 0) return semDiff;
+		}
 		const codeA = normalizeApkVersionCode(a.versionCode, 0);
 		const codeB = normalizeApkVersionCode(b.versionCode, 0);
 		if (codeA !== codeB) return codeB - codeA;
@@ -71076,21 +71410,28 @@ function mergeRemoteApkRelease(apiData, pubSet, firestoreReleases = []) {
 	const archive = buildMergedReleaseArchive(firestoreReleases, Array.isArray(apiData?.releases) ? apiData.releases : [], Array.isArray(apiData?.previousReleases) ? apiData.previousReleases : [], apiData, false);
 	const archiveTop = archive[0];
 	const fsUrl = isValidApkDownloadTarget(fs.apkDownloadUrl) ? fs.apkDownloadUrl.trim() : "";
-	const apiUrl = isValidApkDownloadTarget(apiData?.downloadUrl) ? apiData.downloadUrl.trim() : "";
+	const rawApiDownloadUrl = apiData?.downloadUrl || apiData?.download_url || "";
+	const apiUrl = isValidApkDownloadTarget(rawApiDownloadUrl) ? rawApiDownloadUrl.trim() : "";
 	const fsCode = Math.max(0, Math.floor(Number(fs.latestVersionCode ?? 0) || 0));
 	const apiCode = Math.max(0, Math.floor(Number(apiData?.versionCode ?? 0) || 0));
 	const topCode = archiveTop ? archiveTop.versionCode : 0;
-	const apiVersionName = (apiData?.versionName || apiData?.version || "").trim();
-	const fsVersionName = (fs.appVersion || "2.4.0").trim();
-	const preferArchiveTop = Boolean(archiveTop) && (topCode > Math.max(fsCode, apiCode) || !fsUrl && !apiUrl || topCode >= fsCode && topCode >= apiCode);
-	const useApiRelease = !preferArchiveTop && Boolean(apiUrl) && (!fsUrl || apiCode > fsCode || apiCode === fsCode && apiData?.source === "github_release");
+	const apiVersionName = (apiData?.latest_version || apiData?.versionName || apiData?.version || "").trim();
+	const hasExplicitFsVersion = Boolean((fs.appVersion || "").trim());
+	const fsVersionName = (fs.appVersion || "").trim();
+	const topVersionName = (archiveTop?.versionName || "").trim();
+	const apiVsFsSemver = isValidSemverVersion(apiVersionName) && isValidSemverVersion(fsVersionName) ? compareSemverVersions(apiVersionName, fsVersionName) : isValidSemverVersion(apiVersionName) && !hasExplicitFsVersion ? 1 : 0;
+	const topVsBestSemver = archiveTop && isValidSemverVersion(topVersionName) ? Math.max(isValidSemverVersion(fsVersionName) ? compareSemverVersions(topVersionName, fsVersionName) : 1, isValidSemverVersion(apiVersionName) ? compareSemverVersions(topVersionName, apiVersionName) : 1) : 0;
+	const topBeatsBothBySemver = Boolean(archiveTop) && isValidSemverVersion(topVersionName) && (!isValidSemverVersion(fsVersionName) || compareSemverVersions(topVersionName, fsVersionName) >= 0) && (!isValidSemverVersion(apiVersionName) || compareSemverVersions(topVersionName, apiVersionName) >= 0);
+	const preferArchiveTop = Boolean(archiveTop) && (topBeatsBothBySemver || topVsBestSemver > 0 || topCode > Math.max(fsCode, apiCode) || !fsUrl && !apiUrl);
+	const useApiRelease = !preferArchiveTop && Boolean(apiUrl) && (!fsUrl || apiVsFsSemver > 0 || apiVsFsSemver === 0 && (apiCode > fsCode || apiCode === fsCode && apiData?.source === "github_release"));
 	const downloadUrl = preferArchiveTop ? archiveTop.downloadUrl : useApiRelease ? apiUrl : fsUrl || apiUrl;
 	const versionCode = Math.max(1, preferArchiveTop ? archiveTop.versionCode || fsCode || apiCode || 240 : useApiRelease ? apiCode || fsCode || 240 : fsCode || apiCode || 240);
-	const versionName = (preferArchiveTop ? archiveTop.versionName || fsVersionName || apiVersionName : useApiRelease ? apiVersionName || fsVersionName : fsVersionName || apiVersionName) || "2.4.0";
+	const versionName = (preferArchiveTop ? archiveTop.versionName || apiVersionName || fsVersionName : useApiRelease ? apiVersionName || fsVersionName : fsVersionName || apiVersionName) || "2.4.0";
 	const minSupportedVersionCode = Math.max(1, Math.floor(Number(fs.minSupportedVersionCode ?? apiData?.minSupportedVersionCode ?? 200) || 200));
-	const minSupportedVersion = (fs.minSupportedVersion || apiData?.minSupportedVersion || "2.0.0").trim() || "2.0.0";
+	const minSupportedVersion = (apiData?.minimum_supported_version || fs.minSupportedVersion || apiData?.minSupportedVersion || "2.0.0").trim() || "2.0.0";
 	const updateAvailable = fs.updateAvailable !== void 0 ? fs.updateAvailable !== false : apiData?.updateAvailable !== false;
-	const forceUpdate = Boolean(fs.forceUpdate ?? archiveTop?.isForceUpdate ?? apiData?.forceUpdate ?? false);
+	const apiMandatory = apiData?.mandatory_update;
+	const forceUpdate = Boolean(fs.forceUpdate ?? archiveTop?.isForceUpdate ?? apiMandatory ?? apiData?.forceUpdate ?? false);
 	const whatsNew = ((preferArchiveTop ? archiveTop.whatsNew : "") || fs.releaseNotes || apiData?.whatsNew || apiData?.notes || fs.updateNoticeText || "").trim();
 	const releaseDateRaw = (preferArchiveTop ? archiveTop.releaseDateIso : "") || (fs.releaseDate || apiData?.releaseDate || "").trim();
 	const releaseDateTime = (preferArchiveTop && archiveTop.releasedAtMs ? formatApkReleaseDateTime(archiveTop.releasedAtMs) : "") || formatApkReleaseDateTime(releaseDateRaw);
@@ -71108,12 +71449,13 @@ function mergeRemoteApkRelease(apiData, pubSet, firestoreReleases = []) {
 		minSupportedVersion,
 		minSupportedVersionCode,
 		downloadUrl,
-		fileName: (preferArchiveTop ? archiveTop.fileName : apiData?.fileName || "AG-BATTLE.apk").trim(),
+		officialDownloadPageUrl: OFFICIAL_APK_DOWNLOAD_PAGE_URL,
+		fileName: (preferArchiveTop ? archiveTop.fileName : apiData?.fileName || `AG-BATTLE-v${versionName}.apk`).trim(),
 		sizeBytes: Math.max(0, Number((preferArchiveTop ? archiveTop.sizeBytes : apiData?.sizeBytes) || fs.apkFileSizeBytes || 0)),
 		releaseDate: releaseDateRaw,
 		releaseDateTime,
-		updateTitle: (fs.updateTitle || apiData?.updateTitle || DEFAULT_PUBLIC_SETTINGS.updateTitle || "NEW UPDATE AVAILABLE!").trim(),
-		updateDescription: (fs.updateDescription || apiData?.updateDescription || DEFAULT_PUBLIC_SETTINGS.updateDescription || "Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience.").trim(),
+		updateTitle: (fs.updateTitle || apiData?.updateTitle || "NEW VERSION AVAILABLE!").trim(),
+		updateDescription: (fs.updateDescription || apiData?.updateDescription || "A new version of AG BATTLE is now available.").trim(),
 		whatsNew,
 		githubRepo: (fs.apkGithubRepo || apiData?.githubRepo || "").trim(),
 		allReleases: archive,
@@ -71121,27 +71463,26 @@ function mergeRemoteApkRelease(apiData, pubSet, firestoreReleases = []) {
 	};
 }
 function evaluateApkUpdateStatus(installed, release) {
-	if (!release.configured || !isValidApkDownloadTarget(release.downloadUrl)) return {
-		mode: "up_to_date",
-		reason: "no_download_url",
-		installed,
-		release
-	};
 	if (release.updateAvailable === false) return {
 		mode: "up_to_date",
 		reason: "update_paused",
 		installed,
 		release
 	};
+	const hasDownloadTarget = isValidApkDownloadTarget(release.downloadUrl) || isValidHttpsUrl(release.officialDownloadPageUrl);
+	if (!release.configured && !hasDownloadTarget) return {
+		mode: "up_to_date",
+		reason: "no_download_url",
+		installed,
+		release
+	};
 	const installedCode = Math.max(0, Math.floor(Number(installed.versionCode) || 0));
-	const latestCode = Math.max(1, Math.floor(Number(release.versionCode) || 0));
-	const minCode = Math.max(1, Math.floor(Number(release.minSupportedVersionCode) || 0));
-	const isBelowMinByCode = installedCode > 0 && installedCode < minCode;
-	const isBelowMinBySemver = installedCode <= minCode && compareSemverVersions(installed.versionName, release.minSupportedVersion) < 0;
-	const isBelowMin = isBelowMinByCode || isBelowMinBySemver;
-	const isBelowLatestByCode = installedCode > 0 && installedCode < latestCode;
-	const isBelowLatestBySemver = installedCode <= latestCode && compareSemverVersions(installed.versionName, release.versionName) < 0;
-	const isBelowLatest = isBelowLatestByCode || isBelowLatestBySemver;
+	const latestCode = Math.max(0, Math.floor(Number(release.versionCode) || 0));
+	const minCode = Math.max(0, Math.floor(Number(release.minSupportedVersionCode) || 0));
+	const semverVsMin = isValidSemverVersion(installed.versionName) && isValidSemverVersion(release.minSupportedVersion) ? compareSemverVersions(installed.versionName, release.minSupportedVersion) : 0;
+	const semverVsLatest = isValidSemverVersion(installed.versionName) && isValidSemverVersion(release.versionName) ? compareSemverVersions(installed.versionName, release.versionName) : 0;
+	const isBelowMin = semverVsMin < 0 || semverVsMin === 0 && minCode > 0 && installedCode > 0 && installedCode < minCode;
+	const isBelowLatest = semverVsLatest < 0 || semverVsLatest === 0 && latestCode > 0 && installedCode > 0 && installedCode < latestCode;
 	if (isBelowMin) return {
 		mode: "force_update",
 		reason: "below_min_supported",
@@ -71175,13 +71516,65 @@ async function getInstalledAndroidAppInfo() {
 		return null;
 	}
 }
+var LAST_VERIFIED_VERSION_KEY = "ag_battle_last_verified_release_v1";
+function saveLastVerifiedRelease(info) {
+	try {
+		if (typeof window === "undefined" || !window.localStorage) return;
+		window.localStorage.setItem(LAST_VERIFIED_VERSION_KEY, JSON.stringify({
+			savedAtMs: Date.now(),
+			versionName: info.versionName,
+			versionCode: info.versionCode,
+			minSupportedVersion: info.minSupportedVersion,
+			minSupportedVersionCode: info.minSupportedVersionCode,
+			forceUpdate: info.forceUpdate,
+			updateAvailable: info.updateAvailable,
+			downloadUrl: info.downloadUrl,
+			officialDownloadPageUrl: info.officialDownloadPageUrl || "https://ag-battle.vercel.app/ag-battle-apk-download",
+			fileName: info.fileName,
+			releaseDate: info.releaseDate,
+			whatsNew: info.whatsNew,
+			configured: info.configured
+		}));
+	} catch {}
+}
+function readLastVerifiedRelease() {
+	try {
+		if (typeof window === "undefined" || !window.localStorage) return null;
+		const raw = window.localStorage.getItem(LAST_VERIFIED_VERSION_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw);
+		return parsed && typeof parsed === "object" ? parsed : null;
+	} catch {
+		return null;
+	}
+}
 async function fetchRemoteApkReleaseInfo(pubSet, bypassCache = false, firestoreReleases = []) {
 	let apiData = null;
 	let apiReleases = [];
-	try {
+	const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+	if (!isOffline) try {
 		const endpoint = bypassCache ? "/api/app/apk-info?refresh=1" : "/api/app/apk-info";
-		const [infoResp, relResp] = await Promise.all([fetch(resolveApiUrl(endpoint), { cache: "no-store" }), fetch(resolveApiUrl(bypassCache ? "/api/app/releases?refresh=1" : "/api/app/releases"), { cache: "no-store" }).catch(() => null)]);
-		if (infoResp.ok) apiData = await safeParseJsonResponse(infoResp);
+		const versionEndpoint = bypassCache ? "/api/app/version?refresh=1" : "/api/app/version";
+		const [infoResp, relResp, verResp] = await Promise.all([
+			fetch(resolveApiUrl(endpoint), { cache: "no-store" }).catch(() => null),
+			fetch(resolveApiUrl(bypassCache ? "/api/app/releases?refresh=1" : "/api/app/releases"), { cache: "no-store" }).catch(() => null),
+			fetch(resolveApiUrl(versionEndpoint), { cache: "no-store" }).catch(() => null)
+		]);
+		if (infoResp && infoResp.ok) apiData = await safeParseJsonResponse(infoResp);
+		if (verResp && verResp.ok) {
+			const verData = await safeParseJsonResponse(verResp);
+			if (verData) {
+				const infoVer = (apiData?.versionName || apiData?.version || "").trim();
+				const verVer = (verData.latest_version || verData.versionName || verData.version || "").trim();
+				apiData = isValidSemverVersion(verVer) && (!isValidSemverVersion(infoVer) || compareSemverVersions(verVer, infoVer) > 0) ? {
+					...apiData || {},
+					...verData
+				} : {
+					...verData,
+					...apiData || {}
+				};
+			}
+		}
 		if (relResp && relResp.ok) {
 			const parsedRel = await safeParseJsonResponse(relResp);
 			if (Array.isArray(parsedRel?.releases)) apiReleases = parsedRel.releases;
@@ -71189,35 +71582,24 @@ async function fetchRemoteApkReleaseInfo(pubSet, bypassCache = false, firestoreR
 	} catch {
 		apiData = null;
 	}
-	return mergeRemoteApkRelease(apiData ? {
+	if (!apiData) apiData = readLastVerifiedRelease();
+	const merged = mergeRemoteApkRelease(apiData ? {
 		...apiData,
 		releases: apiReleases.length > 0 ? apiReleases : apiData.releases
 	} : { releases: apiReleases }, pubSet, firestoreReleases);
+	if (!isOffline && merged.configured) saveLastVerifiedRelease(merged);
+	return merged;
 }
 async function checkForApkUpdate(pubSet, bypassCache = false) {
-	const installed = await getInstalledAndroidAppInfo();
-	if (!installed) return null;
-	return evaluateApkUpdateStatus(installed, await fetchRemoteApkReleaseInfo(pubSet, bypassCache));
-}
-async function startApkDownloadAndInstall(options) {
-	if (!isCapacitorNative() || !Capacitor.isPluginAvailable("AGAppUpdate")) throw new Error("Native Android app updater is available only inside the AG BATTLE APK.");
-	const absoluteUrl = options.url.startsWith("/") ? resolveApiUrl(options.url) : options.url;
-	return AGAppUpdate.downloadAndInstallApk({
-		...options,
-		url: absoluteUrl
-	});
-}
-async function subscribeApkDownloadProgress(listener) {
-	if (!isCapacitorNative() || !Capacitor.isPluginAvailable("AGAppUpdate")) return null;
-	return AGAppUpdate.addListener("apkDownloadProgress", listener);
-}
-async function openUnknownSourcesSettings() {
-	if (!isCapacitorNative() || !Capacitor.isPluginAvailable("AGAppUpdate")) return false;
 	try {
-		const res = await AGAppUpdate.openInstallPermissionSettings();
-		return Boolean(res?.opened);
+		const installed = await getInstalledAndroidAppInfo();
+		if (!installed) return null;
+		const isOffline = typeof navigator !== "undefined" && navigator.onLine === false;
+		const release = await fetchRemoteApkReleaseInfo(pubSet, bypassCache);
+		if (isOffline && !release.configured) return null;
+		return evaluateApkUpdateStatus(installed, release);
 	} catch {
-		return false;
+		return null;
 	}
 }
 async function openFallbackBrowserDownload(url) {
@@ -119851,4 +120233,4 @@ var ErrorBoundary = class extends import_react.Component {
 		return this.props.children;
 	}
 };
-export { uploadNativeAndroidRecordingChunked as $, signInWithRedirect as $i, AGAdMob as $n, RefreshCw as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, ChartColumn as Ai, initFcmForegroundIfConfigured as An, handleFirestoreError as Ar, enqueuePendingAdMobReward as At, isCameraHardwareSupported as B, onSnapshot as Bi, openAppNotificationSettings as Bn, Upload as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, CloudUpload as Ci, fetchUserNotificationStates as Cn, OperationType as Cr, claimWatchAdReward as Ct, uploadManualScreenRecording as D, CircleAlert as Di, hasDeliveredNotification as Dn, discordProvider as Dr, confirmForcedPasswordResetViaEmail as Dt, recoverPendingScreenRecordings as E, CircleCheck as Ei, getNotificationPermissionAsync as En, db as Er, clearPendingAdMobReward as Et, openUnknownSourcesSettings as F, ArrowLeft as Fi, markAllInboxNotificationsRead as Fn, Video as Fr, formatAuthError as Ft, openCameraLocalStream as G, doc as Gi, scheduleBackgroundTestPush as Gn, Star as Gr, performSpinAndWin as Gt, isDisplayCapturePolicyBlockedError as H, query as Hi, resolvePushDestination as Hn, TriangleAlert as Hr, parseQuickTopupPresets as Ht, startApkDownloadAndInstall as I, createLucideIcon as Ii, markInboxNotificationRead as In, VideoOff as Ir, getTodayKey as It, requestCameraPermissionOnly as J, OAuthProvider as Ji, AG_PROMO_BANNER as Jn, Shield as Jr, recordBlockedLoginAttempt as Jt, openScreenShareStream as K, FacebookAuthProvider as Ki, syncRawPushSubscription as Kn, Sparkles as Kr, readCachedProfileLocally as Kt, subscribeApkDownloadProgress as L, getDoc as Li, markNotificationBaselineInitialized as Ln, Users as Lr, isAdminEmail as Lt, checkForApkUpdate as M, Bell as Mi, isPushSupported as Mn, Zap as Mr, expireUserCoinsIfDue as Mt, mergeRemoteApkRelease as N, BadgeCheck as Ni, loadReadNotificationIds as Nn, X as Nr, extractInstagramHandle as Nt, upsertRecordingMetadata as O, Check as Oi, hasDismissedPushPrompt as On, facebookProvider as Or, createLoginEventId as Ot, openFallbackBrowserDownload as P, ArrowUpRight as Pi, loadStoredActivityAlerts as Pn, Wallet as Pr, fetchTournamentCredentials as Pt, stopNativeAndroidScreenRecording as Q, signInWithPopup as Qi, require_jsx_runtime as Qn, Search as Qr, registerPlayerWithEmail as Qt, CameraPublisherClient as R, getDocFromServer as Ri, markNotificationDelivered as Rn, User as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, Coins as Si, fetchInboxNotificationsPage as Sn, DEFAULT_LOGO_URL as Sr, claimReferralBonus as St, createScreenRecordingId as T, CircleQuestionMark as Ti, getNotificationPermission as Tn, auth as Tr, clearCachedProfileLocally as Tt, isEmbeddedIframe as U, where as Ui, saveReadNotificationIds as Un, Trash2 as Ur, parseSpinSlices as Ut, isDisplayCapturePolicyAllowed as V, orderBy$1 as Vi, requestPushPermission as Vn, Trophy as Vr, parseHiddenModes as Vt, isScreenShareSupported as W, collection as Wi, saveStoredActivityAlerts as Wn, Ticket as Wr, parseWithdrawTierOptions as Wt, isNativeAndroidScreenCaptureAvailable as X, onAuthStateChanged as Xi, getDefaultMatchBannerImage as Xn, ShieldAlert as Xr, recordLogoutEvent as Xt, addNativeScreenStopListener as Y, getRedirectResult as Yi, MODE_CARD_CONFIG as Yn, ShieldCheck as Yr, recordLoginSuccess as Yt, startNativeAndroidScreenRecording as Z, signInWithCredential as Zi, getDefaultModeImage as Zn, Send as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, Eye as _i, clearInboxHistory as _n, readPendingCapacitorAuth as _r, changePlayerPassword as _t, BrandHeader as a, __exportAll as aa, Megaphone as ai, updateCameraSessionState as an, recordSmartAdUserActivity as ar, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as at, subscribeSupportPresence as b, Download as bi, ensureDevicePushSubscribed as bn, WebPlugin as br, claimJoinMatchTask as bt, SUPPORT_WELCOME_HEADING as c, Lock as ci, updateOnlinePresence as cn, showAppOpenIfEligible as cr, DEFAULT_PUBLIC_SETTINGS as ct, getSupportCategoryLabel as d, Headphones as di, formatRelativeTimeAgo as dn, watchJoinAdMobRewardedAd as dr, DEFAULT_TELEGRAM_URL as dt, signOut as ea, Plus as ei, restoreExistingSession as en, ensureAdMobReady as er, TOURNAMENT_MODES as et, getSupportPriorityMeta as f, Globe as fi, modeToBannerId as fn, watchVerifiedAdMobRewardedAd as fr, DEFAULT_TERMS_CONDITIONS as ft, normalizeTicketStatus as g, FilePlay as gi, formatApkSizeLabel as gn, openCapacitorAuthBridge as gr, cacheProfileLocally as gt, markSupportNotificationRead as h, FileText as hi, formatApkReleaseDateTime as hn, isCapacitorNative as hr, applyReferralCode as ht, GoogleSignInButton as i, __esmMin as ia, MessageCircle as ii, subscribePublishedApkReleases as in, openAdMobPrivacyOptions as ir, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as it, UpiMethodPhoto as j, Camera as ji, isNotificationRelevantToUser as jn, isOwnerEmail as jr, ensureUserProfile as jt, AgCoinIcon as k, CheckCheck as ki, hasInitializedNotificationBaseline as kn, googleProvider as kr, deleteMyPlayerAccount as kt, SUPPORT_WELCOME_SUBTEXT as l, KeyRound as li, validatePromoCode as ln, showInterstitialIfEligible as lr, DEFAULT_SUPPORT_EMAIL as lt, getTicketDisplayNumber as m, Film as mi, formatApkReleaseDate as mn, initCapacitorNativeBridge as mr, DEFAULT_WHATSAPP_CHANNEL_URL as mt, AdminApp as n, require_client as na, Paperclip as ni, submitUtrPayment as nn, isPrivacyOptionsAvailable as nr, DEFAULT_CONTACT_TEXT as nt, SupportChatThread as o, __toCommonJS as oa, Mail as oi, updateFullUserProfile as on, resolveAdMobUnitId as or, DEFAULT_PAYMENT_SETTINGS as ot, getSupportStatusMeta as p, Gamepad2 as pi, readCompressedImage as pn, clearPendingCapacitorAuth as pr, DEFAULT_TOURNAMENT_RULES as pt, queryCameraPermissionState as q, GoogleAuthProvider as qi, unsubscribeDevicePush as qn, Smartphone as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, require_react as ra, Monitor as ri, submitWithdrawalRequest as rn, notifyNaturalScreenTransition as rr, DEFAULT_FAQ_TEXT as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __toESM as sa, LogOut as si, updateImportanceNotice as sn, setSmartAutoAdAppActive as sr, DEFAULT_PRIVACY_POLICY as st, ErrorBoundary as t, __vitePreload as ta, Play as ti, sendResetPassword as tn, formatFriendlyAdError as tr, DEFAULT_ABOUT_TEXT as tt, createSupportTicketWithChat as u, History as ui, formatFirestoreTime as un, tickSmartAutoAdTimer as ur, DEFAULT_TELEGRAM_HANDLE as ut, subscribeSupportFaqs as v, EyeOff as vi, deleteInboxNotification as vn, resolveApiUrl as vr, claimDailyCheckInReward as vt, ScreenRecorderController as w, Clock as wi, getDefaultPushDestinationUrl as wn, app as wr, claimWatchAdsBonusTask as wt, uploadSupportAttachmentFile as x, Copy as xi, extractTicketIdFromPushInput as xn, ADMIN_EMAIL as xr, claimPlayGameTask as xt, subscribeSupportNotifications as y, ExternalLink as yi, deliverLocalOsNotification as yn, syncCapacitorFcmToken as yr, claimDailyLoginReward as yt, isAndroidDevice as z, limit as zi, markPushPromptDismissed as zn, UserPlus as zr, loginPlayerWithEmail as zt };
+export { DEFAULT_CONTACT_TEXT as $, onAuthStateChanged as $i, checkRewardedAdReady as $n, ShieldAlert as $r, submitUtrPayment as $t, RedeemCodePhoto as A, CircleAlert as Ai, isPushSupported as An, discordProvider as Ar, extractInstagramHandle as At, isEmbeddedIframe as B, getDoc as Bi, resolvePushDestination as Bn, Users as Br, parseSpinSlices as Bt, loadMyAdminGrant as C, Download as Ci, getNotificationPermission as Cn, WebPlugin as Cr, clearPendingAdMobReward as Ct, uploadManualScreenRecording as D, Clock as Di, hasInitializedNotificationBaseline as Dn, app as Dr, enqueuePendingAdMobReward as Dt, recoverPendingScreenRecordings as E, CloudUpload as Ei, hasDismissedPushPrompt as En, OperationType as Er, deleteMyPlayerAccount as Et, CameraPublisherClient as F, Bell as Fi, markNotificationBaselineInitialized as Fn, Zap as Fr, joinTournamentSlot as Ft, requestCameraPermissionOnly as G, query as Gi, unsubscribeDevicePush as Gn, TriangleAlert as Gr, recordBlockedLoginAttempt as Gt, openCameraLocalStream as H, limit as Hi, saveStoredActivityAlerts as Hn, UserPlus as Hr, performSpinAndWin as Ht, isAndroidDevice as I, BadgeCheck as Ii, markNotificationDelivered as In, X as Ir, loginPlayerWithEmail as It, startNativeAndroidScreenRecording as J, doc as Ji, getDefaultMatchBannerImage as Jn, Star as Jr, recordUserActivity as Jt, addNativeScreenStopListener as K, where as Ki, AG_PROMO_BANNER as Kn, Trash2 as Kr, recordLoginSuccess as Kt, isCameraHardwareSupported as L, ArrowUpRight as Li, markPushPromptDismissed as Ln, Wallet as Lr, normalizeInstagramUrl as Lt, checkForApkUpdate as M, CheckCheck as Mi, loadStoredActivityAlerts as Mn, googleProvider as Mr, formatAuthError as Mt, mergeRemoteApkRelease as N, ChartColumn as Ni, markAllInboxNotificationsRead as Nn, handleFirestoreError as Nr, getTodayKey as Nt, upsertRecordingMetadata as O, CircleQuestionMark as Oi, initFcmForegroundIfConfigured as On, auth as Or, ensureUserProfile as Ot, openFallbackBrowserDownload as P, Camera as Pi, markInboxNotificationRead as Pn, isOwnerEmail as Pr, isAdminEmail as Pt, DEFAULT_ABOUT_TEXT as Q, getRedirectResult as Qi, RewardVerificationDeferredError as Qn, ShieldCheck as Qr, sendResetPassword as Qt, isDisplayCapturePolicyAllowed as R, ArrowLeft as Ri, openAppNotificationSettings as Rn, Video as Rr, parseHiddenModes as Rt, validateSupportAttachmentFile as S, ExternalLink as Si, getDefaultPushDestinationUrl as Sn, App as Sr, clearCachedProfileLocally as St, createScreenRecordingId as T, Coins as Ti, hasDeliveredNotification as Tn, DEFAULT_LOGO_URL as Tr, createLoginEventId as Tt, openScreenShareStream as U, onSnapshot as Ui, scheduleBackgroundTestPush as Un, Upload as Ur, readCachedProfileLocally as Ut, isScreenShareSupported as V, getDocFromServer as Vi, saveReadNotificationIds as Vn, User as Vr, parseWithdrawTierOptions as Vt, queryCameraPermissionState as W, orderBy$1 as Wi, syncRawPushSubscription as Wn, Trophy as Wr, reconcilePendingAdMobRewards as Wt, uploadNativeAndroidRecordingChunked as X, GoogleAuthProvider as Xi, require_jsx_runtime as Xn, Smartphone as Xr, resolvePublicSettings as Xt, stopNativeAndroidScreenRecording as Y, FacebookAuthProvider as Yi, getDefaultModeImage as Yn, Sparkles as Yr, registerPlayerWithEmail as Yt, TOURNAMENT_MODES as Z, OAuthProvider as Zi, AGAdMob as Zn, Shield as Zr, restoreExistingSession as Zt, sendSupportChatMessage as _, Film as _i, deliverLocalOsNotification as _n, isCapacitorNative as _r, claimJoinMatchTask as _t, BrandHeader as a, require_client as aa, Paperclip as ai, updateOnlinePresence as an, preloadRewardedAd as ar, DEFAULT_PUBLIC_SETTINGS as at, subscribeSupportPresence as b, Eye as bi, fetchInboxNotificationsPage as bn, resolveApiUrl as br, claimWatchAdReward as bt, SUPPORT_WELCOME_HEADING as c, __exportAll as ca, Megaphone as ci, formatRelativeTimeAgo as cn, retryPendingAdMobVerifications as cr, DEFAULT_TELEGRAM_URL as ct, getSupportCategoryLabel as d, Lock as di, OFFICIAL_APK_DOWNLOAD_PAGE_URL as dn, showInterstitialIfEligible as dr, DEFAULT_WHATSAPP_CHANNEL_URL as dt, signInWithCredential as ea, Send as ei, submitWithdrawalRequest as en, ensureAdMobReady as er, DEFAULT_FAQ_TEXT as et, getSupportPriorityMeta as f, KeyRound as fi, formatApkReleaseDate as fn, tickSmartAutoAdTimer as fr, applyReferralCode as ft, normalizeTicketStatus as g, Gamepad2 as gi, deleteInboxNotification as gn, initCapacitorNativeBridge as gr, claimDailyLoginReward as gt, markSupportNotificationRead as h, Globe as hi, clearInboxHistory as hn, clearPendingCapacitorAuth as hr, claimDailyCheckInReward as ht, GoogleSignInButton as i, __vitePreload as ia, Play as ii, updateImportanceNotice as in, openAdMobPrivacyOptions as ir, DEFAULT_PRIVACY_POLICY as it, UpiMethodPhoto as j, Check as ji, loadReadNotificationIds as jn, facebookProvider as jr, fetchTournamentCredentials as jt, AgCoinIcon as k, CircleCheck as ki, isNotificationRelevantToUser as kn, db as kr, expireUserCoinsIfDue as kt, SUPPORT_WELCOME_SUBTEXT as l, __toCommonJS as la, Mail as li, modeToBannerId as ln, setSmartAutoAdAppActive as lr, DEFAULT_TERMS_CONDITIONS as lt, getTicketDisplayNumber as m, Headphones as mi, formatApkSizeLabel as mn, watchVerifiedAdMobRewardedAd as mr, changePlayerPassword as mt, AdminApp as n, signInWithRedirect as na, RefreshCw as ni, updateCameraSessionState as nn, isPrivacyOptionsAvailable as nr, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as nt, SupportChatThread as o, require_react as oa, Monitor as oi, validatePromoCode as on, recordSmartAdUserActivity as or, DEFAULT_SUPPORT_EMAIL as ot, getSupportStatusMeta as p, History as pi, formatApkReleaseDateTime as pn, watchJoinAdMobRewardedAd as pr, cacheProfileLocally as pt, isNativeAndroidScreenCaptureAvailable as q, collection as qi, MODE_CARD_CONFIG as qn, Ticket as qr, recordLogoutEvent as qt, ToastBar as r, signOut as ra, Plus as ri, updateFullUserProfile as rn, notifyNaturalScreenTransition as rr, DEFAULT_PAYMENT_SETTINGS as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __esmMin as sa, MessageCircle as si, formatFirestoreTime as sn, resolveAdMobUnitId as sr, DEFAULT_TELEGRAM_HANDLE as st, ErrorBoundary as t, signInWithPopup as ta, Search as ti, subscribePublishedApkReleases as tn, formatFriendlyAdError as tr, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as tt, createSupportTicketWithChat as u, __toESM as ua, LogOut as ui, readCompressedImage as un, showAppOpenIfEligible as ur, DEFAULT_TOURNAMENT_RULES as ut, subscribeSupportFaqs as v, FileText as vi, ensureDevicePushSubscribed as vn, openCapacitorAuthBridge as vr, claimPlayGameTask as vt, ScreenRecorderController as w, Copy as wi, getNotificationPermissionAsync as wn, ADMIN_EMAIL as wr, confirmForcedPasswordResetViaEmail as wt, uploadSupportAttachmentFile as x, EyeOff as xi, fetchUserNotificationStates as xn, syncCapacitorFcmToken as xr, claimWatchAdsBonusTask as xt, subscribeSupportNotifications as y, FilePlay as yi, extractTicketIdFromPushInput as yn, readPendingCapacitorAuth as yr, claimReferralBonus as yt, isDisplayCapturePolicyBlockedError as z, createLucideIcon as zi, requestPushPermission as zn, VideoOff as zr, parseQuickTopupPresets as zt };

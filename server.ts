@@ -19,9 +19,11 @@ import { WebSocket, WebSocketServer } from 'ws';
 import type { UnifiedApkReleaseItem } from './src/utils/apkVersionUtils';
 import {
   buildVersionedApkFileName,
+  compareSemverVersions,
   mergePermanentApkReleases,
   normalizeApkVersionCode,
   normalizeUnifiedApkRelease,
+  OFFICIAL_APK_DOWNLOAD_PAGE_URL,
   sanitizeApkFileName as sanitizeApkFileNameShared,
 } from './src/utils/apkVersionUtils';
 import {
@@ -765,19 +767,26 @@ async function fetchGithubApkReleases(repo: string, bypassCache = false): Promis
 
     const releases: GithubApkReleaseInfo[] = [];
     for (const rel of rawList || []) {
-      if (!rel || rel.draft) continue;
+      if (!rel || rel.draft || rel.prerelease) continue;
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const apkAssets = assets.filter(
         (a) =>
           a &&
           typeof a.name === 'string' &&
           a.name.toLowerCase().endsWith('.apk') &&
+          (Number(a.size) || 0) > 0 &&
           typeof a.browser_download_url === 'string' &&
           a.browser_download_url.startsWith('https://')
       );
       if (apkAssets.length === 0) continue;
 
+      const tagName = String(rel.tag_name || '').trim();
+      const version = tagName.replace(/^v/i, '').split(/[-+]/)[0] || '2.4.0';
+      const exactNamedAsset = apkAssets.find(
+        (a) => (a.name || '').toLowerCase() === `ag-battle-v${version.toLowerCase()}.apk`
+      );
       const releaseAsset =
+        exactNamedAsset ||
         apkAssets.find((a) => /^ag-battle-v/i.test(a.name || '') && !/debug/i.test(a.name || '')) ||
         apkAssets.find((a) => /release/i.test(a.name || '') && !/unsigned/i.test(a.name || '')) ||
         apkAssets.find((a) => /^ag-battle\.apk$/i.test(a.name || '')) ||
@@ -786,8 +795,6 @@ async function fetchGithubApkReleases(repo: string, bypassCache = false): Promis
       const debugAsset = apkAssets.find((a) => /debug/i.test(a.name || ''));
       const checksumAsset = assets.find((a) => /sha256/i.test(a.name || ''));
 
-      const tagName = String(rel.tag_name || '').trim();
-      const version = tagName.replace(/^v/i, '').split('-')[0] || '2.4.0';
       const whatsNew = typeof rel.body === 'string' ? rel.body.trim().slice(0, 2000) : '';
       const versionCode = parseVersionCodeFromText(`${rel.name || ''}\n${whatsNew}`);
 
@@ -802,11 +809,19 @@ async function fetchGithubApkReleases(repo: string, bypassCache = false): Promis
         downloadUrl: String(releaseAsset.browser_download_url || ''),
         releaseApkUrl: String(releaseAsset.browser_download_url || ''),
         debugApkUrl: debugAsset ? String(debugAsset.browser_download_url || '') : '',
-        fileName: String(releaseAsset.name || 'ag-battle.apk'),
+        fileName: String(releaseAsset.name || `AG-BATTLE-v${version}.apk`),
         sizeBytes: Number(releaseAsset.size) || 0,
         checksumUrl: checksumAsset ? String(checksumAsset.browser_download_url || '') : '',
       });
     }
+
+    // Sort strictly by semantic version descending so an older patch never overrides a newer stable release
+    releases.sort((a, b) => {
+      const semDiff = compareSemverVersions(b.version, a.version);
+      if (semDiff !== 0) return semDiff;
+      if (b.versionCode !== a.versionCode) return b.versionCode - a.versionCode;
+      return (Date.parse(b.releaseDate) || 0) - (Date.parse(a.releaseDate) || 0);
+    });
 
     if (releases.length === 0) {
       try {
@@ -5329,23 +5344,52 @@ async function startServer(): Promise<void> {
   };
 
   app.get('/api/app/version', async (req: Request, res: Response) => {
-    const cfg = readStoredApkConfig();
-    const fsSettings = await fetchFirestorePublicApkSettings(false);
+    const bypass = req.query.refresh === '1' || req.query.force === '1';
+    const { allPublished, fsSettings, cfg } = await resolveAllUnifiedApkReleases({
+      bypassCache: bypass,
+    });
+    const latest = allPublished[0] || null;
+    const latestVersion =
+      (latest?.versionName && compareSemverVersions(latest.versionName, fsSettings?.appVersion || cfg.version || '2.4.0') >= 0
+        ? latest.versionName
+        : fsSettings?.appVersion || latest?.versionName || cfg.version) || '2.4.0';
+    const latestCode = Math.max(latest?.versionCode || 0, fsSettings?.latestVersionCode || 0, 240);
+    const minVersion = latest?.minSupportedVersion || fsSettings?.minSupportedVersion || '2.0.0';
+    const minCode = latest?.minSupportedVersionCode || fsSettings?.minSupportedVersionCode || 200;
+    const mandatoryUpdate = Boolean(latest?.isForceUpdate ?? fsSettings?.forceUpdate);
+    const downloadUrl =
+      latest?.downloadUrl ||
+      (fsSettings?.apkDownloadUrl && fsSettings.apkDownloadUrl.startsWith('https://')
+        ? fsSettings.apkDownloadUrl
+        : '') ||
+      OFFICIAL_APK_DOWNLOAD_PAGE_URL;
+    const releaseNotes = latest?.whatsNew || fsSettings?.releaseNotes || cfg.notes || '';
+    const releaseDate = latest?.releaseDateIso || fsSettings?.releaseDate || '';
     const liveOrigin = resolveSafeLiveOrigin(req);
-    res.setHeader('Access-Control-Allow-Origin', '*');
+
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
+      latest_version: latestVersion,
+      minimum_supported_version: minVersion,
+      download_url: downloadUrl,
+      official_download_page: OFFICIAL_APK_DOWNLOAD_PAGE_URL,
+      release_notes: releaseNotes,
+      release_date: releaseDate,
+      mandatory_update: mandatoryUpdate,
       buildId: resolveLiveBuildId(),
-      version: fsSettings?.appVersion || cfg.version || '2.4.0',
-      versionName: fsSettings?.appVersion || cfg.version || '2.4.0',
-      versionCode: fsSettings?.latestVersionCode || 240,
-      minSupportedVersion: fsSettings?.minSupportedVersion || '2.0.0',
-      minSupportedVersionCode: fsSettings?.minSupportedVersionCode || 200,
-      forceUpdate: Boolean(fsSettings?.forceUpdate),
+      version: latestVersion,
+      versionName: latestVersion,
+      versionCode: latestCode,
+      minSupportedVersion: minVersion,
+      minSupportedVersionCode: minCode,
+      forceUpdate: mandatoryUpdate,
       updateAvailable: fsSettings?.updateAvailable !== false,
+      downloadUrl,
+      releaseNotes,
+      releaseDate,
       liveUrl: liveOrigin,
       autoUpdate: true,
-      updatedAt: cfg.updatedAtMs || SERVER_BOOT_MS,
+      updatedAt: latest?.releasedAtMs || cfg.updatedAtMs || SERVER_BOOT_MS,
     });
   });
 
@@ -7051,12 +7095,15 @@ async function startServer(): Promise<void> {
       clicks: 0,
       loaded: 0,
       failed: 0,
+      failedRewardRequests: 0,
       noFillCount: 0,
       rewardedCompletions: 0,
       coinsDistributed: 0,
       byFormat: {} as Record<string, { impressions: number; clicks: number; rewarded: number; failed: number; noFill: number }>,
       byPlacement: {} as Record<string, { impressions: number; clicks: number; rewarded: number; failed: number }>,
-      recentErrors: [] as AdMobErrorRecord[],
+      dailyStats: [] as Array<{ dayKey: string; rewardedCompletions: number; coinsDistributed: number; failed: number; noFill: number }>,
+      recentRewards: [] as Array<{ txId: string; userId: string; format: string; placement: string; coins: number; atMs: number; status: 'SUCCESS' }>,
+      recentErrors: [] as Array<AdMobErrorRecord & { atMs: number }>,
       updatedAtMs: 0,
     };
     if (!adminToken) return empty;
@@ -7067,7 +7114,9 @@ async function startServer(): Promise<void> {
       if (!resp.ok) return empty;
       const data = (await resp.json()) as {
         documents?: Array<{
+          name?: string;
           fields?: {
+            userId?: { stringValue?: string };
             eventType?: { stringValue?: string };
             format?: { stringValue?: string };
             placement?: { stringValue?: string };
@@ -7079,15 +7128,20 @@ async function startServer(): Promise<void> {
           };
         }>;
       };
-      const errors: AdMobErrorRecord[] = [];
+      const errors: Array<AdMobErrorRecord & { atMs: number }> = [];
+      const dailyMap = new Map<string, { dayKey: string; rewardedCompletions: number; coinsDistributed: number; failed: number; noFill: number }>();
       for (const d of data.documents || []) {
         const f = d.fields;
         if (!f) continue;
+        const docId = (d.name || '').split('/').pop() || '';
         const ev = f.eventType?.stringValue || '';
-        const fmt = f.format?.stringValue || 'banner';
+        const fmt = f.format?.stringValue || 'rewarded';
         const placement = (f.placement?.stringValue || '').trim().slice(0, 48);
+        const userId = (f.userId?.stringValue || '').trim();
         const coins = Math.max(0, Math.floor(Number(f.coins?.integerValue ?? f.coins?.doubleValue ?? 0)));
         const ts = Number(f.createdAtMs?.integerValue ?? f.createdAtMs?.doubleValue ?? 0);
+        const dayKey = ts > 0 ? new Date(ts).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+        const dayRow = dailyMap.get(dayKey) || { dayKey, rewardedCompletions: 0, coinsDistributed: 0, failed: 0, noFill: 0 };
         if (ts > empty.updatedAtMs) empty.updatedAtMs = ts;
         const curFmt = empty.byFormat[fmt] || { impressions: 0, clicks: 0, rewarded: 0, failed: 0, noFill: 0 };
         const curPlacement = placement
@@ -7106,11 +7160,16 @@ async function startServer(): Promise<void> {
         } else if (ev === 'failed') {
           empty.failed += 1;
           curFmt.failed += 1;
+          dayRow.failed += 1;
+          if (fmt === 'rewarded' || fmt === 'rewarded_interstitial') {
+            empty.failedRewardRequests += 1;
+          }
           const errorCode = f.errorCode?.integerValue !== undefined ? Number(f.errorCode.integerValue) : f.errorCode?.doubleValue;
           const isNoFill = Boolean(f.isNoFill?.booleanValue) || errorCode === 3;
           if (isNoFill) {
             empty.noFillCount += 1;
             curFmt.noFill += 1;
+            dayRow.noFill += 1;
           }
           if (curPlacement) curPlacement.failed += 1;
           errors.push({
@@ -7119,21 +7178,39 @@ async function startServer(): Promise<void> {
             errorCode: Number.isFinite(errorCode) ? errorCode : undefined,
             errorMessage: f.errorMessage?.stringValue || undefined,
             isNoFill,
+            atMs: ts,
             createdAtMs: ts,
           });
         } else if (ev === 'rewarded') {
           empty.rewardedCompletions += 1;
           curFmt.rewarded += 1;
           empty.coinsDistributed += coins;
+          dayRow.rewardedCompletions += 1;
+          dayRow.coinsDistributed += coins;
           if (curPlacement) curPlacement.rewarded += 1;
+          empty.recentRewards.push({
+            txId: docId || `rw_${ts}`,
+            userId,
+            format: fmt,
+            placement: placement || 'watch_earn_verified',
+            coins,
+            atMs: ts,
+            status: 'SUCCESS',
+          });
         }
         empty.byFormat[fmt] = curFmt;
         if (placement && curPlacement) {
           empty.byPlacement[placement] = curPlacement;
         }
+        dailyMap.set(dayKey, dayRow);
       }
       errors.sort((a, b) => b.createdAtMs - a.createdAtMs);
-      empty.recentErrors = errors.slice(0, 15);
+      empty.recentErrors = errors.slice(0, 25);
+      empty.recentRewards.sort((a, b) => b.atMs - a.atMs);
+      empty.recentRewards = empty.recentRewards.slice(0, 30);
+      empty.dailyStats = Array.from(dailyMap.values())
+        .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
+        .slice(0, 7);
       return empty;
     } catch {
       return empty;
@@ -7364,9 +7441,18 @@ async function startServer(): Promise<void> {
       }
     }
 
-    const mergedRecentErrors = [...(fsAgg.recentErrors || []), ...(metrics.recentErrors || [])]
+    const admobStateNow = readAdMobState();
+    const nowTs = Date.now();
+    const pendingVerificationCount = Object.values(admobStateNow.sessions || {}).filter(
+      (s) => !s.consumed && s.expiresAtMs > nowTs
+    ).length;
+
+    const mergedRecentErrors = [
+      ...(fsAgg.recentErrors || []),
+      ...(metrics.recentErrors || []).map((e) => ({ ...e, atMs: e.createdAtMs })),
+    ]
       .sort((a, b) => b.createdAtMs - a.createdAtMs)
-      .slice(0, 15);
+      .slice(0, 25);
 
     res.json({
       tracked: {
@@ -7374,11 +7460,15 @@ async function startServer(): Promise<void> {
         clicks: Math.max(metrics.totalClicks, fsAgg.clicks),
         loaded: Math.max(metrics.totalLoaded, fsAgg.loaded),
         failed: Math.max(metrics.totalFailed, fsAgg.failed),
+        failedRewardRequests: fsAgg.failedRewardRequests || 0,
         noFillCount: Math.max(metrics.totalNoFill || 0, fsAgg.noFillCount || 0),
+        pendingVerificationCount,
         rewardedCompletions: Math.max(metrics.totalRewardedCompletions, fsAgg.rewardedCompletions),
         coinsDistributed: Math.max(metrics.totalCoinsRewarded, fsAgg.coinsDistributed),
         byFormat: mergedByFormat,
         byPlacement: mergedByPlacement,
+        dailyStats: fsAgg.dailyStats || [],
+        recentRewards: fsAgg.recentRewards || [],
         recentErrors: mergedRecentErrors,
         updatedAtMs: Math.max(metrics.updatedAtMs, fsAgg.updatedAtMs || 0),
       },

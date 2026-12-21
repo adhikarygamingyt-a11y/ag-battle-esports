@@ -37,7 +37,11 @@ import {
 import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
 import {
   ADMOB_REWARDED_ONLY_MODE,
+  checkRewardedAdReady,
   formatFriendlyAdError,
+  preloadRewardedAd,
+  retryPendingAdMobVerifications,
+  RewardVerificationDeferredError,
   watchVerifiedAdMobRewardedAd,
 } from '../utils/admobBridge';
 import { isCapacitorNative } from '../utils/capacitorBridge';
@@ -132,9 +136,14 @@ export function EarnViews({
 
   // Watch Ad modal/progress state
   const [adLoadingFormat, setAdLoadingFormat] = useState<'rewarded' | 'rewarded_interstitial' | null>(null);
+  const [adReadyState, setAdReadyState] = useState<'idle' | 'loading' | 'ready' | 'error' | 'success'>('idle');
+  const [adStatusMessage, setAdStatusMessage] = useState('');
+  const [lastEarnedCoins, setLastEarnedCoins] = useState<number>(0);
   const [watchHistoryOpen, setWatchHistoryOpen] = useState(false);
   const [learnMoreOpen, setLearnMoreOpen] = useState(false);
   const spinTimerRef = useRef<number | null>(null);
+  const watchInFlightRef = useRef(false);
+  const preloadedWatchUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -147,25 +156,93 @@ export function EarnViews({
 
   useEffect(() => {
     let active = true;
-    void reconcilePendingAdMobRewards(profile.uid, adsToday, watchAdsLimit).then((credited) => {
+    const syncPending = async () => {
+      const recovered = await retryPendingAdMobVerifications(profile.uid);
+      if (active && recovered.length > 0) {
+        for (const item of recovered) {
+          enqueuePendingAdMobReward(profile.uid, {
+            nonce: item.nonce,
+            format: 'watch_ad',
+            amount: item.coinsApproved || watchAdCoins,
+            dailyLimit: watchAdsLimit,
+            verifiedAtMs: Date.now(),
+          });
+        }
+      }
+      const credited = await reconcilePendingAdMobRewards(profile.uid, adsToday, watchAdsLimit);
       if (active && credited > 0) {
         showToast(`+${credited} pending 𝐀𝐆 Coins credited to your wallet!`);
       }
-    });
+    };
+    void syncPending();
+    const onOnline = () => {
+      void syncPending();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', onOnline);
+    }
     return () => {
       active = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', onOnline);
+      }
     };
-  }, [profile.uid, adsToday, watchAdsLimit, showToast]);
+  }, [profile.uid, adsToday, watchAdsLimit, watchAdCoins, showToast]);
+
+  const runPreloadRewarded = async (force = false) => {
+    if (!isNativeAndroid || pubSet.admobEnabled === false || pubSet.admobRewardedEnabled === false) {
+      return;
+    }
+    if (adsToday >= watchAdsLimit || watchInFlightRef.current) return;
+    if (force) {
+      setAdReadyState('loading');
+      setAdStatusMessage('');
+    }
+    const status = await checkRewardedAdReady();
+    if (status.ready) {
+      setAdReadyState('ready');
+      setAdStatusMessage('');
+      return;
+    }
+    if (force) {
+      const loaded = await preloadRewardedAd(pubSet, profile.uid, 'rewarded', { force: true });
+      if (loaded) {
+        setAdReadyState('ready');
+        setAdStatusMessage('');
+      } else {
+        setAdReadyState('error');
+        setAdStatusMessage('NO AD AVAILABLE RIGHT NOW. PLEASE TRY AGAIN SHORTLY.');
+      }
+      return;
+    }
+    const loaded = await preloadRewardedAd(pubSet, profile.uid, 'rewarded');
+    if (loaded) {
+      setAdReadyState((prev) => (prev === 'success' ? prev : 'ready'));
+    }
+  };
+
+  useEffect(() => {
+    if (subView !== 'watch' || !isNativeAndroid) return;
+    const key = `${profile.uid}:${pubSet.admobRewardedUnitId || ''}`;
+    if (preloadedWatchUidRef.current === key) return;
+    preloadedWatchUidRef.current = key;
+    void runPreloadRewarded(false);
+    // Intentionally preload once per watch-view session to prevent request spam
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subView, isNativeAndroid, profile.uid, pubSet.admobRewardedUnitId]);
 
   const handleStartWatchAd = async (format: 'rewarded' | 'rewarded_interstitial' = 'rewarded') => {
-    if (busyAction || adLoadingFormat) return;
+    if (watchInFlightRef.current || busyAction || adLoadingFormat) return;
     if (adsToday >= watchAdsLimit) {
       showToast(`Daily limit of ${watchAdsLimit} ads reached. Come back tomorrow!`);
       return;
     }
     const rewardAmount = format === 'rewarded_interstitial' ? rewardedInterstitialCoins : watchAdCoins;
     const claimFormat = format === 'rewarded_interstitial' ? 'rewarded_interstitial' : 'watch_ad';
+    watchInFlightRef.current = true;
     setAdLoadingFormat(format);
+    setAdReadyState('loading');
+    setAdStatusMessage('');
     setBusyAction(true);
     try {
       const verified = await watchVerifiedAdMobRewardedAd(
@@ -190,10 +267,41 @@ export function EarnViews({
         claimFormat
       );
       clearPendingAdMobReward(profile.uid, verified.nonce);
+      setLastEarnedCoins(earned);
+      setAdReadyState('success');
+      setAdStatusMessage(`+${earned} AG COINS ADDED SUCCESSFULLY!`);
       showToast(`+${earned} 𝐀𝐆 Coins verified and added to your wallet!`);
+      if (isNativeAndroid && adsToday + 1 < watchAdsLimit) {
+        void preloadRewardedAd(pubSet, profile.uid, 'rewarded').then((loaded) => {
+          if (loaded) {
+            setAdReadyState((prev) => (prev === 'error' ? 'ready' : prev));
+          }
+        });
+      }
     } catch (err) {
-      showToast(toFriendlyError(err, 'Could not verify AdMob reward'));
+      if (err instanceof RewardVerificationDeferredError) {
+        setAdReadyState('error');
+        setAdStatusMessage(err.message);
+        showToast(err.message);
+      } else {
+        const friendly = toFriendlyError(err, 'Could not verify AdMob reward');
+        const lower = friendly.toLowerCase();
+        const isUnavailable =
+          lower.includes('no rewarded ad') ||
+          lower.includes('no fill') ||
+          lower.includes('publisher data not found') ||
+          lower.includes('could not load') ||
+          lower.includes('unavailable');
+        setAdReadyState('error');
+        setAdStatusMessage(
+          isUnavailable
+            ? 'NO AD AVAILABLE RIGHT NOW. PLEASE TRY AGAIN SHORTLY.'
+            : friendly
+        );
+        showToast(friendly);
+      }
     } finally {
+      watchInFlightRef.current = false;
       setAdLoadingFormat(null);
       setBusyAction(false);
     }
@@ -898,10 +1006,12 @@ export function EarnViews({
               <span className="flex items-center gap-3 text-sm tracking-wide">
                 <Play className="w-5 h-5 fill-current" />
                 <span>
-                  {adLoadingFormat === 'rewarded'
-                    ? 'LOADING GOOGLE ADMOB VIDEO AD...'
+                  {adLoadingFormat === 'rewarded' || adReadyState === 'loading'
+                    ? 'LOADING REWARDED AD...'
                     : adsToday >= watchAdsLimit
                     ? 'DAILY AD LIMIT REACHED'
+                    : adReadyState === 'ready'
+                    ? 'PLAY REWARDED AD'
                     : `WATCH REWARDED AD (+${watchAdCoins} COINS)`}
                 </span>
               </span>
@@ -909,6 +1019,26 @@ export function EarnViews({
                 <ChevronRight className="w-5 h-5" />
               </span>
             </button>
+          ) : null}
+
+          {adReadyState === 'success' && lastEarnedCoins > 0 ? (
+            <div className="rounded-xl border border-emerald-500/45 bg-emerald-950/40 px-4 py-3 text-center text-xs font-extrabold text-emerald-300">
+              +{lastEarnedCoins} AG COINS ADDED SUCCESSFULLY!
+            </div>
+          ) : null}
+
+          {adReadyState === 'error' && adStatusMessage ? (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100">
+              <span className="font-bold flex-1 min-w-[180px]">{adStatusMessage}</span>
+              <button
+                type="button"
+                disabled={adsToday >= watchAdsLimit || busyAction || Boolean(adLoadingFormat)}
+                onClick={() => void handleStartWatchAd('rewarded')}
+                className="shrink-0 h-8 px-3 rounded-lg bg-[#1a6eff] hover:bg-[#1359d6] text-[11px] font-extrabold text-white disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
           ) : null}
 
           {!ADMOB_REWARDED_ONLY_MODE && pubSet.admobRewardedInterstitialEnabled !== false ? (
@@ -1052,23 +1182,45 @@ export function EarnViews({
                 </button>
               </div>
               {rewardLogs.length > 0 ? (
-                <div className="space-y-2">
-                  {rewardLogs.map((log) => (
-                    <div
-                      key={log.id}
-                      className="rounded-xl border border-[#1d315c] bg-[#081024] px-3.5 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p className="text-xs font-bold text-white">{log.label}</p>
-                        <p className="text-[11px] text-[#7c8eb2]">
+                <div className="space-y-2.5">
+                  {rewardLogs.map((log) => {
+                    const isAdReward =
+                      log.type === 'watch_ad' || log.type === 'rewarded_interstitial';
+                    return (
+                      <div
+                        key={log.id}
+                        className="rounded-xl border border-[#1d315c] bg-[#081024] px-3.5 py-3 space-y-1.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-extrabold text-white">
+                              {isAdReward ? 'AG BATTLE REWARD' : log.label}
+                            </p>
+                            <p className="text-[11px] text-[#94a3b8]">
+                              Source:{' '}
+                              <span className="text-sky-300 font-semibold">
+                                {isAdReward
+                                  ? 'Google AdMob Rewarded Advertisement'
+                                  : log.label || 'AG BATTLE Earn Task'}
+                              </span>
+                            </p>
+                          </div>
+                          <span className="text-sm font-extrabold text-[#f5b727] tabular-nums shrink-0">
+                            +{log.amount} AG Coins
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#14254a] text-[10.5px] text-[#7c8eb2]">
+                          <span className="font-mono truncate max-w-[65%]" title={log.id}>
+                            TX: {log.id}
+                          </span>
+                          <span className="font-extrabold text-emerald-400">Status: SUCCESS</span>
+                        </div>
+                        <p className="text-[10.5px] text-[#7c8eb2]">
                           {formatFirestoreTime(log.createdAt)}
                         </p>
                       </div>
-                      <span className="text-sm font-extrabold text-[#f5b727] tabular-nums">
-                        +{log.amount}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <p className="text-xs text-[#94a3b8]">No reward claims recorded yet.</p>

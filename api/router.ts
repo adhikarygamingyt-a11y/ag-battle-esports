@@ -1,14 +1,17 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import net from 'node:net';
-import { cert, getApp, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
-import { getMessaging } from 'firebase-admin/messaging';
+import path from 'node:path';
 import { sendNotification as sendWebPushNotification, setVapidDetails } from 'web-push';
 import type { UnifiedApkReleaseItem } from '../src/utils/apkVersionUtils';
 import {
+  compareSemverVersions,
   isValidApkDownloadTarget,
+  isValidSemverVersion,
   mergePermanentApkReleases,
   normalizeUnifiedApkRelease,
+  OFFICIAL_APK_DOWNLOAD_PAGE_URL,
   sanitizeApkFileName,
 } from '../src/utils/apkVersionUtils';
 import {
@@ -29,7 +32,26 @@ import {
   redactSensitiveText,
   SlidingWindowRateLimiter,
 } from '../server/apiSecurity';
-import firebaseAppletConfig from '../firebase-applet-config.json';
+
+interface FirebaseAppletConfigFile {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+  apiKey?: string;
+}
+
+function loadFirebaseAppletConfig(): FirebaseAppletConfigFile {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      return JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseAppletConfigFile;
+    }
+  } catch {
+    // Env vars take precedence below
+  }
+  return {};
+}
+
+const firebaseAppletConfig = loadFirebaseAppletConfig();
 
 const FIREBASE_PROJECT_ID =
   process.env.FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId || 'gen-lang-client-0372029095';
@@ -42,6 +64,9 @@ const FIREBASE_WEB_API_KEY =
   '';
 const OWNER_EMAIL = getConfiguredOwnerEmail();
 const apiRateLimiter = new SlidingWindowRateLimiter(5000);
+const MIN_AD_WATCH_MS = 3_000;
+const usedSsvTransactionIds = new Map<string, number>();
+let admobVerifierKeysCache: { fetchedAtMs: number; keys: Map<string, string> } | null = null;
 
 function getAdMobRewardHmacSecret(): string {
   const fromEnv = (
@@ -54,17 +79,46 @@ function getAdMobRewardHmacSecret(): string {
   return getEphemeralHmacKey();
 }
 
-function getServerAdminMessaging() {
+async function getAdMobGoogleVerifierKeys(): Promise<Map<string, string>> {
+  if (admobVerifierKeysCache && Date.now() - admobVerifierKeysCache.fetchedAtMs < 6 * 3600_000) {
+    return admobVerifierKeysCache.keys;
+  }
+  const resp = await fetch('https://www.gstatic.com/admob/reward/verifier-keys.json', {
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw new Error('Could not fetch Google AdMob SSV verifier keys.');
+  }
+  const data = (await resp.json()) as { keys?: Array<{ keyId?: number | string; pem?: string }> };
+  const keys = new Map<string, string>();
+  for (const entry of data.keys || []) {
+    if (entry.keyId !== undefined && entry.pem) {
+      keys.set(String(entry.keyId), entry.pem);
+    }
+  }
+  admobVerifierKeysCache = { fetchedAtMs: Date.now(), keys };
+  return keys;
+}
+
+async function getServerAdminMessaging() {
   try {
+    const [{ cert, getApp, getApps, initializeApp }, { getMessaging }] = await Promise.all([
+      import('firebase-admin/app'),
+      import('firebase-admin/messaging'),
+    ]);
     if (getApps().length > 0) {
       return getMessaging(getApp());
     }
     const rawSa = (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '').trim();
     if (rawSa) {
-      const parsed = JSON.parse(rawSa) as ServiceAccount;
+      const parsed = JSON.parse(rawSa) as Parameters<typeof cert>[0];
+      const projectId =
+        typeof parsed === 'object' && parsed && 'projectId' in parsed && typeof parsed.projectId === 'string'
+          ? parsed.projectId
+          : FIREBASE_PROJECT_ID;
       const app = initializeApp({
         credential: cert(parsed),
-        projectId: parsed.projectId || FIREBASE_PROJECT_ID,
+        projectId,
       });
       return getMessaging(app);
     }
@@ -153,6 +207,8 @@ const rewardedSessions = new Map<
     coins: number;
     expiresAtMs: number;
     createdAtMs: number;
+    ssvVerified?: boolean;
+    ssvTransactionId?: string;
     used: boolean;
   }
 >();
@@ -467,6 +523,7 @@ async function fetchGithubApkReleases(
     }
     const rawList = (await resp.json()) as Array<{
       draft?: boolean;
+      prerelease?: boolean;
       tag_name?: string;
       name?: string;
       body?: string;
@@ -482,28 +539,33 @@ async function fetchGithubApkReleases(
 
     const releases: GithubApkReleaseInfo[] = [];
     for (const rel of rawList || []) {
-      if (!rel || rel.draft) continue;
+      if (!rel || rel.draft || rel.prerelease) continue;
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const apkAssets = assets.filter(
         (a) =>
           a &&
           typeof a.name === 'string' &&
           a.name.toLowerCase().endsWith('.apk') &&
+          (Number(a.size) || 0) > 0 &&
           typeof a.browser_download_url === 'string' &&
           isValidPublicHttpsApkUrl(a.browser_download_url)
       );
       if (apkAssets.length === 0) continue;
 
+      const tagName = String(rel.tag_name || '').trim();
+      const version = tagName.replace(/^v/i, '').split(/[-+]/)[0] || '2.4.0';
+      const exactNamedAsset = apkAssets.find(
+        (a) => (a.name || '').toLowerCase() === `ag-battle-v${version.toLowerCase()}.apk`
+      );
       const releaseAsset =
+        exactNamedAsset ||
+        apkAssets.find((a) => /^ag-battle-v/i.test(a.name || '') && !/debug/i.test(a.name || '')) ||
         apkAssets.find((a) => /release/i.test(a.name || '') && !/unsigned/i.test(a.name || '')) ||
         apkAssets.find((a) => /^ag-battle\.apk$/i.test(a.name || '')) ||
-        apkAssets.find((a) => /^ag-battle-v/i.test(a.name || '') && !/debug/i.test(a.name || '')) ||
         apkAssets[0];
       const debugAsset = apkAssets.find((a) => /debug/i.test(a.name || ''));
       const checksumAsset = assets.find((a) => /sha256/i.test(a.name || ''));
 
-      const tagName = String(rel.tag_name || '').trim();
-      const version = tagName.replace(/^v/i, '').split('-')[0] || '2.4.0';
       const whatsNew = typeof rel.body === 'string' ? rel.body.trim().slice(0, 2000) : '';
       const versionCode = parseVersionCodeFromText(`${rel.name || ''}\n${whatsNew}`);
 
@@ -518,11 +580,19 @@ async function fetchGithubApkReleases(
         downloadUrl: String(releaseAsset.browser_download_url || ''),
         releaseApkUrl: String(releaseAsset.browser_download_url || ''),
         debugApkUrl: debugAsset ? String(debugAsset.browser_download_url || '') : '',
-        fileName: String(releaseAsset.name || 'AG-BATTLE.apk'),
+        fileName: String(releaseAsset.name || `AG-BATTLE-v${version}.apk`),
         sizeBytes: Number(releaseAsset.size) || 0,
         checksumUrl: checksumAsset ? String(checksumAsset.browser_download_url || '') : '',
       });
     }
+
+    // Sort strictly by semantic version descending so an older patch never overrides a newer stable release
+    releases.sort((a, b) => {
+      const semDiff = compareSemverVersions(b.version, a.version);
+      if (semDiff !== 0) return semDiff;
+      if (b.versionCode !== a.versionCode) return b.versionCode - a.versionCode;
+      return (Date.parse(b.releaseDate) || 0) - (Date.parse(a.releaseDate) || 0);
+    });
 
     githubReleaseCache.set(cleanRepo, { fetchedAtMs: now, releases });
     return releases;
@@ -637,9 +707,17 @@ async function resolveMergedApkInfo(bypassCache = false, adminToken?: string) {
   const adminUrlValid = isValidApkDownloadTarget(fsSettings.apkDownloadUrl);
   const adminApkUrl = adminUrlValid ? fsSettings.apkDownloadUrl.trim() : '';
 
+  const archiveBeatsSettingsBySemver =
+    Boolean(latestArchive?.versionName) &&
+    isValidSemverVersion(latestArchive!.versionName) &&
+    (!isValidSemverVersion(fsSettings.appVersion) ||
+      compareSemverVersions(latestArchive!.versionName, fsSettings.appVersion) >= 0);
+
   const useArchive =
     Boolean(latestArchive?.downloadUrl) &&
-    (!adminApkUrl || (latestArchive!.versionCode > 0 && latestArchive!.versionCode >= fsSettings.latestVersionCode));
+    (!adminApkUrl ||
+      archiveBeatsSettingsBySemver ||
+      (latestArchive!.versionCode > 0 && latestArchive!.versionCode >= fsSettings.latestVersionCode));
 
   const downloadUrl = useArchive
     ? latestArchive!.downloadUrl
@@ -899,6 +977,19 @@ function signRewardPayload(
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
+  try {
+    await handleApiRequest(req, res);
+  } catch (err) {
+    if (!res.headersSent) {
+      sendJson(res, 500, {
+        error: 'Server temporarily unavailable. Please try again shortly.',
+        detail: process.env.NODE_ENV === 'production' ? undefined : redactSensitiveText(err),
+      });
+    }
+  }
+}
+
+async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void> {
   applyApiSecurityHeaders(res);
 
   const origin = String(req.headers.origin || '').trim();
@@ -981,8 +1072,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
   // 2. App Version, Merged APK Release Info & Direct APK Redirect
   if (pathname === '/api/app/version' && req.method === 'GET') {
-    const info = await resolveMergedApkInfo(false);
+    const bypass = getQueryParam(req, 'refresh') === '1' || getQueryParam(req, 'force') === '1';
+    const info = await resolveMergedApkInfo(bypass);
+    const officialDownloadUrl = info.downloadUrl || OFFICIAL_APK_DOWNLOAD_PAGE_URL;
     sendJson(res, 200, {
+      latest_version: info.versionName,
+      minimum_supported_version: info.minSupportedVersion,
+      download_url: officialDownloadUrl,
+      official_download_page: OFFICIAL_APK_DOWNLOAD_PAGE_URL,
+      release_notes: info.whatsNew || info.releaseNotes || '',
+      release_date: info.releaseDate || '',
+      mandatory_update: Boolean(info.forceUpdate),
       buildId:
         process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) ||
         process.env.npm_package_version ||
@@ -994,7 +1094,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       minSupportedVersionCode: info.minSupportedVersionCode,
       forceUpdate: info.forceUpdate,
       updateAvailable: info.updateAvailable,
-      downloadUrl: info.downloadUrl,
+      downloadUrl: officialDownloadUrl,
+      releaseNotes: info.whatsNew || info.releaseNotes || '',
+      releaseDate: info.releaseDate || '',
       updatedAtMs: info.updatedAtMs,
     });
     return;
@@ -1864,19 +1966,32 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       }
     }
 
+    const nowMs = Date.now();
+    let pendingVerificationCount = 0;
+    for (const s of rewardedSessions.values()) {
+      if (!s.used && s.expiresAtMs > nowMs) {
+        pendingVerificationCount += 1;
+      }
+    }
+
     const trackedSummary = {
       impressions: 0,
       clicks: 0,
       loaded: 0,
       failed: 0,
+      failedRewardRequests: 0,
       noFillCount: 0,
+      pendingVerificationCount,
       rewardedCompletions: 0,
       coinsDistributed: 0,
       byFormat: {} as Record<string, { impressions: number; clicks: number; rewarded: number; failed: number; noFill: number }>,
       byPlacement: {} as Record<string, { impressions: number; clicks: number; rewarded: number; failed: number }>,
-      recentErrors: [] as Array<{ format: string; placement?: string; errorCode?: number; errorMessage?: string; isNoFill?: boolean; createdAtMs: number }>,
+      dailyStats: [] as Array<{ dayKey: string; rewardedCompletions: number; coinsDistributed: number; failed: number; noFill: number }>,
+      recentRewards: [] as Array<{ txId: string; userId: string; format: string; placement: string; coins: number; atMs: number; status: 'SUCCESS' }>,
+      recentErrors: [] as Array<{ format: string; placement?: string; errorCode?: number; errorMessage?: string; isNoFill?: boolean; atMs: number; createdAtMs: number }>,
       updatedAtMs: Date.now(),
     };
+    const dailyMap = new Map<string, { dayKey: string; rewardedCompletions: number; coinsDistributed: number; failed: number; noFill: number }>();
     try {
       const evResp = await fetch(`${getFirestoreDocsBase()}/admobEvents?pageSize=500`, {
         headers: { Authorization: `Bearer ${caller.token}` },
@@ -1884,7 +1999,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       if (evResp.ok) {
         const evData = (await evResp.json()) as {
           documents?: Array<{
+            name?: string;
             fields?: {
+              userId?: { stringValue?: string };
               eventType?: { stringValue?: string };
               format?: { stringValue?: string };
               placement?: { stringValue?: string };
@@ -1899,11 +2016,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         for (const docItem of evData.documents || []) {
           const f = docItem.fields;
           if (!f) continue;
+          const docId = (docItem.name || '').split('/').pop() || '';
           const ev = f.eventType?.stringValue || '';
-          const fmt = f.format?.stringValue || 'banner';
+          const fmt = f.format?.stringValue || 'rewarded';
           const placement = (f.placement?.stringValue || '').trim().slice(0, 48);
+          const userId = (f.userId?.stringValue || '').trim();
           const coins = Math.max(0, Math.floor(Number(f.coins?.integerValue ?? f.coins?.doubleValue ?? 0)));
           const ts = Number(f.createdAtMs?.integerValue ?? f.createdAtMs?.doubleValue ?? 0);
+          const dayKey = ts > 0 ? new Date(ts).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+          const dayRow = dailyMap.get(dayKey) || { dayKey, rewardedCompletions: 0, coinsDistributed: 0, failed: 0, noFill: 0 };
           if (ts > trackedSummary.updatedAtMs) trackedSummary.updatedAtMs = ts;
           const fmtRow = trackedSummary.byFormat[fmt] || { impressions: 0, clicks: 0, rewarded: 0, failed: 0, noFill: 0 };
           const pRow = placement
@@ -1922,11 +2043,16 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           } else if (ev === 'failed') {
             trackedSummary.failed += 1;
             fmtRow.failed += 1;
+            dayRow.failed += 1;
+            if (fmt === 'rewarded' || fmt === 'rewarded_interstitial') {
+              trackedSummary.failedRewardRequests += 1;
+            }
             const errorCode = f.errorCode?.integerValue !== undefined ? Number(f.errorCode.integerValue) : f.errorCode?.doubleValue;
             const isNoFill = Boolean(f.isNoFill?.booleanValue) || errorCode === 3;
             if (isNoFill) {
               trackedSummary.noFillCount += 1;
               fmtRow.noFill += 1;
+              dayRow.noFill += 1;
             }
             if (pRow) pRow.failed += 1;
             trackedSummary.recentErrors.push({
@@ -1935,19 +2061,37 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
               errorCode: Number.isFinite(errorCode) ? errorCode : undefined,
               errorMessage: f.errorMessage?.stringValue || undefined,
               isNoFill,
+              atMs: ts,
               createdAtMs: ts,
             });
           } else if (ev === 'rewarded') {
             trackedSummary.rewardedCompletions += 1;
             fmtRow.rewarded += 1;
             trackedSummary.coinsDistributed += coins;
+            dayRow.rewardedCompletions += 1;
+            dayRow.coinsDistributed += coins;
             if (pRow) pRow.rewarded += 1;
+            trackedSummary.recentRewards.push({
+              txId: docId || `rw_${ts}`,
+              userId,
+              format: fmt,
+              placement: placement || 'watch_earn_verified',
+              coins,
+              atMs: ts,
+              status: 'SUCCESS',
+            });
           }
           trackedSummary.byFormat[fmt] = fmtRow;
           if (placement && pRow) trackedSummary.byPlacement[placement] = pRow;
+          dailyMap.set(dayKey, dayRow);
         }
-        trackedSummary.recentErrors.sort((a, b) => b.createdAtMs - a.createdAtMs);
-        trackedSummary.recentErrors = trackedSummary.recentErrors.slice(0, 15);
+        trackedSummary.recentErrors.sort((a, b) => b.atMs - a.atMs);
+        trackedSummary.recentErrors = trackedSummary.recentErrors.slice(0, 25);
+        trackedSummary.recentRewards.sort((a, b) => b.atMs - a.atMs);
+        trackedSummary.recentRewards = trackedSummary.recentRewards.slice(0, 30);
+        trackedSummary.dailyStats = Array.from(dailyMap.values())
+          .sort((a, b) => b.dayKey.localeCompare(a.dayKey))
+          .slice(0, 7);
       }
     } catch {
       // Non-blocking fallback
@@ -2114,8 +2258,18 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         sendJson(res, 410, { verified: false, error: 'Reward session expired. Please watch again.' });
         return;
       }
+      const requireSsvOnly = process.env.ADMOB_REQUIRE_SSV === 'true';
+      if (!mem.ssvVerified && requireSsvOnly) {
+        sendJson(res, 403, { verified: false, error: 'Google AdMob SSV verification callback required.' });
+        return;
+      }
+      if (!mem.ssvVerified && Date.now() - mem.createdAtMs < MIN_AD_WATCH_MS) {
+        sendJson(res, 400, { verified: false, error: 'Please watch the complete rewarded video before proceeding.' });
+        return;
+      }
       mem.used = true;
       const loggedPlacement = mem.purpose === 'watch_and_earn' ? 'watch_earn_verified' : mem.purpose;
+      const txId = mem.ssvTransactionId || `agadm_${nonce.slice(0, 16)}`;
       await fetch(
         `${getFirestoreDocsBase()}/admobEvents?documentId=${encodeURIComponent(`adm_rw_${nonce.slice(0, 24)}`)}`,
         {
@@ -2144,8 +2298,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         purpose: mem.purpose,
         coins: mem.coins,
         coinsApproved: mem.coins,
-        verificationMethod: 'native_signed_session',
-        transactionId: `agadm_${nonce.slice(0, 16)}`,
+        verificationMethod: mem.ssvVerified ? 'admob_ssv' : 'native_signed_session',
+        transactionId: txId,
       });
       return;
     }
@@ -2179,6 +2333,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           const a = Buffer.from(sig, 'utf8');
           const b = Buffer.from(expectedSig, 'utf8');
           if (a.length === b.length && crypto.timingSafeEqual(a, b) && providedHex.length === 64) {
+            const eventDocId = `adm_rw_${nonce.slice(0, 24)}`;
+            // Cross-instance duplicate replay check against Firestore
+            const existingCheck = await fetch(`${getFirestoreDocsBase()}/admobEvents/${encodeURIComponent(eventDocId)}`, {
+              headers: { Authorization: `Bearer ${caller.token}` },
+            }).catch(() => null);
+            if (existingCheck && existingCheck.status === 200) {
+              sendJson(res, 409, { verified: false, error: 'Duplicate reward claim blocked.' });
+              return;
+            }
             rewardedSessions.set(nonce, {
               uid: caller.uid,
               placement,
@@ -2191,7 +2354,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
             const loggedPlacement =
               parsedPurpose === 'watch_and_earn' ? 'watch_earn_verified' : parsedPurpose;
             await fetch(
-              `${getFirestoreDocsBase()}/admobEvents?documentId=${encodeURIComponent(`adm_rw_${nonce.slice(0, 24)}`)}`,
+              `${getFirestoreDocsBase()}/admobEvents?documentId=${encodeURIComponent(eventDocId)}`,
               {
                 method: 'POST',
                 headers: {
@@ -2232,7 +2395,74 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   }
 
   if (pathname === '/api/admob/ssv' && req.method === 'GET') {
-    sendJson(res, 200, { ok: true, ssv: 'received' });
+    try {
+      const fullUrl = req.url || '';
+      const qIdx = fullUrl.indexOf('?');
+      const rawQuery = qIdx >= 0 ? fullUrl.slice(qIdx + 1) : '';
+      const sigMarker = '&signature=';
+      const sigIdx = rawQuery.indexOf(sigMarker);
+      if (sigIdx <= 0) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Missing SSV signature payload.');
+        return;
+      }
+
+      const contentToVerify = decodeURIComponent(rawQuery.slice(0, sigIdx));
+      const signatureB64 = getQueryParam(req, 'signature').trim();
+      const keyId = getQueryParam(req, 'key_id').trim();
+      const transactionId = getQueryParam(req, 'transaction_id').trim();
+      const customData = getQueryParam(req, 'custom_data').trim();
+      const userId = getQueryParam(req, 'user_id').trim();
+
+      if (!signatureB64 || !keyId || !transactionId || !customData) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Incomplete AdMob SSV callback parameters.');
+        return;
+      }
+
+      const keys = await getAdMobGoogleVerifierKeys();
+      const pem = keys.get(keyId);
+      if (!pem) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Unknown AdMob SSV key_id.');
+        return;
+      }
+
+      const verifier = crypto.createVerify('SHA256');
+      verifier.update(Buffer.from(contentToVerify, 'utf8'));
+      const sigNorm = signatureB64.replace(/-/g, '+').replace(/_/g, '/');
+      if (!verifier.verify(pem, Buffer.from(sigNorm, 'base64'))) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('Invalid AdMob SSV signature.');
+        return;
+      }
+
+      if (usedSsvTransactionIds.has(transactionId)) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('OK');
+        return;
+      }
+
+      const [nonce] = customData.split(':');
+      const session = nonce ? rewardedSessions.get(nonce) : undefined;
+      if (session && (!userId || session.uid === userId)) {
+        session.ssvVerified = true;
+        session.ssvTransactionId = transactionId;
+        usedSsvTransactionIds.set(transactionId, Date.now());
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end('OK');
+    } catch {
+      res.statusCode = 400;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end('SSV verification failed.');
+    }
     return;
   }
 
@@ -2392,7 +2622,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       androidPackageNames: [],
       projectMismatch: false,
       senderMismatch: false,
-      fcmConfigured: Boolean(getServerAdminMessaging()),
+      fcmConfigured: Boolean(await getServerAdminMessaging()),
       vapidConfigured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
       activeFcmTokens,
       activeWebPushSubs,
@@ -2774,7 +3004,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         );
       }
 
-      const messaging = getServerAdminMessaging();
+      const messaging = await getServerAdminMessaging();
       if (fcmTargets.length > 0 && messaging) {
         const channelId =
           priority === 'urgent' || category === 'important' || category === 'maintenance' || category === 'app_update'
@@ -3118,7 +3348,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         );
       }
 
-      const messaging = getServerAdminMessaging();
+      const messaging = await getServerAdminMessaging();
       if (fcmTokens.length > 0 && messaging) {
         for (let i = 0; i < fcmTokens.length; i += 500) {
           const chunk = fcmTokens.slice(i, i + 500);

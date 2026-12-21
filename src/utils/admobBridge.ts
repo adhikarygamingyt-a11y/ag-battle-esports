@@ -57,8 +57,14 @@ interface AGAdMobPlugin {
     adUnitId: string;
     userId?: string;
     customData?: string;
-  }): Promise<{ loaded: boolean }>;
+  }): Promise<{ loaded: boolean; cached?: boolean; ready?: boolean; loadTimeMs?: number }>;
   showRewarded(): Promise<{ rewarded: boolean; type?: string; amount?: number }>;
+  isRewardedReady?(): Promise<{
+    ready: boolean;
+    loading: boolean;
+    loadTimeMs?: number;
+    adUnitId?: string;
+  }>;
   loadRewardedInterstitial(options: {
     adUnitId: string;
     userId?: string;
@@ -96,7 +102,14 @@ interface AGAdMobPlugin {
   isAppOpenAvailable?(): Promise<{ available: boolean }>;
   destroyNativeAd(options: { adId: string }): Promise<void>;
   addListener(
-    eventName: 'adMobLoaded' | 'adMobFailed' | 'adMobImpression' | 'adMobClicked',
+    eventName:
+      | 'adMobLoaded'
+      | 'adMobFailed'
+      | 'adMobImpression'
+      | 'adMobClicked'
+      | 'adMobOpened'
+      | 'adMobClosed'
+      | 'adMobRewardEarned',
     listenerFunc: (event: {
       format?: string;
       adId?: string;
@@ -105,6 +118,9 @@ interface AGAdMobPlugin {
       code?: number;
       message?: string;
       isNoFill?: boolean;
+      rewarded?: boolean;
+      type?: string;
+      amount?: number;
     }) => void
   ): Promise<PluginListenerHandle>;
 }
@@ -566,11 +582,244 @@ export async function showAppOpenIfEligible(
   }
 }
 
-let activeRewardedWatchPromise: Promise<{
+const REWARD_API_TIMEOUT_MS = 12_000;
+const PRELOAD_NO_FILL_COOLDOWN_MS = 30_000;
+const PENDING_VERIFY_KEY_PREFIX = 'ag_admob_pending_verify_v1_';
+
+let preloadNoFillCooldownUntilMs = 0;
+let activeRewardedPreloadPromise: Promise<boolean> | null = null;
+
+export interface VerifiedAdMobWatchResult {
   nonce: string;
   coinsApproved: number;
   verificationMethod: string;
-}> | null = null;
+  transactionId?: string;
+}
+
+export interface PendingAdMobVerification {
+  nonce: string;
+  signature: string;
+  format: 'rewarded' | 'rewarded_interstitial';
+  purpose: AdMobRewardPurpose;
+  expectedCoins: number;
+  watchedAtMs: number;
+}
+
+export class RewardVerificationDeferredError extends Error {
+  public readonly nonce: string;
+  public readonly expectedCoins: number;
+
+  constructor(message: string, nonce: string, expectedCoins: number) {
+    super(message);
+    this.name = 'RewardVerificationDeferredError';
+    this.nonce = nonce;
+    this.expectedCoins = expectedCoins;
+  }
+}
+
+export async function checkRewardedAdReady(): Promise<{
+  ready: boolean;
+  loading: boolean;
+  loadTimeMs?: number;
+  adUnitId?: string;
+}> {
+  if (!isCapacitorNative() || typeof AGAdMob.isRewardedReady !== 'function') {
+    return { ready: false, loading: false };
+  }
+  try {
+    const res = await AGAdMob.isRewardedReady();
+    return {
+      ready: Boolean(res?.ready),
+      loading: Boolean(res?.loading),
+      loadTimeMs: res?.loadTimeMs,
+      adUnitId: res?.adUnitId,
+    };
+  } catch {
+    return { ready: false, loading: false };
+  }
+}
+
+export async function preloadRewardedAd(
+  pubSet: PublicSettings,
+  uid: string,
+  format: 'rewarded' | 'rewarded_interstitial' = 'rewarded',
+  options?: { force?: boolean }
+): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  if (pubSet.admobEnabled === false) return false;
+  if (format === 'rewarded' && pubSet.admobRewardedEnabled === false) return false;
+  if (format === 'rewarded_interstitial' && pubSet.admobRewardedInterstitialEnabled === false) {
+    return false;
+  }
+  if (!options?.force && Date.now() < preloadNoFillCooldownUntilMs) {
+    return false;
+  }
+  if (activeRewardedWatchPromise) return false;
+  if (activeRewardedPreloadPromise) return activeRewardedPreloadPromise;
+
+  const adUnitId = resolveAdMobUnitId(pubSet, format);
+  if (!adUnitId) return false;
+
+  activeRewardedPreloadPromise = (async () => {
+    try {
+      const ready = await ensureAdMobReady(pubSet);
+      if (!ready) return false;
+
+      if (format === 'rewarded') {
+        const status = await checkRewardedAdReady();
+        if (status.ready && (!status.adUnitId || status.adUnitId === adUnitId)) {
+          return true;
+        }
+        await AGAdMob.loadRewarded({ adUnitId, userId: uid, customData: '' });
+      } else {
+        await AGAdMob.loadRewardedInterstitial({ adUnitId, userId: uid, customData: '' });
+      }
+      preloadNoFillCooldownUntilMs = 0;
+      return true;
+    } catch (err) {
+      const raw = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      if (
+        raw.includes('no fill') ||
+        raw.includes('publisher data not found') ||
+        raw.includes('code=3')
+      ) {
+        preloadNoFillCooldownUntilMs = Date.now() + PRELOAD_NO_FILL_COOLDOWN_MS;
+      }
+      return false;
+    } finally {
+      activeRewardedPreloadPromise = null;
+    }
+  })();
+
+  return activeRewardedPreloadPromise;
+}
+
+function getPendingVerifyStorageKey(uid: string): string {
+  return `${PENDING_VERIFY_KEY_PREFIX}${uid}`;
+}
+
+export function readPendingAdMobVerifications(uid: string): PendingAdMobVerification[] {
+  if (!uid || typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(getPendingVerifyStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const maxAgeMs = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    return parsed.filter(
+      (item): item is PendingAdMobVerification =>
+        Boolean(
+          item &&
+            typeof item.nonce === 'string' &&
+            typeof item.signature === 'string' &&
+            (item.format === 'rewarded' || item.format === 'rewarded_interstitial') &&
+            typeof item.watchedAtMs === 'number' &&
+            now - item.watchedAtMs < maxAgeMs
+        )
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function savePendingAdMobVerification(
+  uid: string,
+  item: PendingAdMobVerification
+): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const existing = readPendingAdMobVerifications(uid).filter((x) => x.nonce !== item.nonce);
+    existing.push(item);
+    localStorage.setItem(getPendingVerifyStorageKey(uid), JSON.stringify(existing.slice(-10)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearPendingAdMobVerification(uid: string, nonce: string): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const next = readPendingAdMobVerifications(uid).filter((x) => x.nonce !== nonce);
+    if (next.length === 0) {
+      localStorage.removeItem(getPendingVerifyStorageKey(uid));
+    } else {
+      localStorage.setItem(getPendingVerifyStorageKey(uid), JSON.stringify(next));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isTransientVerifyFailure(err: unknown, status?: number): boolean {
+  if (typeof status === 'number' && (status === 408 || status === 429 || status >= 500)) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    msg.includes('temporarily unavailable') ||
+    msg.includes('network') ||
+    msg.includes('timeout') ||
+    msg.includes('aborted') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed')
+  );
+}
+
+export async function retryPendingAdMobVerifications(
+  uid: string
+): Promise<VerifiedAdMobWatchResult[]> {
+  const pending = readPendingAdMobVerifications(uid);
+  if (pending.length === 0) return [];
+  const resolved: VerifiedAdMobWatchResult[] = [];
+  for (const item of pending) {
+    try {
+      const verified = await verifyAdMobRewardClaim({
+        nonce: item.nonce,
+        signature: item.signature,
+        format: item.format,
+        nativeRewarded: true,
+        purpose: item.purpose,
+      });
+      clearPendingAdMobVerification(uid, item.nonce);
+      resolved.push({
+        nonce: item.nonce,
+        coinsApproved: verified.coinsApproved || item.expectedCoins,
+        verificationMethod: verified.verificationMethod,
+        transactionId: verified.transactionId,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (
+        msg.includes('already claimed') ||
+        msg.includes('already used') ||
+        msg.includes('expired') ||
+        msg.includes('invalid') ||
+        msg.includes('mismatch')
+      ) {
+        clearPendingAdMobVerification(uid, item.nonce);
+      }
+      // Keep transient failures for the next reconnect/retry cycle
+    }
+  }
+  return resolved;
+}
+
+let activeRewardedWatchPromise: Promise<VerifiedAdMobWatchResult> | null = null;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = REWARD_API_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
 
 async function postRewardApiJson<T extends { error?: string }>(
   endpoint: string,
@@ -583,25 +832,30 @@ async function postRewardApiJson<T extends { error?: string }>(
   }
 
   let token = await user.getIdToken();
-  let resp = await fetch(resolveApiUrl(endpoint), {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (resp.status === 401) {
-    token = await user.getIdToken(true);
-    resp = await fetch(resolveApiUrl(endpoint), {
+  const makeRequest = (authToken: string) =>
+    fetchWithTimeout(resolveApiUrl(endpoint), {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${authToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
     });
+
+  let resp: Response;
+  try {
+    resp = await makeRequest(token);
+  } catch {
+    // One transient network/timeout retry
+    resp = await makeRequest(token);
+  }
+
+  if (resp.status === 401) {
+    token = await user.getIdToken(true);
+    resp = await makeRequest(token);
+  } else if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 600));
+    resp = await makeRequest(token);
   }
 
   const data = await safeParseJsonResponse<T>(resp);
@@ -701,12 +955,12 @@ export async function watchVerifiedAdMobRewardedAd(
   uid: string,
   format: 'rewarded' | 'rewarded_interstitial',
   expectedCoins: number
-): Promise<{ nonce: string; coinsApproved: number; verificationMethod: string }> {
+): Promise<VerifiedAdMobWatchResult> {
   if (activeRewardedWatchPromise) {
     return activeRewardedWatchPromise;
   }
 
-  const run = async () => {
+  const run = async (): Promise<VerifiedAdMobWatchResult> => {
     if (!isCapacitorNative()) {
       throw new Error(
         'Google AdMob Rewarded Video Ads run inside the official AG BATTLE Android APK.'
@@ -781,19 +1035,39 @@ export async function watchVerifiedAdMobRewardedAd(
       throw new Error('Ad closed before completion. Watch the full ad to earn AG Coins.');
     }
 
-    const verified = await verifyAdMobRewardClaim({
-      nonce: session.nonce,
-      signature: session.signature,
-      format,
-      nativeRewarded: true,
-      purpose: 'watch_and_earn',
-    });
+    try {
+      const verified = await verifyAdMobRewardClaim({
+        nonce: session.nonce,
+        signature: session.signature,
+        format,
+        nativeRewarded: true,
+        purpose: 'watch_and_earn',
+      });
 
-    return {
-      nonce: session.nonce,
-      coinsApproved: verified.coinsApproved,
-      verificationMethod: verified.verificationMethod,
-    };
+      return {
+        nonce: session.nonce,
+        coinsApproved: verified.coinsApproved,
+        verificationMethod: verified.verificationMethod,
+        transactionId: verified.transactionId,
+      };
+    } catch (err) {
+      if (isTransientVerifyFailure(err)) {
+        savePendingAdMobVerification(uid, {
+          nonce: session.nonce,
+          signature: session.signature,
+          format,
+          purpose: 'watch_and_earn',
+          expectedCoins: session.expectedCoins ?? expectedCoins,
+          watchedAtMs: Date.now(),
+        });
+        throw new RewardVerificationDeferredError(
+          'Reward verification is temporarily pending. Your completed ad is saved and will verify automatically when the reward server reconnects.',
+          session.nonce,
+          session.expectedCoins ?? expectedCoins
+        );
+      }
+      throw err;
+    }
   };
 
   activeRewardedWatchPromise = run().finally(() => {

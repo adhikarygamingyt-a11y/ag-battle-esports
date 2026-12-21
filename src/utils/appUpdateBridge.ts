@@ -8,8 +8,10 @@ import {
   formatApkSizeLabel,
   isValidApkDownloadTarget,
   isValidHttpsUrl,
+  isValidSemverVersion,
   mergePermanentApkReleases,
   normalizeUnifiedApkRelease,
+  OFFICIAL_APK_DOWNLOAD_PAGE_URL,
 } from './apkVersionUtils';
 import { isCapacitorNative, resolveApiUrl, safeParseJsonResponse } from './capacitorBridge';
 
@@ -20,6 +22,8 @@ export {
   formatApkSizeLabel,
   isValidApkDownloadTarget,
   isValidHttpsUrl,
+  isValidSemverVersion,
+  OFFICIAL_APK_DOWNLOAD_PAGE_URL,
 };
 
 export interface InstalledAppInfo {
@@ -44,6 +48,7 @@ export interface RemoteApkReleaseInfo {
   minSupportedVersion: string;
   minSupportedVersionCode: number;
   downloadUrl: string;
+  officialDownloadPageUrl?: string;
   fileName: string;
   sizeBytes: number;
   releaseDate: string;
@@ -221,21 +226,59 @@ export function mergeRemoteApkRelease(
 
   const archiveTop = archive[0];
   const fsUrl = isValidApkDownloadTarget(fs.apkDownloadUrl) ? fs.apkDownloadUrl!.trim() : '';
-  const apiUrl = isValidApkDownloadTarget(apiData?.downloadUrl) ? apiData!.downloadUrl!.trim() : '';
+  const rawApiDownloadUrl =
+    apiData?.downloadUrl ||
+    (apiData as { download_url?: string } | null)?.download_url ||
+    '';
+  const apiUrl = isValidApkDownloadTarget(rawApiDownloadUrl) ? rawApiDownloadUrl.trim() : '';
   const fsCode = Math.max(0, Math.floor(Number(fs.latestVersionCode ?? 0) || 0));
   const apiCode = Math.max(0, Math.floor(Number(apiData?.versionCode ?? 0) || 0));
   const topCode = archiveTop ? archiveTop.versionCode : 0;
-  const apiVersionName = (apiData?.versionName || apiData?.version || '').trim();
-  const fsVersionName = (fs.appVersion || '2.4.0').trim();
+  const apiVersionName = (
+    (apiData as { latest_version?: string } | null)?.latest_version ||
+    apiData?.versionName ||
+    apiData?.version ||
+    ''
+  ).trim();
+  const hasExplicitFsVersion = Boolean((fs.appVersion || '').trim());
+  const fsVersionName = (fs.appVersion || '').trim();
+  const topVersionName = (archiveTop?.versionName || '').trim();
+
+  // Compare strictly by semantic version first so v3.0.0 always beats v2.4.0
+  // even when versionCode metadata is missing or equal.
+  const apiVsFsSemver =
+    isValidSemverVersion(apiVersionName) && isValidSemverVersion(fsVersionName)
+      ? compareSemverVersions(apiVersionName, fsVersionName)
+      : isValidSemverVersion(apiVersionName) && !hasExplicitFsVersion
+      ? 1
+      : 0;
+  const topVsBestSemver =
+    archiveTop && isValidSemverVersion(topVersionName)
+      ? Math.max(
+          isValidSemverVersion(fsVersionName) ? compareSemverVersions(topVersionName, fsVersionName) : 1,
+          isValidSemverVersion(apiVersionName) ? compareSemverVersions(topVersionName, apiVersionName) : 1
+        )
+      : 0;
+  const topBeatsBothBySemver =
+    Boolean(archiveTop) &&
+    isValidSemverVersion(topVersionName) &&
+    (!isValidSemverVersion(fsVersionName) || compareSemverVersions(topVersionName, fsVersionName) >= 0) &&
+    (!isValidSemverVersion(apiVersionName) || compareSemverVersions(topVersionName, apiVersionName) >= 0);
 
   const preferArchiveTop =
     Boolean(archiveTop) &&
-    (topCode > Math.max(fsCode, apiCode) || (!fsUrl && !apiUrl) || (topCode >= fsCode && topCode >= apiCode));
+    (topBeatsBothBySemver ||
+      topVsBestSemver > 0 ||
+      topCode > Math.max(fsCode, apiCode) ||
+      (!fsUrl && !apiUrl));
 
   const useApiRelease =
     !preferArchiveTop &&
     Boolean(apiUrl) &&
-    (!fsUrl || apiCode > fsCode || (apiCode === fsCode && apiData?.source === 'github_release'));
+    (!fsUrl ||
+      apiVsFsSemver > 0 ||
+      (apiVsFsSemver === 0 &&
+        (apiCode > fsCode || (apiCode === fsCode && apiData?.source === 'github_release'))));
 
   const downloadUrl = preferArchiveTop
     ? archiveTop.downloadUrl
@@ -252,7 +295,7 @@ export function mergeRemoteApkRelease(
   );
   const versionName =
     (preferArchiveTop
-      ? archiveTop.versionName || fsVersionName || apiVersionName
+      ? archiveTop.versionName || apiVersionName || fsVersionName
       : useApiRelease
       ? apiVersionName || fsVersionName
       : fsVersionName || apiVersionName) || '2.4.0';
@@ -264,13 +307,21 @@ export function mergeRemoteApkRelease(
     )
   );
   const minSupportedVersion =
-    (fs.minSupportedVersion || apiData?.minSupportedVersion || '2.0.0').trim() || '2.0.0';
+    (
+      (apiData as { minimum_supported_version?: string } | null)?.minimum_supported_version ||
+      fs.minSupportedVersion ||
+      apiData?.minSupportedVersion ||
+      '2.0.0'
+    ).trim() || '2.0.0';
 
   const updateAvailable =
     fs.updateAvailable !== undefined
       ? fs.updateAvailable !== false
       : apiData?.updateAvailable !== false;
-  const forceUpdate = Boolean(fs.forceUpdate ?? archiveTop?.isForceUpdate ?? apiData?.forceUpdate ?? false);
+  const apiMandatory = (apiData as { mandatory_update?: boolean } | null)?.mandatory_update;
+  const forceUpdate = Boolean(
+    fs.forceUpdate ?? archiveTop?.isForceUpdate ?? apiMandatory ?? apiData?.forceUpdate ?? false
+  );
 
   const whatsNew =
     (
@@ -314,7 +365,8 @@ export function mergeRemoteApkRelease(
     minSupportedVersion,
     minSupportedVersionCode,
     downloadUrl,
-    fileName: (preferArchiveTop ? archiveTop.fileName : apiData?.fileName || 'AG-BATTLE.apk').trim(),
+    officialDownloadPageUrl: OFFICIAL_APK_DOWNLOAD_PAGE_URL,
+    fileName: (preferArchiveTop ? archiveTop.fileName : apiData?.fileName || `AG-BATTLE-v${versionName}.apk`).trim(),
     sizeBytes: Math.max(
       0,
       Number((preferArchiveTop ? archiveTop.sizeBytes : apiData?.sizeBytes) || fs.apkFileSizeBytes || 0)
@@ -324,14 +376,12 @@ export function mergeRemoteApkRelease(
     updateTitle: (
       fs.updateTitle ||
       apiData?.updateTitle ||
-      DEFAULT_PUBLIC_SETTINGS.updateTitle ||
-      'NEW UPDATE AVAILABLE!'
+      'NEW VERSION AVAILABLE!'
     ).trim(),
     updateDescription: (
       fs.updateDescription ||
       apiData?.updateDescription ||
-      DEFAULT_PUBLIC_SETTINGS.updateDescription ||
-      'Please update your AG BATTLE application to the latest version to continue enjoying the best gaming experience.'
+      'A new version of AG BATTLE is now available.'
     ).trim(),
     whatsNew,
     githubRepo: (fs.apkGithubRepo || apiData?.githubRepo || '').trim(),
@@ -344,14 +394,6 @@ export function evaluateApkUpdateStatus(
   installed: InstalledAppInfo,
   release: RemoteApkReleaseInfo
 ): ApkUpdateEvaluation {
-  if (!release.configured || !isValidApkDownloadTarget(release.downloadUrl)) {
-    return {
-      mode: 'up_to_date',
-      reason: 'no_download_url',
-      installed,
-      release,
-    };
-  }
   if (release.updateAvailable === false) {
     return {
       mode: 'up_to_date',
@@ -360,22 +402,40 @@ export function evaluateApkUpdateStatus(
       release,
     };
   }
+  const hasDownloadTarget =
+    isValidApkDownloadTarget(release.downloadUrl) ||
+    isValidHttpsUrl(release.officialDownloadPageUrl);
+  if (!release.configured && !hasDownloadTarget) {
+    return {
+      mode: 'up_to_date',
+      reason: 'no_download_url',
+      installed,
+      release,
+    };
+  }
 
   const installedCode = Math.max(0, Math.floor(Number(installed.versionCode) || 0));
-  const latestCode = Math.max(1, Math.floor(Number(release.versionCode) || 0));
-  const minCode = Math.max(1, Math.floor(Number(release.minSupportedVersionCode) || 0));
+  const latestCode = Math.max(0, Math.floor(Number(release.versionCode) || 0));
+  const minCode = Math.max(0, Math.floor(Number(release.minSupportedVersionCode) || 0));
 
-  const isBelowMinByCode = installedCode > 0 && installedCode < minCode;
-  const isBelowMinBySemver =
-    installedCode <= minCode &&
-    compareSemverVersions(installed.versionName, release.minSupportedVersion) < 0;
-  const isBelowMin = isBelowMinByCode || isBelowMinBySemver;
+  const semverVsMin =
+    isValidSemverVersion(installed.versionName) && isValidSemverVersion(release.minSupportedVersion)
+      ? compareSemverVersions(installed.versionName, release.minSupportedVersion)
+      : 0;
+  const semverVsLatest =
+    isValidSemverVersion(installed.versionName) && isValidSemverVersion(release.versionName)
+      ? compareSemverVersions(installed.versionName, release.versionName)
+      : 0;
 
-  const isBelowLatestByCode = installedCode > 0 && installedCode < latestCode;
-  const isBelowLatestBySemver =
-    installedCode <= latestCode &&
-    compareSemverVersions(installed.versionName, release.versionName) < 0;
-  const isBelowLatest = isBelowLatestByCode || isBelowLatestBySemver;
+  // Semantic version takes priority when valid (e.g., 1.0.0 < 2.0.0 < 3.0.0);
+  // fall back to Android versionCode only when semver strings match or are absent.
+  const isBelowMin =
+    semverVsMin < 0 ||
+    (semverVsMin === 0 && minCode > 0 && installedCode > 0 && installedCode < minCode);
+
+  const isBelowLatest =
+    semverVsLatest < 0 ||
+    (semverVsLatest === 0 && latestCode > 0 && installedCode > 0 && installedCode < latestCode);
 
   if (isBelowMin) {
     return {
@@ -420,6 +480,46 @@ export async function getInstalledAndroidAppInfo(): Promise<InstalledAppInfo | n
   }
 }
 
+const LAST_VERIFIED_VERSION_KEY = 'ag_battle_last_verified_release_v1';
+
+function saveLastVerifiedRelease(info: RemoteApkReleaseInfo): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      LAST_VERIFIED_VERSION_KEY,
+      JSON.stringify({
+        savedAtMs: Date.now(),
+        versionName: info.versionName,
+        versionCode: info.versionCode,
+        minSupportedVersion: info.minSupportedVersion,
+        minSupportedVersionCode: info.minSupportedVersionCode,
+        forceUpdate: info.forceUpdate,
+        updateAvailable: info.updateAvailable,
+        downloadUrl: info.downloadUrl,
+        officialDownloadPageUrl: info.officialDownloadPageUrl || OFFICIAL_APK_DOWNLOAD_PAGE_URL,
+        fileName: info.fileName,
+        releaseDate: info.releaseDate,
+        whatsNew: info.whatsNew,
+        configured: info.configured,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readLastVerifiedRelease(): RawApkApiData | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LAST_VERIFIED_VERSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as RawApkApiData;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRemoteApkReleaseInfo(
   pubSet?: PublicSettings,
   bypassCache = false,
@@ -427,41 +527,83 @@ export async function fetchRemoteApkReleaseInfo(
 ): Promise<RemoteApkReleaseInfo> {
   let apiData: RawApkApiData | null = null;
   let apiReleases: Array<Record<string, unknown>> = [];
-  try {
-    const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
-    const [infoResp, relResp] = await Promise.all([
-      fetch(resolveApiUrl(endpoint), { cache: 'no-store' }),
-      fetch(resolveApiUrl(bypassCache ? '/api/app/releases?refresh=1' : '/api/app/releases'), {
-        cache: 'no-store',
-      }).catch(() => null),
-    ]);
-    if (infoResp.ok) {
-      apiData = await safeParseJsonResponse(infoResp);
-    }
-    if (relResp && relResp.ok) {
-      const parsedRel = await safeParseJsonResponse<{ releases?: Array<Record<string, unknown>> }>(relResp);
-      if (Array.isArray(parsedRel?.releases)) {
-        apiReleases = parsedRel.releases;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  if (!isOffline) {
+    try {
+      const endpoint = bypassCache ? '/api/app/apk-info?refresh=1' : '/api/app/apk-info';
+      const versionEndpoint = bypassCache ? '/api/app/version?refresh=1' : '/api/app/version';
+      const [infoResp, relResp, verResp] = await Promise.all([
+        fetch(resolveApiUrl(endpoint), { cache: 'no-store' }).catch(() => null),
+        fetch(resolveApiUrl(bypassCache ? '/api/app/releases?refresh=1' : '/api/app/releases'), {
+          cache: 'no-store',
+        }).catch(() => null),
+        fetch(resolveApiUrl(versionEndpoint), { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (infoResp && infoResp.ok) {
+        apiData = await safeParseJsonResponse(infoResp);
       }
+      if (verResp && verResp.ok) {
+        const verData = await safeParseJsonResponse<RawApkApiData>(verResp);
+        if (verData) {
+          const infoVer = (apiData?.versionName || apiData?.version || '').trim();
+          const verVer = (
+            (verData as { latest_version?: string }).latest_version ||
+            verData.versionName ||
+            verData.version ||
+            ''
+          ).trim();
+          const verIsNewer =
+            isValidSemverVersion(verVer) &&
+            (!isValidSemverVersion(infoVer) || compareSemverVersions(verVer, infoVer) > 0);
+          apiData = verIsNewer
+            ? { ...(apiData || {}), ...verData }
+            : { ...verData, ...(apiData || {}) };
+        }
+      }
+      if (relResp && relResp.ok) {
+        const parsedRel = await safeParseJsonResponse<{ releases?: Array<Record<string, unknown>> }>(relResp);
+        if (Array.isArray(parsedRel?.releases)) {
+          apiReleases = parsedRel.releases;
+        }
+      }
+    } catch {
+      apiData = null;
     }
-  } catch {
-    apiData = null;
   }
-  return mergeRemoteApkRelease(
+
+  if (!apiData) {
+    apiData = readLastVerifiedRelease();
+  }
+
+  const merged = mergeRemoteApkRelease(
     apiData ? { ...apiData, releases: apiReleases.length > 0 ? apiReleases : apiData.releases } : { releases: apiReleases },
     pubSet,
     firestoreReleases
   );
+
+  if (!isOffline && merged.configured) {
+    saveLastVerifiedRelease(merged);
+  }
+  return merged;
 }
 
 export async function checkForApkUpdate(
   pubSet?: PublicSettings,
   bypassCache = false
 ): Promise<ApkUpdateEvaluation | null> {
-  const installed = await getInstalledAndroidAppInfo();
-  if (!installed) return null;
-  const release = await fetchRemoteApkReleaseInfo(pubSet, bypassCache);
-  return evaluateApkUpdateStatus(installed, release);
+  try {
+    const installed = await getInstalledAndroidAppInfo();
+    if (!installed) return null;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const release = await fetchRemoteApkReleaseInfo(pubSet, bypassCache);
+    if (isOffline && !release.configured) {
+      return null;
+    }
+    return evaluateApkUpdateStatus(installed, release);
+  } catch {
+    return null;
+  }
 }
 
 export async function startApkDownloadAndInstall(options: {

@@ -1,5 +1,5 @@
 import { AlertTriangle, Coins, Film, Loader2, RefreshCw, ShieldCheck, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { PublicSettings, Tournament } from '../types/ag';
 import { formatFriendlyAdError, watchJoinAdMobRewardedAd } from '../utils/admobBridge';
 import { AgCoinIcon } from './AgCoinIcon';
@@ -23,9 +23,12 @@ export function WatchJoinAdModal({
 }: WatchJoinAdModalProps) {
   const [phase, setPhase] = useState<'loading' | 'verifying' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const inFlightRef = useRef(false);
 
   const startAdFlow = useCallback(
     async (target: Tournament) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       setPhase('loading');
       setErrorMessage('');
       try {
@@ -41,6 +44,8 @@ export function WatchJoinAdModal({
             'Unable to load the Google AdMob rewarded video right now.'
           )
         );
+      } finally {
+        inFlightRef.current = false;
       }
     },
     [onAdVerifiedContinue, pubSet, uid]

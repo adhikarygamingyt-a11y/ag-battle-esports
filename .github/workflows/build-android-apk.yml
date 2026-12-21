@@ -2,6 +2,8 @@ name: Build & Release AG BATTLE Android APK
 
 on:
   push:
+    tags:
+      - 'v*.*.*'
     branches:
       - main
       - master
@@ -9,13 +11,34 @@ on:
       - '**.md'
       - 'releases/**'
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Semantic version name (e.g. 2.0.0 — leave blank to auto-increment)'
+        required: false
+        default: ''
+        type: string
+      version_code:
+        description: 'Android versionCode integer (optional — leave blank to auto-increment)'
+        required: false
+        default: ''
+        type: string
+      release_notes:
+        description: 'Release notes shown on GitHub Releases and the update screen'
+        required: false
+        default: ''
+        type: string
+      force_update:
+        description: 'Mark this release as mandatory update in release metadata'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
 
 jobs:
   build-android:
-    name: Build, Verify & Publish AG-BATTLE.apk
+    name: Build, Verify & Publish AG-BATTLE APK Release
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -33,17 +56,6 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-
-      - name: Verify Java environment
-        run: |
-          java -version
-          echo "JAVA_HOME=${JAVA_HOME}"
-          JAVA_MAJOR=$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n 1)
-          if [ -z "$JAVA_MAJOR" ] || [ "$JAVA_MAJOR" -lt 17 ]; then
-            echo "ERROR: Java 17+ is required (detected: '${JAVA_MAJOR:-unknown}')."
-            exit 1
-          fi
-          echo "Verified Java major version: ${JAVA_MAJOR}"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -76,22 +88,60 @@ jobs:
             '
             echo "Injected production AdMob App ID."
           else
-            echo "No ADMOB_ANDROID_APP_ID secret override set; using admob_app_id configured in android/app/src/main/res/values/strings.xml."
+            echo "Using admob_app_id configured in android/app/src/main/res/values/strings.xml."
           fi
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Compute auto-incremented version & unique release tag
+      - name: Compute semantic version & unique release tag
         id: version
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          CODE=$((240 + GITHUB_RUN_NUMBER))
-          NAME="2.4.${GITHUB_RUN_NUMBER}"
-          TAG="v2.4.${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          if [ -n "$INPUT_VERSION_NAME" ]; then
+            NAME=$(echo "$INPUT_VERSION_NAME" | sed 's/^v//' | tr -cd '0-9.')
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ] && echo "${GITHUB_REF_NAME}" | grep -qE '^v[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            NAME=$(echo "${GITHUB_REF_NAME}" | sed 's/^v//')
+          else
+            NAME="2.4.${GITHUB_RUN_NUMBER}"
+          fi
+
+          if ! echo "$NAME" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: Invalid semantic version '$NAME'. Expected format like 2.0.0."
+            exit 1
+          fi
+
+          if [ -n "$INPUT_VERSION_CODE" ] && echo "$INPUT_VERSION_CODE" | grep -qE '^[0-9]+$'; then
+            CODE="$INPUT_VERSION_CODE"
+          else
+            MAJOR=$(echo "$NAME" | cut -d. -f1)
+            MINOR=$(echo "$NAME" | cut -d. -f2)
+            PATCH=$(echo "$NAME" | cut -d. -f3)
+            COMPUTED=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+            if [ "$COMPUTED" -lt 1 ]; then
+              COMPUTED=$((240 + GITHUB_RUN_NUMBER))
+            fi
+            CODE="$COMPUTED"
+          fi
+
+          TAG="v${NAME}"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Building AG BATTLE v${NAME} (versionCode ${CODE}, tag ${TAG})"
+          echo "file_name=AG-BATTLE-v${NAME}.apk" >> "$GITHUB_OUTPUT"
+          echo "Preparing AG BATTLE v${NAME} (versionCode ${CODE}, tag ${TAG})"
+
+      - name: Ensure release tag does not already exist (never overwrite older releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${TAG} already exists! Bump the version number — older releases are never overwritten."
+            exit 1
+          fi
 
       - name: Decode Release Keystore (if configured)
         id: keystore
@@ -104,7 +154,7 @@ jobs:
             echo "Release keystore decoded."
           else
             echo "has_keystore=false" >> "$GITHUB_OUTPUT"
-            echo "No ANDROID_KEYSTORE_BASE64 secret found; will produce Debug APK."
+            echo "No ANDROID_KEYSTORE_BASE64 secret found; producing Debug-signed APK."
           fi
 
       - name: Build Debug APK
@@ -124,43 +174,30 @@ jobs:
         run: |
           ./gradlew assembleRelease --no-daemon --stacktrace -PagVersionCode=${{ steps.version.outputs.code }} -PagVersionName=${{ steps.version.outputs.name }}
 
-      - name: Verify & Stage APK Outputs
+      - name: Verify & Stage Clean APK Asset
         id: pack
         run: |
           STAGE_DIR="${RUNNER_TEMP}/ag-battle-apks"
-          mkdir -p "$STAGE_DIR" releases
+          mkdir -p "$STAGE_DIR"
           VERSION_NAME="${{ steps.version.outputs.name }}"
+          ASSET_NAME="${{ steps.version.outputs.file_name }}"
           DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
 
-          if [ ! -f "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
-            echo "ERROR: Debug APK not found or empty at $DEBUG_APK"
-            find android/app/build/outputs/apk -type f 2>/dev/null || true
+          if [ -f "$RELEASE_APK" ] && [ -s "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" "$STAGE_DIR/${ASSET_NAME}"
+            echo "build_type=signed_release" >> "$GITHUB_OUTPUT"
+          elif [ -f "$DEBUG_APK" ] && [ -s "$DEBUG_APK" ]; then
+            cp "$DEBUG_APK" "$STAGE_DIR/${ASSET_NAME}"
+            echo "build_type=debug_signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "ERROR: No compiled APK found."
             exit 1
           fi
 
-          cp "$DEBUG_APK" "$STAGE_DIR/ag-battle-v${VERSION_NAME}-debug.apk"
-          if [ -f "$RELEASE_APK" ] && [ -s "$RELEASE_APK" ]; then
-            PRIMARY_APK="$RELEASE_APK"
-            cp "$RELEASE_APK" "$STAGE_DIR/ag-battle-v${VERSION_NAME}-release.apk"
-            cp "$RELEASE_APK" "$STAGE_DIR/AG-BATTLE-v${VERSION_NAME}.apk"
-            cp "$RELEASE_APK" "$STAGE_DIR/AG-BATTLE.apk"
-            cp "$RELEASE_APK" "releases/AG-BATTLE.apk"
-            echo "build_type=signed_release" >> "$GITHUB_OUTPUT"
-          else
-            PRIMARY_APK="$DEBUG_APK"
-            cp "$DEBUG_APK" "$STAGE_DIR/AG-BATTLE-v${VERSION_NAME}.apk"
-            cp "$DEBUG_APK" "$STAGE_DIR/AG-BATTLE.apk"
-            cp "$DEBUG_APK" "releases/AG-BATTLE.apk"
-            echo "build_type=debug_signed" >> "$GITHUB_OUTPUT"
-          fi
-
-          (cd "$STAGE_DIR" && sha256sum *.apk > SHA256SUMS.txt)
-          cp "$STAGE_DIR/SHA256SUMS.txt" releases/SHA256SUMS.txt
-
-          APK_FILE="$STAGE_DIR/AG-BATTLE.apk"
+          APK_FILE="$STAGE_DIR/${ASSET_NAME}"
           SIZE_BYTES=$(stat -c%s "$APK_FILE")
-          echo "APK size: $SIZE_BYTES bytes"
+          echo "Staged ${ASSET_NAME} (${SIZE_BYTES} bytes)"
           if [ "$SIZE_BYTES" -lt 1000000 ]; then
             echo "ERROR: APK file unexpectedly small ($SIZE_BYTES bytes)"
             exit 1
@@ -168,112 +205,91 @@ jobs:
 
           unzip -tq "$APK_FILE"
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
           BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_FILE")
           echo "$BADGING" | head -n 5
           echo "$BADGING" | grep -q "package: name='com.agbattle.app'"
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$APK_FILE"
 
-          echo "stage_dir=$STAGE_DIR" >> "$GITHUB_OUTPUT"
-          echo "primary_apk=$APK_FILE" >> "$GITHUB_OUTPUT"
-          echo "versioned_apk=$STAGE_DIR/AG-BATTLE-v${VERSION_NAME}.apk" >> "$GITHUB_OUTPUT"
-          echo "checksums_file=$STAGE_DIR/SHA256SUMS.txt" >> "$GITHUB_OUTPUT"
+          SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          echo "apk_path=$APK_FILE" >> "$GITHUB_OUTPUT"
+          echo "size_bytes=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK Build Artifact
+      - name: Upload Backup Actions Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ag-battle-apk-v${{ steps.version.outputs.name }}
-          path: ${{ steps.pack.outputs.primary_apk }}
+          name: AG-BATTLE-v${{ steps.version.outputs.name }}
+          path: ${{ steps.pack.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 90
 
-      - name: Publish APK to GitHub Releases
+      - name: Create Draft Release, Upload APK, Verify Asset & Publish
         id: release
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VNAME: ${{ steps.version.outputs.name }}
+          VCODE: ${{ steps.version.outputs.code }}
+          ASSET_NAME: ${{ steps.version.outputs.file_name }}
+          APK_PATH: ${{ steps.pack.outputs.apk_path }}
+          BUILD_TYPE: ${{ steps.pack.outputs.build_type }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
+          FORCE_UPDATE: ${{ inputs.force_update }}
         run: |
-          gh --version
-          APK_PRIMARY="${{ steps.pack.outputs.primary_apk }}"
-          APK_VERSIONED="${{ steps.pack.outputs.versioned_apk }}"
-          CHECKSUMS="${{ steps.pack.outputs.checksums_file }}"
-          if [ ! -s "$APK_PRIMARY" ] || [[ "$APK_PRIMARY" != *.apk ]]; then
-            echo "::warning::Verified APK missing before release creation."
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: Verified APK missing before release creation."
             exit 1
           fi
 
-          TAG="${{ steps.version.outputs.tag }}"
-          TITLE="AG BATTLE v${{ steps.version.outputs.name }} (Build #${{ github.run_number }})"
-          NOTES=$(cat <<EOF
-          AG BATTLE Android APK automated build.
+          TITLE="AG BATTLE v${VNAME}"
+          NOTES_INTRO="${CUSTOM_NOTES:-Official AG BATTLE v${VNAME} Android release.}"
+          cat <<EOF > RELEASE_NOTES.md
+          ${NOTES_INTRO}
 
-          - **Version:** v${{ steps.version.outputs.name }} (versionCode ${{ steps.version.outputs.code }})
-          - **Build Type:** ${{ steps.pack.outputs.build_type }}
-          - **Run:** #${{ github.run_number }} (attempt ${{ github.run_attempt }})
-          - **Commit:** ${{ github.sha }}
-          - **Download:** Click **AG-BATTLE.apk** under Assets below to install on Android.
+          - **Version:** v${VNAME} (Code #${VCODE})
+          - **Build Type:** ${BUILD_TYPE}
+          - **Mandatory Update:** ${FORCE_UPDATE:-false}
+          - **APK Asset:** \`${ASSET_NAME}\`
+          - **SHA-256:** \`${SHA256}\`
+          - **Official Download Page:** https://ag-battle.vercel.app/ag-battle-apk-download
           EOF
-          )
 
+          # Step 1: Create release as DRAFT so users never see an incomplete release without its APK
           gh release create "$TAG" \
-            "$APK_PRIMARY" \
-            "$APK_VERSIONED" \
-            "$CHECKSUMS" \
+            --draft \
             --target "${{ github.sha }}" \
             --title "$TITLE" \
-            --notes "$NOTES" \
-            --latest
+            --notes-file RELEASE_NOTES.md
 
-      - name: Commit /releases/AG-BATTLE.apk to Repository
-        id: commit_apk
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          SIZE_BYTES=$(stat -c%s releases/AG-BATTLE.apk)
-          if [ "$SIZE_BYTES" -gt 99614720 ]; then
-            echo "APK exceeds 95 MB git limit; skipping repository commit (available via GitHub Releases)."
-            exit 0
+          # Step 2: Upload the single clean APK asset matching the release version
+          gh release upload "$TAG" "$APK_PATH"
+
+          # Step 3: Verify the APK asset is attached and non-empty before publishing
+          ASSET_SIZE=$(gh release view "$TAG" --json assets --jq ".assets[] | select(.name == \"${ASSET_NAME}\") | .size")
+          echo "Verified uploaded asset ${ASSET_NAME} size: ${ASSET_SIZE} bytes"
+          if [ -z "$ASSET_SIZE" ] || [ "$ASSET_SIZE" -lt 1000000 ]; then
+            echo "ERROR: Uploaded asset ${ASSET_NAME} failed verification; keeping release as draft."
+            exit 1
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f releases/AG-BATTLE.apk releases/SHA256SUMS.txt
-          if git diff --cached --quiet; then
-            echo "No APK binary changes to commit."
-            exit 0
-          fi
+          # Step 4: Publish release and mark as latest stable
+          gh release edit "$TAG" --draft=false --latest
 
-          BRANCH="${GITHUB_REF_NAME:-main}"
-          git commit -m "chore(apk): publish AG-BATTLE.apk v${{ steps.version.outputs.name }} [skip ci]"
-          git pull --rebase origin "$BRANCH" || true
-          git push origin "HEAD:${BRANCH}"
+          RELEASE_URL=$(gh release view "$TAG" --json url --jq '.url')
+          echo "Published: ${RELEASE_URL}"
+          {
+            echo "### AG BATTLE v${VNAME} Published"
+            echo "- **Release:** [${TITLE}](${RELEASE_URL})"
+            echo "- **Asset:** \`${ASSET_NAME}\` (${ASSET_SIZE} bytes)"
+            echo "- **Download Website:** https://ag-battle.vercel.app/ag-battle-apk-download"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Report APK download result
-        if: always()
+      - name: Trigger Vercel Website Refresh (if configured)
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERCEL_DEPLOY_HOOK_URL: ${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          ARTIFACT_NAME="ag-battle-apk-v${{ steps.version.outputs.name }}"
-          if [ "${{ steps.release.outcome }}" = "success" ]; then
-            RELEASE_URL=$(gh release view "$TAG" --json url --jq '.url')
-            RELEASE_TITLE=$(gh release view "$TAG" --json name --jq '.name')
-            echo "Release Tag: $TAG"
-            echo "Release Title: $RELEASE_TITLE"
-            echo "Release URL: $RELEASE_URL"
-            echo "Asset Filename: AG-BATTLE.apk"
-            {
-              echo "### AG BATTLE APK Published"
-              echo "- **Release:** [$RELEASE_TITLE]($RELEASE_URL)"
-              echo "- **Direct Asset:** \`AG-BATTLE.apk\` (download from Release Assets)"
-              echo "- **Backup Actions Artifact:** \`$ARTIFACT_NAME\`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::GitHub Release creation failed, but APK build and Actions artifact upload succeeded."
-            {
-              echo "### AG BATTLE APK Build Succeeded (Release Warning)"
-              echo "- **Warning:** GitHub Release publishing did not succeed."
-              echo "- **Backup Actions Artifact:** Download \`$ARTIFACT_NAME\` from this workflow run's Artifacts section."
-            } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$VERCEL_DEPLOY_HOOK_URL" ] && echo "$VERCEL_DEPLOY_HOOK_URL" | grep -qE '^https://api\.vercel\.com/v1/integrations/deploy/'; then
+            curl -fsSL -X POST "$VERCEL_DEPLOY_HOOK_URL" >/dev/null
+            echo "Triggered Vercel deploy hook."
           fi

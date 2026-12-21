@@ -439,9 +439,7 @@ export function ApkDownloadPage() {
     formatApkReleaseDate(resolvedRelease.releaseDate) ||
     formatReleaseDateLabel(apkInfo.releaseDate, apkInfo.updatedAtMs);
   const whatsNewText = resolvedRelease.whatsNew;
-  const allArchiveReleases = resolvedRelease.allReleases;
   const previousReleases = resolvedRelease.previousReleases;
-  const visibleReleases = showAllReleases ? allArchiveReleases : allArchiveReleases.slice(0, 12);
   const packageName = resolvedRelease.packageName || 'com.agbattle.app';
   const githubRepo = resolvedRelease.githubRepo;
   const updatePaused = resolvedRelease.updateAvailable === false;
@@ -614,7 +612,7 @@ export function ApkDownloadPage() {
                 className="min-h-[50px] flex-1 rounded-xl bg-gradient-to-b from-[#1ea1ff] to-[#0d6ce8] hover:brightness-110 active:scale-[0.99] px-6 py-3 text-sm font-extrabold tracking-wider uppercase text-white inline-flex items-center justify-center gap-2 shadow-[0_12px_32px_rgba(14,120,255,0.38)] transition-[filter,transform] whitespace-nowrap"
               >
                 <ArrowDown className="w-4 h-4 shrink-0" />
-                <span>Download APK</span>
+                <span>Download Latest APK</span>
               </a>
             ) : (
               <button
@@ -815,12 +813,12 @@ export function ApkDownloadPage() {
               className="mt-2 text-3xl sm:text-4xl font-black uppercase tracking-tight text-white leading-none"
               style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
             >
-              Ready To Compete?
+              {appName} v{appVersion}
             </h2>
 
             <p className="mt-3 text-sm text-[#94a3b8] max-w-md mx-auto">
-              Get the official {appName} Android app
-              {hasDirectApk ? ` (${directApkName})` : ''} or contact our support desk for help.
+              Latest stable official Android release
+              {hasDirectApk ? ` (${directApkName})` : ''}. Older versions remain archived separately below.
             </p>
 
             {/* Release Metadata Strip */}
@@ -893,8 +891,7 @@ export function ApkDownloadPage() {
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span>
-                    Download {directApkName} · v{appVersion}
-                    {sizeLabel ? ` (${sizeLabel})` : ''}
+                    DOWNLOAD LATEST APK
                   </span>
                 </a>
               ) : (
@@ -994,7 +991,7 @@ export function ApkDownloadPage() {
             </p>
           </div>
 
-          {allArchiveReleases.length > 0 ? (
+          {previousReleases.length > 0 ? (
             <div
               id="release-history"
               className="mt-6 max-w-2xl mx-auto rounded-3xl border border-[#16294f] bg-[#081022] p-5 sm:p-6 space-y-4 scroll-mt-20"
@@ -1002,20 +999,20 @@ export function ApkDownloadPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold uppercase tracking-wider text-white">
-                    All APK Releases &amp; Release History
+                    Previous Release History
                   </h3>
                   <p className="text-[11px] text-[#94a3b8] mt-0.5">
-                    Complete chronological archive of AG BATTLE Android builds (newest first).
+                    Older archived builds remain available below. Always install the latest version above for the best experience.
                   </p>
                 </div>
                 <span className="text-[11px] font-mono text-[#7d8db0]">
-                  {allArchiveReleases.length} permanent build{allArchiveReleases.length === 1 ? '' : 's'}
+                  {previousReleases.length} older build{previousReleases.length === 1 ? '' : 's'}
                 </span>
               </div>
 
               <div className="space-y-3">
-                {visibleReleases.map((rel, idx) => {
-                  const isLatest = idx === 0;
+                {(showAllReleases ? previousReleases : previousReleases.slice(0, 8)).map((rel, idx) => {
+                  const isLatest = false;
                   const prevSize = formatApkSizeLabel(rel.sizeBytes);
                   const prevDateTime = formatApkReleaseDateTime(rel.releasedAtMs || rel.releaseDateIso);
                   return (
@@ -1080,7 +1077,7 @@ export function ApkDownloadPage() {
                 })}
               </div>
 
-              {allArchiveReleases.length > 12 ? (
+              {previousReleases.length > 8 ? (
                 <div className="pt-1 text-center">
                   <button
                     type="button"
@@ -1088,8 +1085,8 @@ export function ApkDownloadPage() {
                     className="min-h-[40px] px-4 rounded-xl border border-[#22417d] bg-[#0a1530] hover:bg-[#10214a] text-xs font-bold text-sky-300 cursor-pointer"
                   >
                     {showAllReleases
-                      ? 'Show Recent 12 Releases Only'
-                      : `View All ${allArchiveReleases.length} Historical Releases (${previousReleases.length} Previous)`}
+                      ? 'Show Recent 8 Previous Releases'
+                      : `View All ${previousReleases.length} Previous Releases`}
                   </button>
                 </div>
               ) : null}
