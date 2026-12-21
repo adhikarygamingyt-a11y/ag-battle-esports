@@ -1,4 +1,4 @@
-import { $i as onAuthStateChanged, $n as checkRewardedAdReady, $r as ShieldAlert, $t as submitUtrPayment, A as RedeemCodePhoto, Ai as CircleAlert, An as isPushSupported, Ar as discordProvider, At as extractInstagramHandle, B as isEmbeddedIframe, Bi as getDoc, Bn as resolvePushDestination, Br as Users, Bt as parseSpinSlices, C as loadMyAdminGrant, Ci as Download, Cn as getNotificationPermission, Ct as clearPendingAdMobReward, D as uploadManualScreenRecording, Di as Clock, Dn as hasInitializedNotificationBaseline, Dr as app, Dt as enqueuePendingAdMobReward, E as recoverPendingScreenRecordings, Ei as CloudUpload, En as hasDismissedPushPrompt, Er as OperationType, Et as deleteMyPlayerAccount, F as CameraPublisherClient, Fi as Bell, Fn as markNotificationBaselineInitialized, Fr as Zap, Ft as joinTournamentSlot, G as requestCameraPermissionOnly, Gi as query, Gn as unsubscribeDevicePush, Gr as TriangleAlert, Gt as recordBlockedLoginAttempt, H as openCameraLocalStream, Hi as limit, Hn as saveStoredActivityAlerts, Hr as UserPlus, Ht as performSpinAndWin, I as isAndroidDevice, Ii as BadgeCheck, In as markNotificationDelivered, Ir as X, It as loginPlayerWithEmail, J as startNativeAndroidScreenRecording, Ji as doc, Jn as getDefaultMatchBannerImage, Jr as Star, Jt as recordUserActivity, K as addNativeScreenStopListener, Ki as where, Kn as AG_PROMO_BANNER, Kr as Trash2, Kt as recordLoginSuccess, L as isCameraHardwareSupported, Li as ArrowUpRight, Ln as markPushPromptDismissed, Lr as Wallet, Lt as normalizeInstagramUrl, M as checkForApkUpdate, Mi as CheckCheck, Mn as loadStoredActivityAlerts, Mr as googleProvider, Mt as formatAuthError, N as mergeRemoteApkRelease, Ni as ChartColumn, Nn as markAllInboxNotificationsRead, Nr as handleFirestoreError, Nt as getTodayKey, O as upsertRecordingMetadata, Oi as CircleQuestionMark, On as initFcmForegroundIfConfigured, Or as auth, Ot as ensureUserProfile, P as openFallbackBrowserDownload, Pi as Camera, Pn as markInboxNotificationRead, Pr as isOwnerEmail, Pt as isAdminEmail, Qi as getRedirectResult, Qn as RewardVerificationDeferredError, Qr as ShieldCheck, Qt as sendResetPassword, R as isDisplayCapturePolicyAllowed, Ri as ArrowLeft, Rn as openAppNotificationSettings, Rr as Video, Rt as parseHiddenModes, S as validateSupportAttachmentFile, Si as ExternalLink, Sn as getDefaultPushDestinationUrl, Sr as App$1, St as clearCachedProfileLocally, T as createScreenRecordingId, Ti as Coins, Tn as hasDeliveredNotification, Tt as createLoginEventId, U as openScreenShareStream, Ui as onSnapshot, Un as scheduleBackgroundTestPush, Ur as Upload, Ut as readCachedProfileLocally, V as isScreenShareSupported, Vi as getDocFromServer, Vn as saveReadNotificationIds, Vr as User, Vt as parseWithdrawTierOptions, W as queryCameraPermissionState, Wi as orderBy, Wn as syncRawPushSubscription, Wr as Trophy, Wt as reconcilePendingAdMobRewards, X as uploadNativeAndroidRecordingChunked, Xi as GoogleAuthProvider, Xn as require_jsx_runtime, Xr as Smartphone, Xt as resolvePublicSettings, Y as stopNativeAndroidScreenRecording, Yi as FacebookAuthProvider, Yn as getDefaultModeImage, Yr as Sparkles, Yt as registerPlayerWithEmail, Z as TOURNAMENT_MODES, Zi as OAuthProvider, Zn as AGAdMob, Zr as Shield, Zt as restoreExistingSession, _ as sendSupportChatMessage, _i as Film, _n as deliverLocalOsNotification, _r as isCapacitorNative, _t as claimJoinMatchTask, a as BrandHeader, aa as require_client, ai as Paperclip, an as updateOnlinePresence, ar as preloadRewardedAd, at as DEFAULT_PUBLIC_SETTINGS, b as subscribeSupportPresence, bi as Eye, bn as fetchInboxNotificationsPage, br as resolveApiUrl, bt as claimWatchAdReward, c as SUPPORT_WELCOME_HEADING, ca as __exportAll, ci as Megaphone, cn as formatRelativeTimeAgo, cr as retryPendingAdMobVerifications, d as getSupportCategoryLabel, di as Lock, dr as showInterstitialIfEligible, ea as signInWithCredential, ei as Send, en as submitWithdrawalRequest, er as ensureAdMobReady, f as getSupportPriorityMeta, fi as KeyRound, fn as formatApkReleaseDate, fr as tickSmartAutoAdTimer, ft as applyReferralCode, g as normalizeTicketStatus, gi as Gamepad2, gn as deleteInboxNotification, gr as initCapacitorNativeBridge, gt as claimDailyLoginReward, h as markSupportNotificationRead, hi as Globe, hn as clearInboxHistory, hr as clearPendingCapacitorAuth, ht as claimDailyCheckInReward, i as GoogleSignInButton, ia as __vitePreload, ii as Play, in as updateImportanceNotice, ir as openAdMobPrivacyOptions, j as UpiMethodPhoto, ji as Check, jn as loadReadNotificationIds, jr as facebookProvider, jt as fetchTournamentCredentials, k as AgCoinIcon, ki as CircleCheck, kn as isNotificationRelevantToUser, kr as db, kt as expireUserCoinsIfDue, l as SUPPORT_WELCOME_SUBTEXT, la as __toCommonJS, li as Mail, ln as modeToBannerId, lr as setSmartAutoAdAppActive, m as getTicketDisplayNumber, mi as Headphones, mn as formatApkSizeLabel, mr as watchVerifiedAdMobRewardedAd, mt as changePlayerPassword, n as AdminApp, na as signInWithRedirect, ni as RefreshCw, nn as updateCameraSessionState, nr as isPrivacyOptionsAvailable, nt as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, o as SupportChatThread, oa as require_react, oi as Monitor, on as validatePromoCode, or as recordSmartAdUserActivity, ot as DEFAULT_SUPPORT_EMAIL, p as getSupportStatusMeta, pi as History, pn as formatApkReleaseDateTime, pr as watchJoinAdMobRewardedAd, pt as cacheProfileLocally, q as isNativeAndroidScreenCaptureAvailable, qi as collection, qn as MODE_CARD_CONFIG, qr as Ticket, qt as recordLogoutEvent, r as ToastBar, ra as signOut, ri as Plus, rn as updateFullUserProfile, rr as notifyNaturalScreenTransition, rt as DEFAULT_PAYMENT_SETTINGS, s as SUPPORT_SELECTABLE_CATEGORIES, sa as __esmMin, si as MessageCircle, sn as formatFirestoreTime, sr as resolveAdMobUnitId, t as ErrorBoundary, ta as signInWithPopup, ti as Search, tn as subscribePublishedApkReleases, tr as formatFriendlyAdError, tt as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, u as createSupportTicketWithChat, ua as __toESM, ui as LogOut, un as readCompressedImage, ur as showAppOpenIfEligible, v as subscribeSupportFaqs, vi as FileText, vn as ensureDevicePushSubscribed, vr as openCapacitorAuthBridge, vt as claimPlayGameTask, w as ScreenRecorderController, wi as Copy, wn as getNotificationPermissionAsync, wt as confirmForcedPasswordResetViaEmail, x as uploadSupportAttachmentFile, xi as EyeOff, xn as fetchUserNotificationStates, xr as syncCapacitorFcmToken, xt as claimWatchAdsBonusTask, y as subscribeSupportNotifications, yi as FilePlay, yn as extractTicketIdFromPushInput, yr as readPendingCapacitorAuth, yt as claimReferralBonus, z as isDisplayCapturePolicyBlockedError, zi as createLucideIcon, zn as requestPushPermission, zr as VideoOff, zt as parseQuickTopupPresets } from "./src-3XmU6CVi.js";
+import { $i as GoogleAuthProvider, $n as require_jsx_runtime, $r as Smartphone, $t as resolvePublicSettings, A as RedeemCodePhoto, Ai as Clock, An as hasInitializedNotificationBaseline, Ar as app, At as expireUserCoinsIfDue, B as isEmbeddedIframe, Bi as ArrowUpRight, Bn as markPushPromptDismissed, Br as Wallet, Bt as normalizeInstagramUrl, C as loadMyAdminGrant, Ci as Eye, Cn as fetchInboxNotificationsPage, Cr as resolveApiUrl, Ct as clearPendingAdMobReward, D as uploadManualScreenRecording, Di as Copy, Dn as getNotificationPermissionAsync, Dt as deleteMyPlayerAccount, E as recoverPendingScreenRecordings, Ei as Download, En as getNotificationPermission, Et as createLoginEventId, F as CameraPublisherClient, Fi as CheckCheck, Fn as loadStoredActivityAlerts, Fr as googleProvider, Ft as getTodayKey, G as requestCameraPermissionOnly, Gi as limit, Gn as saveStoredActivityAlerts, Gr as UserPlus, Gt as performSpinAndWin, H as openCameraLocalStream, Hi as createLucideIcon, Hn as requestPushPermission, Hr as VideoOff, Ht as parseQuickTopupPresets, I as isAndroidDevice, Ii as ChartColumn, In as markAllInboxNotificationsRead, Ir as handleFirestoreError, It as getYesterdayKey, J as startNativeAndroidScreenRecording, Ji as query, Jn as unsubscribeDevicePush, Jr as TriangleAlert, Jt as recordBlockedLoginAttempt, K as addNativeScreenStopListener, Ki as onSnapshot, Kn as scheduleBackgroundTestPush, Kr as Upload, Kt as readCachedProfileLocally, L as isCameraHardwareSupported, Li as Camera, Ln as markInboxNotificationRead, Lr as isOwnerEmail, Lt as isAdminEmail, M as checkForApkUpdate, Mi as CircleCheck, Mn as isNotificationRelevantToUser, Mr as db, Mt as fetchTournamentCredentials, N as mergeRemoteApkRelease, Ni as CircleAlert, Nn as isPushSupported, Nr as discordProvider, Nt as formatAuthError, O as upsertRecordingMetadata, Oi as Coins, On as hasDeliveredNotification, Ot as enqueuePendingAdMobReward, P as openFallbackBrowserDownload, Pi as Check, Pn as loadReadNotificationIds, Pr as facebookProvider, Pt as getEscalatingStreakSchedule, Qi as FacebookAuthProvider, Qn as getDefaultModeImage, Qr as Sparkles, Qt as registerPlayerWithEmail, R as isDisplayCapturePolicyAllowed, Ri as Bell, Rn as markNotificationBaselineInitialized, Rr as Zap, Rt as joinTournamentSlot, S as validateSupportAttachmentFile, Si as FilePlay, Sn as extractTicketIdFromPushInput, Sr as readPendingCapacitorAuth, St as clearCachedProfileLocally, T as createScreenRecordingId, Ti as ExternalLink, Tn as getDefaultPushDestinationUrl, Tr as App$1, Tt as confirmForcedPasswordResetViaEmail, U as openScreenShareStream, Ui as getDoc, Un as resolvePushDestination, Ur as Users, Ut as parseSpinSlices, V as isScreenShareSupported, Vi as ArrowLeft, Vn as openAppNotificationSettings, Vr as Video, Vt as parseHiddenModes, W as queryCameraPermissionState, Wi as getDocFromServer, Wn as saveReadNotificationIds, Wr as User, Wt as parseWithdrawTierOptions, X as uploadNativeAndroidRecordingChunked, Xi as collection, Xn as MODE_CARD_CONFIG, Xr as Ticket, Xt as recordLogoutEvent, Y as stopNativeAndroidScreenRecording, Yi as where, Yn as AG_PROMO_BANNER, Yr as Trash2, Yt as recordLoginSuccess, Z as TOURNAMENT_MODES, Zi as doc, Zn as getDefaultMatchBannerImage, Zr as Star, Zt as recordUserActivity, _ as sendSupportChatMessage, _i as Headphones, _n as formatApkSizeLabel, _r as watchVerifiedAdMobRewardedAd, _t as claimJoinMatchTask, a as BrandHeader, aa as signInWithRedirect, ai as RefreshCw, an as updateCameraSessionState, ar as isPrivacyOptionsAvailable, at as DEFAULT_PUBLIC_SETTINGS, b as subscribeSupportPresence, bi as Film, bn as deliverLocalOsNotification, br as isCapacitorNative, bt as claimWatchAdReward, c as SUPPORT_WELCOME_HEADING, ca as require_client, ci as Paperclip, cn as updateOnlinePresence, cr as preloadRewardedAd, d as getSupportCategoryLabel, da as __exportAll, di as Megaphone, dn as formatRelativeTimeAgo, dr as retryPendingAdMobVerifications, ea as OAuthProvider, ei as Shield, en as restoreExistingSession, er as AGAdMob, f as getSupportPriorityMeta, fa as __toCommonJS, fi as Mail, fn as modeToBannerId, fr as setSmartAutoAdAppActive, ft as applyReferralCode, g as normalizeTicketStatus, gi as History, gn as formatApkReleaseDateTime, gr as watchJoinAdMobRewardedAd, gt as claimDailyLoginReward, h as markSupportNotificationRead, hi as KeyRound, hn as formatApkReleaseDate, hr as tickSmartAutoAdTimer, ht as claimDailyCheckInReward, i as GoogleSignInButton, ia as signInWithPopup, ii as Search, in as subscribePublishedApkReleases, ir as formatFriendlyAdError, j as UpiMethodPhoto, ji as CircleQuestionMark, jn as initFcmForegroundIfConfigured, jr as auth, jt as extractInstagramHandle, k as AgCoinIcon, ki as CloudUpload, kn as hasDismissedPushPrompt, kr as OperationType, kt as ensureUserProfile, l as SUPPORT_WELCOME_SUBTEXT, la as require_react, li as Monitor, ln as validatePromoCode, lr as recordSmartAdUserActivity, m as getTicketDisplayNumber, mi as Lock, mr as showInterstitialIfEligible, mt as changePlayerPassword, n as AdminApp, na as onAuthStateChanged, ni as ShieldAlert, nn as submitUtrPayment, nr as checkRewardedAdReady, nt as DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE, o as SupportChatThread, oa as signOut, oi as Plus, on as updateFullUserProfile, or as notifyNaturalScreenTransition, ot as DEFAULT_SUPPORT_EMAIL, p as getSupportStatusMeta, pa as __toESM, pi as LogOut, pn as readCompressedImage, pr as showAppOpenIfEligible, pt as cacheProfileLocally, q as isNativeAndroidScreenCaptureAvailable, qi as orderBy, qn as syncRawPushSubscription, qr as Trophy, qt as reconcilePendingAdMobRewards, r as ToastBar, ra as signInWithCredential, ri as Send, rn as submitWithdrawalRequest, rr as ensureAdMobReady, rt as DEFAULT_PAYMENT_SETTINGS, s as SUPPORT_SELECTABLE_CATEGORIES, sa as __vitePreload, si as Play, sn as updateImportanceNotice, sr as openAdMobPrivacyOptions, t as ErrorBoundary, ta as getRedirectResult, ti as ShieldCheck, tn as sendResetPassword, tr as RewardVerificationDeferredError, tt as DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY, u as createSupportTicketWithChat, ua as __esmMin, ui as MessageCircle, un as formatFirestoreTime, ur as resolveAdMobUnitId, v as subscribeSupportFaqs, vi as Globe, vn as clearInboxHistory, vr as clearPendingCapacitorAuth, vt as claimPlayGameTask, w as ScreenRecorderController, wi as EyeOff, wn as fetchUserNotificationStates, wr as syncCapacitorFcmToken, wt as computeDailyStreakState, x as uploadSupportAttachmentFile, xi as FileText, xn as ensureDevicePushSubscribed, xr as openCapacitorAuthBridge, xt as claimWatchAdsBonusTask, y as subscribeSupportNotifications, yi as Gamepad2, yn as deleteInboxNotification, yr as initCapacitorNativeBridge, yt as claimReferralBonus, z as isDisplayCapturePolicyBlockedError, zi as BadgeCheck, zn as markNotificationDelivered, zr as X, zt as loginPlayerWithEmail } from "./src-rbfsZ79Z.js";
 // ../../@vite-plugin-pwa/virtual:pwa-register
 var import_client = require_client();
 var autoUpdateMode = "true";
@@ -580,9 +580,149 @@ var Square = createLucideIcon("square", [["rect", {
 	rx: "2",
 	key: "afitv7"
 }]]);
-// src/components/CameraConsentModal.tsx
+// src/components/AgCoinAnimatedBalance.tsx
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 var import_jsx_runtime = require_jsx_runtime();
+function prefersReducedMotion$1() {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+	return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+function buildParticles(direction, count, seed) {
+	const list = [];
+	for (let i = 0; i < count; i += 1) {
+		const spread = count > 1 ? i / (count - 1) - .5 : 0;
+		const jitter = ((seed + i * 37) % 19 - 9) / 18;
+		if (direction === "credit") list.push({
+			id: i,
+			dx: Math.round((spread * 86 + jitter * 18) * 10) / 10,
+			dy: -Math.round((34 + (i * 17 + seed) % 34) * 10) / 10,
+			delayMs: i % 4 * 35,
+			size: 6 + (i + seed) % 4 * 2,
+			rotation: (i % 2 === 0 ? 1 : -1) * (120 + i * 45 % 160)
+		});
+		else list.push({
+			id: i,
+			dx: Math.round((spread * 70 + jitter * 16) * 10) / 10,
+			dy: Math.round((28 + (i * 13 + seed) % 28) * 10) / 10,
+			delayMs: i % 3 * 30,
+			size: 5 + (i + seed) % 3 * 2,
+			rotation: (i % 2 === 0 ? -1 : 1) * (90 + i * 35 % 120)
+		});
+	}
+	return list;
+}
+function useAnimatedCoinValue(targetValue, durationMs = 680) {
+	const safeTarget = Number.isFinite(targetValue) ? Math.max(0, Math.round(targetValue)) : 0;
+	const [displayValue, setDisplayValue] = (0, import_react.useState)(safeTarget);
+	const [burst, setBurst] = (0, import_react.useState)(null);
+	const prevTargetRef = (0, import_react.useRef)(null);
+	const displayRef = (0, import_react.useRef)(safeTarget);
+	const burstIdRef = (0, import_react.useRef)(0);
+	const rafRef = (0, import_react.useRef)(null);
+	const clearTimerRef = (0, import_react.useRef)(null);
+	(0, import_react.useEffect)(() => {
+		displayRef.current = displayValue;
+	}, [displayValue]);
+	(0, import_react.useEffect)(() => {
+		if (prevTargetRef.current === null) {
+			prevTargetRef.current = safeTarget;
+			setDisplayValue(safeTarget);
+			displayRef.current = safeTarget;
+			return;
+		}
+		const previous = prevTargetRef.current;
+		if (previous === safeTarget) return;
+		prevTargetRef.current = safeTarget;
+		const delta = safeTarget - previous;
+		const direction = delta > 0 ? "credit" : "deduct";
+		const reduced = prefersReducedMotion$1();
+		burstIdRef.current += 1;
+		const currentBurstId = burstIdRef.current;
+		const particleCount = Math.min(12, Math.max(6, Math.round(Math.abs(delta) / 5) + 5));
+		setBurst({
+			id: currentBurstId,
+			delta,
+			direction,
+			particles: reduced ? [] : buildParticles(direction, particleCount, currentBurstId)
+		});
+		if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
+		clearTimerRef.current = window.setTimeout(() => {
+			setBurst((curr) => curr && curr.id === currentBurstId ? null : curr);
+			clearTimerRef.current = null;
+		}, reduced ? 900 : 1200);
+		if (rafRef.current !== null) {
+			window.cancelAnimationFrame(rafRef.current);
+			rafRef.current = null;
+		}
+		if (reduced) {
+			setDisplayValue(safeTarget);
+			displayRef.current = safeTarget;
+			return;
+		}
+		const startValue = displayRef.current;
+		const startTime = performance.now();
+		const step = (now) => {
+			const elapsed = now - startTime;
+			const t = Math.min(1, elapsed / durationMs);
+			const eased = 1 - Math.pow(1 - t, 3);
+			const nextVal = Math.round(startValue + (safeTarget - startValue) * eased);
+			setDisplayValue(nextVal);
+			if (t < 1) rafRef.current = window.requestAnimationFrame(step);
+			else {
+				setDisplayValue(safeTarget);
+				rafRef.current = null;
+			}
+		};
+		rafRef.current = window.requestAnimationFrame(step);
+	}, [safeTarget, durationMs]);
+	(0, import_react.useEffect)(() => {
+		return () => {
+			if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+			if (clearTimerRef.current !== null) window.clearTimeout(clearTimerRef.current);
+		};
+	}, []);
+	return {
+		displayValue,
+		burst
+	};
+}
+function AnimatedAgCoinBalance({ value, className = "", showParticles = true, showDeltaBadge = true, particleAnchor = "center" }) {
+	const { displayValue, burst } = useAnimatedCoinValue(value);
+	const pulseClass = burst?.direction === "credit" ? "ag-coin-pulse-credit text-emerald-300" : burst?.direction === "deduct" ? "ag-coin-pulse-deduct text-rose-300" : "";
+	const anchorClass = particleAnchor === "right" ? "right-0 top-1/2" : "left-1/2 top-1/2 -translate-x-1/2";
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+		className: "relative inline-flex items-center overflow-visible",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				className: `tabular-nums transition-colors duration-200 inline-block ${className} ${pulseClass}`,
+				children: displayValue
+			}),
+			burst && showDeltaBadge ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				"aria-live": "polite",
+				className: `pointer-events-none select-none absolute z-50 whitespace-nowrap text-xs font-extrabold tracking-tight ${anchorClass} ${burst.direction === "credit" ? "ag-coin-delta-up text-[#fde047] drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]" : "ag-coin-delta-down text-rose-400 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]"}`,
+				children: burst.delta > 0 ? `+${burst.delta}` : burst.delta
+			}, `delta-${burst.id}`) : null,
+			burst && showParticles && burst.particles.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				"aria-hidden": "true",
+				className: `pointer-events-none select-none absolute z-40 w-0 h-0 ${anchorClass}`,
+				children: burst.particles.map((p) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: `absolute rounded-full ${burst.direction === "credit" ? "ag-coin-particle bg-gradient-to-br from-[#fef08a] via-[#f5b727] to-[#d97706] border border-amber-100/80 shadow-[0_0_8px_rgba(245,183,39,0.7)]" : "ag-coin-particle bg-gradient-to-br from-rose-300 via-rose-500 to-red-700 border border-rose-200/70 shadow-[0_0_6px_rgba(244,63,94,0.5)]"}`,
+					style: {
+						width: `${p.size}px`,
+						height: `${p.size}px`,
+						marginLeft: `${-p.size / 2}px`,
+						marginTop: `${-p.size / 2}px`,
+						animationDelay: `${p.delayMs}ms`,
+						["--dx"]: `${p.dx}px`,
+						["--dy"]: `${p.dy}px`,
+						["--rot"]: `${p.rotation}deg`
+					}
+				}, p.id))
+			}, `burst-${burst.id}`) : null
+		]
+	});
+}
+// src/components/CameraConsentModal.tsx
 function getStatusAppearance(status) {
 	switch (status) {
 		case "Sharing Active": return {
@@ -4171,8 +4311,8 @@ function AccountViews({ fbUser, profile, pubSet, paySet, myPayments, myWithdrawa
 									children: "Total Balance"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "text-4xl font-black text-white tabular-nums leading-tight mt-0.5",
-									children: profile.coins
+									className: "text-4xl font-black text-white leading-tight mt-0.5",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedAgCoinBalance, { value: profile.coins })
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
 									className: "text-xs font-bold text-sky-100/90 mt-0.5",
@@ -15707,9 +15847,12 @@ function toFriendlyError(err, fallback) {
 }
 function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMatches, onOpenWallet, showToast, suppressAds = false }) {
 	const today = getTodayKey();
+	const yesterday = getYesterdayKey();
 	const logoSrc = pubSet.logoUrl || "/assets/aistudio/file_000000005a6081f5a78b367b744c2d17_96617be5.png";
 	const dailyLoginCoins = Math.max(0, Math.min(500, Number(pubSet.dailyLoginCoins ?? 5)));
 	const dailyCheckInCoins = Math.max(0, Math.min(500, Number(pubSet.dailyCheckInCoins ?? 5)));
+	const streakSchedule = getEscalatingStreakSchedule(dailyLoginCoins);
+	const streakCycleTotal = streakSchedule.reduce((sum, v) => sum + v, 0);
 	const watchAdCoins = Math.max(0, Math.min(500, Number(pubSet.admobRewardedCoins ?? pubSet.watchAdCoins ?? 10)));
 	const rewardedInterstitialCoins = Math.max(0, Math.min(500, Number(pubSet.admobRewardedInterstitialCoins ?? 15)));
 	const watchAdsLimit = Math.max(1, Math.min(50, Number(pubSet.watchAdsDailyLimit ?? 6)));
@@ -15724,13 +15867,16 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 	const adsToday = profile.lastAdDate === today ? profile.adsWatchedToday || 0 : 0;
 	const spinsToday = profile.lastSpinDate === today ? profile.spinsUsedToday || 0 : 0;
 	const spinsLeft = Math.max(0, spinsLimit - spinsToday);
-	const dailyLoginClaimed = profile.lastDailyLoginDate === today;
+	const streakState = computeDailyStreakState(profile.lastDailyLoginDate, profile.dailyStreak, today, yesterday);
+	const dailyLoginClaimed = streakState.claimedToday;
 	const dailyCheckInClaimed = profile.lastCheckInDate === today;
 	const adsBonusClaimed = profile.adsBonusClaimDate === today;
 	const joinTaskClaimed = profile.joinTaskClaimDate === today;
 	const playTaskClaimed = profile.playTaskClaimDate === today;
 	const currentStreak = profile.dailyStreak || 0;
-	const displayStreakDay = dailyLoginClaimed ? Math.max(1, currentStreak) : Math.min(7, currentStreak + 1);
+	const displayStreakDay = streakState.nextDay;
+	const todayStreakReward = streakSchedule[displayStreakDay - 1] ?? dailyLoginCoins;
+	const tomorrowStreakReward = streakSchedule[(displayStreakDay >= 7 ? 1 : displayStreakDay + 1) - 1] ?? dailyLoginCoins;
 	const [busyAction, setBusyAction] = (0, import_react.useState)(false);
 	const [wheelRotation, setWheelRotation] = (0, import_react.useState)(0);
 	const [spinning, setSpinning] = (0, import_react.useState)(false);
@@ -15874,9 +16020,10 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 		if (dailyLoginClaimed || busyAction) return;
 		setBusyAction(true);
 		try {
-			showToast(`Daily Login claimed! +${await claimDailyLoginReward(profile.uid, currentStreak, dailyLoginCoins)} coins`);
+			const amt = await claimDailyLoginReward(profile.uid, currentStreak, dailyLoginCoins);
+			showToast(`Day ${displayStreakDay} Streak claimed! +${amt} 𝐀𝐆 Coins`);
 		} catch (err) {
-			showToast(toFriendlyError(err, "Could not claim Daily Login"));
+			showToast(toFriendlyError(err, "Could not claim Daily Streak"));
 		} finally {
 			setBusyAction(false);
 		}
@@ -15974,7 +16121,7 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 			showToast(toFriendlyError(err, "Could not spin wheel"));
 		}
 	};
-	if (subView === "daily" && pubSet.dailyTasksEnabled !== false) {
+	const renderDailyStreakCard = () => {
 		const streakDays = [
 			1,
 			2,
@@ -15984,6 +16131,88 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 			6,
 			7
 		];
+		const isFreshCycleStart = !dailyLoginClaimed && streakState.nextDay === 1;
+		const completedCount = isFreshCycleStart ? 0 : streakState.activeStreak;
+		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "rounded-2xl border border-[#21407a] bg-gradient-to-br from-[#0e1b3b] to-[#0a1229] p-4 space-y-4",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex flex-wrap items-start justify-between gap-3",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-w-0",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Flame, { className: "w-5 h-5 text-amber-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "text-base font-extrabold text-white tracking-tight",
+									children: "Daily Check-In Streak"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "text-xs text-[#94a3b8] mt-1 tabular-nums",
+								children: [
+									"Day ",
+									completedCount,
+									" of 7 · ",
+									streakCycleTotal,
+									" AG Coins per 7-day cycle"
+								]
+							}),
+							streakState.streakBroken ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] font-medium text-amber-300 mt-1",
+								children: "Missed a day — streak reset to Day 1. Claim today to rebuild."
+							}) : !dailyLoginClaimed && streakState.activeStreak === 7 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] font-medium text-emerald-300 mt-1",
+								children: "7-day streak completed. Claim Day 1 to start your next bonus cycle."
+							}) : null
+						]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "text-right shrink-0",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							className: "text-xl font-extrabold text-[#f5b727] tabular-nums leading-none block",
+							children: ["+", todayStreakReward]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "text-[11px] text-[#94a3b8] font-medium",
+							children: dailyLoginClaimed ? "Claimed" : "Today"
+						})]
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "grid grid-cols-7 gap-1.5",
+					children: streakDays.map((day) => {
+						const rewardVal = streakSchedule[day - 1] ?? dailyLoginCoins;
+						const isCompleted = isFreshCycleStart ? false : day <= streakState.activeStreak;
+						const isToday = day === displayStreakDay;
+						const isGrandDay = day === 7;
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-col items-center gap-1 min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `w-full rounded-xl border py-2 px-0.5 flex flex-col items-center justify-center gap-1 transition-colors ${isToday && !dailyLoginClaimed ? "border-[#f5b727] bg-[#f5b727]/15 text-[#f5b727]" : isCompleted ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300" : isGrandDay ? "border-amber-500/35 bg-[#111b3b] text-amber-200" : "border-[#1d315c] bg-[#091229] text-slate-400"}`,
+								children: [isCompleted ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									className: "w-5 h-5 rounded-full bg-emerald-500/25 flex items-center justify-center text-emerald-300",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5 stroke-[3]" })
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "xs" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: "text-[11px] font-extrabold tabular-nums leading-none",
+									children: ["+", rewardVal]
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: `text-[10px] font-semibold leading-tight truncate ${isToday ? "text-[#f5b727]" : isGrandDay ? "text-amber-300" : "text-[#7c8eb2]"}`,
+								children: isGrandDay ? "Day 7" : `Day ${day}`
+							})]
+						}, day);
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					disabled: dailyLoginClaimed || busyAction,
+					onClick: handleDailyLoginClaim,
+					className: `w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-extrabold tracking-wide transition-colors disabled:opacity-65 ${dailyLoginClaimed ? "bg-[#122042] border border-[#22396e] text-slate-200" : "bg-gradient-to-r from-[#facc15] to-[#f59e0b] hover:from-[#fde047] hover:to-[#f59e0b] text-slate-950 shadow-[0_8px_20px_rgba(245,183,39,0.25)]"}`,
+					children: dailyLoginClaimed ? `Claimed Today · Come back tomorrow for +${tomorrowStreakReward} AG` : `Claim Day ${displayStreakDay} (+${todayStreakReward} AG Coins)`
+				})
+			]
+		});
+	};
+	if (subView === "daily" && pubSet.dailyTasksEnabled !== false) {
 		const matchesJoined = profile.matchesPlayed || 0;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			className: "space-y-4 pb-6",
@@ -16002,9 +16231,10 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 						className: "flex items-center gap-2 rounded-full bg-[#101c3b] border border-[#22396e] px-3.5 h-10",
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "xs" }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-bold text-white tabular-nums",
-								children: profile.coins
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedAgCoinBalance, {
+								value: profile.coins,
+								particleAnchor: "right",
+								className: "font-bold text-white"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "w-6 h-6 rounded-full bg-[#f5b727] text-slate-950 flex items-center justify-center",
@@ -16023,50 +16253,7 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 					className: "text-sm text-[#94a3b8]",
 					children: "Complete daily tasks and earn coins!"
 				})] }),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "rounded-2xl border border-[#21407a] bg-gradient-to-br from-[#0e1b3b] to-[#0a1229] p-4 space-y-4",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "flex flex-wrap items-center justify-between gap-3",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Flame, { className: "w-5 h-5 text-orange-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-								className: "text-lg font-bold text-white",
-								children: "Daily Login"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-							className: "text-xs text-[#94a3b8] mt-0.5",
-							children: "Login daily to get bigger rewards"
-						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "rounded-2xl bg-[#f5b727] px-4 py-2 text-center shadow-lg",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "text-lg font-extrabold text-slate-950 leading-none",
-								children: ["+", dailyLoginCoins]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								disabled: dailyLoginClaimed || busyAction,
-								onClick: handleDailyLoginClaim,
-								className: "mt-1.5 px-3 py-1 rounded-full bg-white/90 hover:bg-white text-[11px] font-extrabold text-slate-950 disabled:opacity-60",
-								children: dailyLoginClaimed ? "Claimed Today" : "Claim Today"
-							})]
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "grid grid-cols-7 gap-1.5",
-						children: streakDays.map((day) => {
-							const completed = dailyLoginClaimed ? day <= currentStreak : day < displayStreakDay;
-							const isToday = day === displayStreakDay;
-							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex flex-col items-center gap-1",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: `w-full aspect-square rounded-xl border flex items-center justify-center ${isToday ? "border-[#f5b727] bg-[#f5b727]/15 text-[#f5b727]" : completed ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400" : "border-[#1d315c] bg-[#091229] text-slate-500"}`,
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "xs" })
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-									className: `text-[10px] font-semibold ${isToday ? "text-[#f5b727]" : "text-[#7c8eb2]"}`,
-									children: ["Day ", day]
-								})]
-							}, day);
-						})
-					})]
-				}),
+				renderDailyStreakCard(),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 						className: "text-lg font-bold text-white",
@@ -16301,9 +16488,10 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 						className: "flex items-center gap-2 rounded-full bg-[#101c3b] border border-[#22396e] px-3.5 h-10",
 						children: [
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "xs" }),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-bold text-white tabular-nums",
-								children: profile.coins
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedAgCoinBalance, {
+								value: profile.coins,
+								particleAnchor: "right",
+								className: "font-bold text-white"
 							}),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 								className: "w-6 h-6 rounded-full bg-[#f5b727] text-slate-950 flex items-center justify-center",
@@ -16545,9 +16733,9 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex items-center gap-2.5 mt-1",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "lg" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							className: "text-4xl font-extrabold tabular-nums",
-							children: profile.coins
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "lg" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedAgCoinBalance, {
+							value: profile.coins,
+							className: "text-4xl font-extrabold text-white"
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -16945,6 +17133,7 @@ function EarnViews({ profile, pubSet, rewardLogs, subView, setSubView, onOpenMat
 					}) : null
 				]
 			}),
+			pubSet.dailyTasksEnabled !== false ? renderDailyStreakCard() : null,
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "grid grid-cols-1 md:grid-cols-3 lg:grid-cols-1 gap-3.5",
 				children: [
@@ -22246,9 +22435,10 @@ function PlayerApp({ onOpenAdmin } = {}) {
 								"aria-label": "Open Wallet",
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AgCoinIcon, { size: "sm" }),
-									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "font-extrabold text-sm text-white tabular-nums",
-										children: profile.coins
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AnimatedAgCoinBalance, {
+										value: profile.coins,
+										particleAnchor: "right",
+										className: "font-extrabold text-sm text-white"
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-4 h-4 text-white stroke-[2.5]" })
 								]

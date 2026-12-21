@@ -1149,6 +1149,58 @@ export function getTodayKey(): string {
   return `${y}_${m}_${day}`;
 }
 
+export function getYesterdayKey(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}_${m}_${day}`;
+}
+
+const STREAK_MULTIPLIERS = [1, 2, 3, 4, 5, 6, 10] as const;
+
+export function getEscalatingStreakSchedule(baseCoins = 5): number[] {
+  const safeBase = Math.max(0, Math.min(500, Math.floor(Number(baseCoins) || 0)));
+  if (safeBase === 0) return STREAK_MULTIPLIERS.map(() => 0);
+  return STREAK_MULTIPLIERS.map((mult) => Math.min(500, Math.max(1, Math.round(safeBase * mult))));
+}
+
+export interface DailyStreakState {
+  claimedToday: boolean;
+  activeStreak: number;
+  nextDay: number;
+  streakBroken: boolean;
+}
+
+export function computeDailyStreakState(
+  lastDailyLoginDate?: string,
+  currentStreak?: number,
+  todayKey = getTodayKey(),
+  yesterdayKey = getYesterdayKey()
+): DailyStreakState {
+  const safeStreak = Math.max(0, Math.min(365, Math.floor(Number(currentStreak) || 0)));
+  if (lastDailyLoginDate === todayKey) {
+    const active = Math.min(7, Math.max(1, safeStreak || 1));
+    return { claimedToday: true, activeStreak: active, nextDay: active, streakBroken: false };
+  }
+  if (lastDailyLoginDate === yesterdayKey && safeStreak >= 1) {
+    const active = Math.min(7, safeStreak);
+    return {
+      claimedToday: false,
+      activeStreak: active,
+      nextDay: active >= 7 ? 1 : active + 1,
+      streakBroken: false,
+    };
+  }
+  return {
+    claimedToday: false,
+    activeStreak: 0,
+    nextDay: 1,
+    streakBroken: Boolean(lastDailyLoginDate && safeStreak > 0),
+  };
+}
+
 export function isAdminEmail(email?: string | null): boolean {
   return (email || '').trim().toLowerCase() === ADMIN_EMAIL;
 }
@@ -2291,14 +2343,30 @@ async function runRewardClaimTransaction(params: {
   dayKey: string;
   dailyLimit?: number;
   buildUserUpdates: (current: UserProfile) => Record<string, unknown>;
-}): Promise<{ nextTotalRewards: number; playerIgn: string; playerMatches: number; playerKills: number; logId: string }> {
-  const { uid, logId, type, amount, label, dayKey, dailyLimit, buildUserUpdates } = params;
+  resolveClaim?: (current: UserProfile) => {
+    amount?: number;
+    label?: string;
+    updates: Record<string, unknown>;
+  };
+}): Promise<{
+  nextTotalRewards: number;
+  playerIgn: string;
+  playerMatches: number;
+  playerKills: number;
+  logId: string;
+  awardedAmount: number;
+  finalLabel: string;
+}> {
+  const { uid, logId, type, amount, label, dayKey, dailyLimit, buildUserUpdates, resolveClaim } =
+    params;
   const activeUid = auth.currentUser?.uid || uid;
   let nextTotalRewards = amount;
   let playerIgn = 'Player';
   let playerMatches = 0;
   let playerKills = 0;
   let finalLogId = logId;
+  let awardedAmount = amount;
+  let finalLabel = label;
 
   await runTransaction(db, async (tx) => {
     const userRef = doc(db, 'users', activeUid);
@@ -2375,7 +2443,18 @@ async function runRewardClaimTransaction(params: {
       ? { ...uData, coins: 0, winningCoins: 0, watchCoins: 0 }
       : uData;
 
-    const extraUpdates = buildUserUpdates(effectiveUser);
+    const resolved = resolveClaim
+      ? resolveClaim(effectiveUser)
+      : { amount, label, updates: buildUserUpdates(effectiveUser) };
+    const extraUpdates = resolved.updates;
+    const txAmount =
+      typeof resolved.amount === 'number' && Number.isFinite(resolved.amount)
+        ? Math.max(0, Math.min(2000, Math.floor(resolved.amount)))
+        : amount;
+    const txLabel = (resolved.label || label).trim().slice(0, 80) || 'Reward';
+    awardedAmount = txAmount;
+    finalLabel = txLabel;
+
     const rawCoins = Number(uData.coins);
     const currentCoins = expired
       ? 0
@@ -2383,7 +2462,7 @@ async function runRewardClaimTransaction(params: {
       ? rawCoins
       : 0;
     const currentRewards = Math.max(0, Math.floor(Number(uData.rewardsEarned) || 0));
-    nextTotalRewards = currentRewards + amount;
+    nextTotalRewards = currentRewards + txAmount;
     playerIgn = (uData.ign || uData.name || 'Player').trim().slice(0, 60) || 'Player';
     playerMatches = Math.max(0, Math.floor(Number(uData.matchesPlayed) || 0));
     playerKills = Math.max(0, Math.floor(Number(uData.totalKills) || 0));
@@ -2391,8 +2470,8 @@ async function runRewardClaimTransaction(params: {
     tx.set(logRef, {
       userId: activeUid,
       type,
-      amount,
-      label: label.trim().slice(0, 80) || 'Reward',
+      amount: txAmount,
+      label: txLabel,
       dayKey,
       createdAt: serverTimestamp(),
     });
@@ -2403,9 +2482,9 @@ async function runRewardClaimTransaction(params: {
     };
 
     const userUpdatePayload: Record<string, unknown> = {
-      coins: currentCoins + amount,
+      coins: currentCoins + txAmount,
       rewardsEarned: nextTotalRewards,
-      totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + amount,
+      totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + txAmount,
       lastRewardLogId: chosenLogId,
       ...extraUpdates,
       updatedAt: serverTimestamp(),
@@ -2417,7 +2496,7 @@ async function runRewardClaimTransaction(params: {
       }
       userUpdatePayload.coinClaimedAtMs = 0;
       userUpdatePayload.coinExpiresAtMs = 0;
-    } else if (amount > 0) {
+    } else if (txAmount > 0) {
       userUpdatePayload.coinClaimedAtMs = nowMs;
       userUpdatePayload.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
     } else {
@@ -2428,7 +2507,15 @@ async function runRewardClaimTransaction(params: {
     tx.update(userRef, userUpdatePayload);
   });
 
-  return { nextTotalRewards, playerIgn, playerMatches, playerKills, logId: finalLogId };
+  return {
+    nextTotalRewards,
+    playerIgn,
+    playerMatches,
+    playerKills,
+    logId: finalLogId,
+    awardedAmount,
+    finalLabel,
+  };
 }
 
 async function executeDailyRewardClaim(params: {
@@ -2440,10 +2527,14 @@ async function executeDailyRewardClaim(params: {
   dayKey: string;
   dailyLimit?: number;
   buildUserUpdates: (current: UserProfile) => Record<string, unknown>;
+  resolveClaim?: (current: UserProfile) => {
+    amount?: number;
+    label?: string;
+    updates: Record<string, unknown>;
+  };
 }): Promise<number> {
   const activeUid = auth.currentUser?.uid || params.uid;
   const resolvedParams = { ...params, uid: activeUid };
-  const { amount } = resolvedParams;
   let path = `users/${activeUid}/rewardLogs/${resolvedParams.logId}`;
   try {
     await auth.currentUser?.getIdToken().catch(() => {});
@@ -2455,6 +2546,8 @@ async function executeDailyRewardClaim(params: {
       playerMatches: number;
       playerKills: number;
       logId: string;
+      awardedAmount: number;
+      finalLabel: string;
     };
 
     try {
@@ -2471,7 +2564,8 @@ async function executeDailyRewardClaim(params: {
     }
 
     path = `users/${activeUid}/rewardLogs/${result.logId}`;
-    const { nextTotalRewards, playerIgn, playerMatches, playerKills } = result;
+    const { nextTotalRewards, playerIgn, playerMatches, playerKills, awardedAmount, finalLabel } =
+      result;
 
     // Non-blocking leaderboard sync so reward claims never abort on secondary leaderboard doc
     void (async () => {
@@ -2481,7 +2575,7 @@ async function executeDailyRewardClaim(params: {
         if (lbSnap.exists()) {
           const curLbRewards = Number(lbSnap.data().rewardsEarned) || 0;
           await updateDoc(lbRef, {
-            rewardsEarned: curLbRewards + amount,
+            rewardsEarned: curLbRewards + awardedAmount,
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -2493,7 +2587,7 @@ async function executeDailyRewardClaim(params: {
             rewardsEarned: 0,
             updatedAt: serverTimestamp(),
           });
-          if (amount > 0 || playerMatches > 0 || playerKills > 0) {
+          if (awardedAmount > 0 || playerMatches > 0 || playerKills > 0) {
             await updateDoc(lbRef, {
               rewardsEarned: Math.min(2000, nextTotalRewards),
               updatedAt: serverTimestamp(),
@@ -2510,11 +2604,11 @@ async function executeDailyRewardClaim(params: {
       username: playerIgn,
       email: auth.currentUser?.email || `${activeUid}@player.agbattle`,
       eventType: 'coins_received',
-      title: resolvedParams.label,
-      details: `+${amount} AG coins credited (${resolvedParams.type})`,
+      title: finalLabel,
+      details: `+${awardedAmount} AG coins credited (${resolvedParams.type})`,
     });
 
-    return amount;
+    return awardedAmount;
   } catch (error) {
     if (
       error instanceof Error &&
@@ -2534,23 +2628,46 @@ async function executeDailyRewardClaim(params: {
 export async function claimDailyLoginReward(
   uid: string,
   currentStreak: number,
-  rewardCoins = 5
+  baseRewardCoins = 5
 ): Promise<number> {
   const dayKey = getTodayKey();
-  const safeStreak = Math.max(0, Math.min(365, Number(currentStreak) || 0));
-  const nextStreak = safeStreak >= 7 ? 1 : safeStreak + 1;
-  const amount = Math.max(0, Math.min(500, Math.floor(Number(rewardCoins) || 0)));
+  const yesterdayKey = getYesterdayKey();
+  const schedule = getEscalatingStreakSchedule(baseRewardCoins);
+  const previewState = computeDailyStreakState(undefined, currentStreak, dayKey, yesterdayKey);
+  const fallbackAmount = Math.min(500, schedule[previewState.nextDay - 1] ?? 0);
+
   return executeDailyRewardClaim({
     uid,
     logId: `daily_login_${dayKey}`,
     type: 'daily_login',
-    amount,
-    label: `Daily Login Streak (Day ${nextStreak})`,
+    amount: fallbackAmount,
+    label: `Daily Login Streak (Day ${previewState.nextDay})`,
     dayKey,
     buildUserUpdates: () => ({
-      dailyStreak: nextStreak,
+      dailyStreak: previewState.nextDay,
       lastDailyLoginDate: dayKey,
     }),
+    resolveClaim: (uData) => {
+      if (uData.lastDailyLoginDate === dayKey) {
+        throw new Error('Already claimed today.');
+      }
+      const state = computeDailyStreakState(
+        uData.lastDailyLoginDate,
+        uData.dailyStreak,
+        dayKey,
+        yesterdayKey
+      );
+      const nextDay = Math.min(7, Math.max(1, state.nextDay));
+      const rewardAmount = Math.min(500, schedule[nextDay - 1] ?? 0);
+      return {
+        amount: rewardAmount,
+        label: `Daily Check-in Streak (Day ${nextDay}/7)`,
+        updates: {
+          dailyStreak: nextDay,
+          lastDailyLoginDate: dayKey,
+        },
+      };
+    },
   });
 }
 

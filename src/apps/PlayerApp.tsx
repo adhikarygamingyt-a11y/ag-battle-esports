@@ -46,6 +46,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MODE_CARD_CONFIG } from '../assets/modeArtwork';
 import { AccountSubView, AccountViews } from '../components/AccountViews';
 import { AdMobBannerSlot, AdMobNativeCard } from '../components/AdMobPlacements';
+import { AnimatedAgCoinBalance } from '../components/AgCoinAnimatedBalance';
 import { AgCoinIcon } from '../components/AgCoinIcon';
 import { AuthPortal } from '../components/AuthPortal';
 import { BrandHeader } from '../components/BrandHeader';
@@ -3194,9 +3195,11 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               aria-label="Open Wallet"
             >
               <AgCoinIcon size="sm" />
-              <span className="font-extrabold text-sm text-white tabular-nums">
-                {profile.coins}
-              </span>
+              <AnimatedAgCoinBalance
+                value={profile.coins}
+                particleAnchor="right"
+                className="font-extrabold text-sm text-white"
+              />
               <Plus className="w-4 h-4 text-white stroke-[2.5]" />
             </button>
 

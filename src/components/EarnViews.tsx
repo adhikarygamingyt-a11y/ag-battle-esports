@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Calendar,
+  Check,
   ChevronRight,
   Clock,
   Flame,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
+import { AnimatedAgCoinBalance } from './AgCoinAnimatedBalance';
 import { AgCoinIcon } from './AgCoinIcon';
 import { AdMobBannerSlot, AdMobNativeCard } from './AdMobPlacements';
 import {
@@ -28,8 +30,11 @@ import {
   claimWatchAdReward,
   claimWatchAdsBonusTask,
   clearPendingAdMobReward,
+  computeDailyStreakState,
   enqueuePendingAdMobReward,
+  getEscalatingStreakSchedule,
   getTodayKey,
+  getYesterdayKey,
   parseSpinSlices,
   performSpinAndWin,
   reconcilePendingAdMobRewards,
@@ -84,10 +89,13 @@ export function EarnViews({
   suppressAds = false,
 }: EarnViewsProps) {
   const today = getTodayKey();
+  const yesterday = getYesterdayKey();
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
   const dailyLoginCoins = Math.max(0, Math.min(500, Number(pubSet.dailyLoginCoins ?? 5)));
   const dailyCheckInCoins = Math.max(0, Math.min(500, Number(pubSet.dailyCheckInCoins ?? 5)));
+  const streakSchedule = getEscalatingStreakSchedule(dailyLoginCoins);
+  const streakCycleTotal = streakSchedule.reduce((sum, v) => sum + v, 0);
   const watchAdCoins = Math.max(
     0,
     Math.min(500, Number(pubSet.admobRewardedCoins ?? pubSet.watchAdCoins ?? 10))
@@ -115,16 +123,23 @@ export function EarnViews({
   const spinsToday = profile.lastSpinDate === today ? profile.spinsUsedToday || 0 : 0;
   const spinsLeft = Math.max(0, spinsLimit - spinsToday);
 
-  const dailyLoginClaimed = profile.lastDailyLoginDate === today;
+  const streakState = computeDailyStreakState(
+    profile.lastDailyLoginDate,
+    profile.dailyStreak,
+    today,
+    yesterday
+  );
+  const dailyLoginClaimed = streakState.claimedToday;
   const dailyCheckInClaimed = profile.lastCheckInDate === today;
   const adsBonusClaimed = profile.adsBonusClaimDate === today;
   const joinTaskClaimed = profile.joinTaskClaimDate === today;
   const playTaskClaimed = profile.playTaskClaimDate === today;
 
   const currentStreak = profile.dailyStreak || 0;
-  const displayStreakDay = dailyLoginClaimed
-    ? Math.max(1, currentStreak)
-    : Math.min(7, currentStreak + 1);
+  const displayStreakDay = streakState.nextDay;
+  const todayStreakReward = streakSchedule[displayStreakDay - 1] ?? dailyLoginCoins;
+  const tomorrowStreakDay = displayStreakDay >= 7 ? 1 : displayStreakDay + 1;
+  const tomorrowStreakReward = streakSchedule[tomorrowStreakDay - 1] ?? dailyLoginCoins;
 
   const [busyAction, setBusyAction] = useState(false);
 
@@ -312,9 +327,9 @@ export function EarnViews({
     setBusyAction(true);
     try {
       const amt = await claimDailyLoginReward(profile.uid, currentStreak, dailyLoginCoins);
-      showToast(`Daily Login claimed! +${amt} coins`);
+      showToast(`Day ${displayStreakDay} Streak claimed! +${amt} 𝐀𝐆 Coins`);
     } catch (err) {
-      showToast(toFriendlyError(err, 'Could not claim Daily Login'));
+      showToast(toFriendlyError(err, 'Could not claim Daily Streak'));
     } finally {
       setBusyAction(false);
     }
@@ -439,8 +454,108 @@ export function EarnViews({
     }
   };
 
-  if (subView === 'daily' && pubSet.dailyTasksEnabled !== false) {
+  const renderDailyStreakCard = () => {
     const streakDays = [1, 2, 3, 4, 5, 6, 7];
+    const isFreshCycleStart = !dailyLoginClaimed && streakState.nextDay === 1;
+    const completedCount = isFreshCycleStart ? 0 : streakState.activeStreak;
+    return (
+      <div className="rounded-2xl border border-[#21407a] bg-gradient-to-br from-[#0e1b3b] to-[#0a1229] p-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Flame className="w-5 h-5 text-amber-400 shrink-0" />
+              <h2 className="text-base font-extrabold text-white tracking-tight">
+                Daily Check-In Streak
+              </h2>
+            </div>
+            <p className="text-xs text-[#94a3b8] mt-1 tabular-nums">
+              Day {completedCount} of 7 · {streakCycleTotal} AG Coins per 7-day cycle
+            </p>
+            {streakState.streakBroken ? (
+              <p className="text-[11px] font-medium text-amber-300 mt-1">
+                Missed a day — streak reset to Day 1. Claim today to rebuild.
+              </p>
+            ) : !dailyLoginClaimed && streakState.activeStreak === 7 ? (
+              <p className="text-[11px] font-medium text-emerald-300 mt-1">
+                7-day streak completed. Claim Day 1 to start your next bonus cycle.
+              </p>
+            ) : null}
+          </div>
+          <div className="text-right shrink-0">
+            <span className="text-xl font-extrabold text-[#f5b727] tabular-nums leading-none block">
+              +{todayStreakReward}
+            </span>
+            <span className="text-[11px] text-[#94a3b8] font-medium">
+              {dailyLoginClaimed ? 'Claimed' : 'Today'}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1.5">
+          {streakDays.map((day) => {
+            const rewardVal = streakSchedule[day - 1] ?? dailyLoginCoins;
+            const isCompleted = isFreshCycleStart ? false : day <= streakState.activeStreak;
+            const isToday = day === displayStreakDay;
+            const isGrandDay = day === 7;
+            return (
+              <div key={day} className="flex flex-col items-center gap-1 min-w-0">
+                <div
+                  className={`w-full rounded-xl border py-2 px-0.5 flex flex-col items-center justify-center gap-1 transition-colors ${
+                    isToday && !dailyLoginClaimed
+                      ? 'border-[#f5b727] bg-[#f5b727]/15 text-[#f5b727]'
+                      : isCompleted
+                      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                      : isGrandDay
+                      ? 'border-amber-500/35 bg-[#111b3b] text-amber-200'
+                      : 'border-[#1d315c] bg-[#091229] text-slate-400'
+                  }`}
+                >
+                  {isCompleted ? (
+                    <span className="w-5 h-5 rounded-full bg-emerald-500/25 flex items-center justify-center text-emerald-300">
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                  ) : (
+                    <AgCoinIcon size="xs" />
+                  )}
+                  <span className="text-[11px] font-extrabold tabular-nums leading-none">
+                    +{rewardVal}
+                  </span>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold leading-tight truncate ${
+                    isToday
+                      ? 'text-[#f5b727]'
+                      : isGrandDay
+                      ? 'text-amber-300'
+                      : 'text-[#7c8eb2]'
+                  }`}
+                >
+                  {isGrandDay ? 'Day 7' : `Day ${day}`}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          disabled={dailyLoginClaimed || busyAction}
+          onClick={handleDailyLoginClaim}
+          className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-extrabold tracking-wide transition-colors disabled:opacity-65 ${
+            dailyLoginClaimed
+              ? 'bg-[#122042] border border-[#22396e] text-slate-200'
+              : 'bg-gradient-to-r from-[#facc15] to-[#f59e0b] hover:from-[#fde047] hover:to-[#f59e0b] text-slate-950 shadow-[0_8px_20px_rgba(245,183,39,0.25)]'
+          }`}
+        >
+          {dailyLoginClaimed
+            ? `Claimed Today · Come back tomorrow for +${tomorrowStreakReward} AG`
+            : `Claim Day ${displayStreakDay} (+${todayStreakReward} AG Coins)`}
+        </button>
+      </div>
+    );
+  };
+
+  if (subView === 'daily' && pubSet.dailyTasksEnabled !== false) {
     const matchesJoined = profile.matchesPlayed || 0;
 
     return (
@@ -461,7 +576,11 @@ export function EarnViews({
             className="flex items-center gap-2 rounded-full bg-[#101c3b] border border-[#22396e] px-3.5 h-10"
           >
             <AgCoinIcon size="xs" />
-            <span className="font-bold text-white tabular-nums">{profile.coins}</span>
+            <AnimatedAgCoinBalance
+              value={profile.coins}
+              particleAnchor="right"
+              className="font-bold text-white"
+            />
             <span className="w-6 h-6 rounded-full bg-[#f5b727] text-slate-950 flex items-center justify-center">
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
             </span>
@@ -476,63 +595,7 @@ export function EarnViews({
         </div>
 
         {/* Daily Login Streak Card */}
-        <div className="rounded-2xl border border-[#21407a] bg-gradient-to-br from-[#0e1b3b] to-[#0a1229] p-4 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <Flame className="w-5 h-5 text-orange-400" />
-                <h2 className="text-lg font-bold text-white">Daily Login</h2>
-              </div>
-              <p className="text-xs text-[#94a3b8] mt-0.5">
-                Login daily to get bigger rewards
-              </p>
-            </div>
-            <div className="rounded-2xl bg-[#f5b727] px-4 py-2 text-center shadow-lg">
-              <div className="text-lg font-extrabold text-slate-950 leading-none">
-                +{dailyLoginCoins}
-              </div>
-              <button
-                type="button"
-                disabled={dailyLoginClaimed || busyAction}
-                onClick={handleDailyLoginClaim}
-                className="mt-1.5 px-3 py-1 rounded-full bg-white/90 hover:bg-white text-[11px] font-extrabold text-slate-950 disabled:opacity-60"
-              >
-                {dailyLoginClaimed ? 'Claimed Today' : 'Claim Today'}
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5">
-            {streakDays.map((day) => {
-              const completed = dailyLoginClaimed
-                ? day <= currentStreak
-                : day < displayStreakDay;
-              const isToday = day === displayStreakDay;
-              return (
-                <div key={day} className="flex flex-col items-center gap-1">
-                  <div
-                    className={`w-full aspect-square rounded-xl border flex items-center justify-center ${
-                      isToday
-                        ? 'border-[#f5b727] bg-[#f5b727]/15 text-[#f5b727]'
-                        : completed
-                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-400'
-                        : 'border-[#1d315c] bg-[#091229] text-slate-500'
-                    }`}
-                  >
-                    <AgCoinIcon size="xs" />
-                  </div>
-                  <span
-                    className={`text-[10px] font-semibold ${
-                      isToday ? 'text-[#f5b727]' : 'text-[#7c8eb2]'
-                    }`}
-                  >
-                    Day {day}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        {renderDailyStreakCard()}
 
         {/* Task List */}
         <div>
@@ -701,7 +764,11 @@ export function EarnViews({
             className="flex items-center gap-2 rounded-full bg-[#101c3b] border border-[#22396e] px-3.5 h-10"
           >
             <AgCoinIcon size="xs" />
-            <span className="font-bold text-white tabular-nums">{profile.coins}</span>
+            <AnimatedAgCoinBalance
+              value={profile.coins}
+              particleAnchor="right"
+              className="font-bold text-white"
+            />
             <span className="w-6 h-6 rounded-full bg-[#f5b727] text-slate-950 flex items-center justify-center">
               <Plus className="w-3.5 h-3.5 stroke-[3]" />
             </span>
@@ -949,7 +1016,10 @@ export function EarnViews({
             <p className="text-xs text-purple-100 font-medium">Your 𝐀𝐆 Coins</p>
             <div className="flex items-center gap-2.5 mt-1">
               <AgCoinIcon size="lg" />
-              <span className="text-4xl font-extrabold tabular-nums">{profile.coins}</span>
+              <AnimatedAgCoinBalance
+                value={profile.coins}
+                className="text-4xl font-extrabold text-white"
+              />
             </div>
             <div className="mt-3 inline-block rounded-full bg-black/25 px-3 py-1 text-[11px] text-purple-100">
               Use 𝐀𝐆 coins to join matches &amp; win rewards
@@ -1299,6 +1369,9 @@ export function EarnViews({
           </button>
         ) : null}
       </div>
+
+      {/* 7-Day Escalating Daily Check-In Streak directly on Earn Hub */}
+      {pubSet.dailyTasksEnabled !== false ? renderDailyStreakCard() : null}
 
       {/* Stacked Promo Banners */}
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-1 gap-3.5">

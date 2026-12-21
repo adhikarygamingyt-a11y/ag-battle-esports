@@ -43,6 +43,7 @@ import {
 } from '../firebase';
 import { formatFirestoreTime, readCompressedImage } from '../utils/imageUtils';
 import { PlayerCameraController } from '../hooks/usePlayerCameraSharing';
+import { AnimatedAgCoinBalance } from './AgCoinAnimatedBalance';
 import { AgCoinIcon } from './AgCoinIcon';
 import { CameraConsentModal } from './CameraConsentModal';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
@@ -631,8 +632,8 @@ export function AccountViews({
             <AgCoinIcon size="lg" />
             <div>
               <p className="text-xs font-bold text-sky-100">Total Balance</p>
-              <div className="text-4xl font-black text-white tabular-nums leading-tight mt-0.5">
-                {profile.coins}
+              <div className="text-4xl font-black text-white leading-tight mt-0.5">
+                <AnimatedAgCoinBalance value={profile.coins} />
               </div>
               <p className="text-xs font-bold text-sky-100/90 mt-0.5">
                 Withdrawable Win Coins: <span className="text-[#facc15]">{winningCoins} 𝐀𝐆</span>

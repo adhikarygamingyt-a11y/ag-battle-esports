@@ -60750,11 +60750,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DyQEmizg.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DRVgXpw-.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-0F0gzFXi.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BmASnm80.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-CrWyaNmj.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-Br2CTRnE.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -65830,6 +65830,52 @@ function getTodayKey() {
 	const d = /* @__PURE__ */ new Date();
 	return `${d.getFullYear()}_${String(d.getMonth() + 1).padStart(2, "0")}_${String(d.getDate()).padStart(2, "0")}`;
 }
+function getYesterdayKey() {
+	const d = /* @__PURE__ */ new Date();
+	d.setDate(d.getDate() - 1);
+	return `${d.getFullYear()}_${String(d.getMonth() + 1).padStart(2, "0")}_${String(d.getDate()).padStart(2, "0")}`;
+}
+var STREAK_MULTIPLIERS = [
+	1,
+	2,
+	3,
+	4,
+	5,
+	6,
+	10
+];
+function getEscalatingStreakSchedule(baseCoins = 5) {
+	const safeBase = Math.max(0, Math.min(500, Math.floor(Number(baseCoins) || 0)));
+	if (safeBase === 0) return STREAK_MULTIPLIERS.map(() => 0);
+	return STREAK_MULTIPLIERS.map((mult) => Math.min(500, Math.max(1, Math.round(safeBase * mult))));
+}
+function computeDailyStreakState(lastDailyLoginDate, currentStreak, todayKey = getTodayKey(), yesterdayKey = getYesterdayKey()) {
+	const safeStreak = Math.max(0, Math.min(365, Math.floor(Number(currentStreak) || 0)));
+	if (lastDailyLoginDate === todayKey) {
+		const active = Math.min(7, Math.max(1, safeStreak || 1));
+		return {
+			claimedToday: true,
+			activeStreak: active,
+			nextDay: active,
+			streakBroken: false
+		};
+	}
+	if (lastDailyLoginDate === yesterdayKey && safeStreak >= 1) {
+		const active = Math.min(7, safeStreak);
+		return {
+			claimedToday: false,
+			activeStreak: active,
+			nextDay: active >= 7 ? 1 : active + 1,
+			streakBroken: false
+		};
+	}
+	return {
+		claimedToday: false,
+		activeStreak: 0,
+		nextDay: 1,
+		streakBroken: Boolean(lastDailyLoginDate && safeStreak > 0)
+	};
+}
 function isAdminEmail(email) {
 	return (email || "").trim().toLowerCase() === ADMIN_EMAIL;
 }
@@ -66601,13 +66647,15 @@ async function runWithUserRepair(uid, fn) {
 	}
 }
 async function runRewardClaimTransaction(params) {
-	const { uid, logId, type, amount, label, dayKey, dailyLimit, buildUserUpdates } = params;
+	const { uid, logId, type, amount, label, dayKey, dailyLimit, buildUserUpdates, resolveClaim } = params;
 	const activeUid = auth.currentUser?.uid || uid;
 	let nextTotalRewards = amount;
 	let playerIgn = "Player";
 	let playerMatches = 0;
 	let playerKills = 0;
 	let finalLogId = logId;
+	let awardedAmount = amount;
+	let finalLabel = label;
 	await runTransaction(db, async (tx) => {
 		const userRef = doc(db, "users", activeUid);
 		const userSnap = await tx.get(userRef);
@@ -66663,18 +66711,27 @@ async function runRewardClaimTransaction(params) {
 			winningCoins: 0,
 			watchCoins: 0
 		} : uData;
-		const extraUpdates = buildUserUpdates(effectiveUser);
+		const resolved = resolveClaim ? resolveClaim(effectiveUser) : {
+			amount,
+			label,
+			updates: buildUserUpdates(effectiveUser)
+		};
+		const extraUpdates = resolved.updates;
+		const txAmount = typeof resolved.amount === "number" && Number.isFinite(resolved.amount) ? Math.max(0, Math.min(2e3, Math.floor(resolved.amount))) : amount;
+		const txLabel = (resolved.label || label).trim().slice(0, 80) || "Reward";
+		awardedAmount = txAmount;
+		finalLabel = txLabel;
 		const rawCoins = Number(uData.coins);
 		const currentCoins = expired ? 0 : Number.isFinite(rawCoins) && rawCoins >= 0 ? rawCoins : 0;
-		nextTotalRewards = Math.max(0, Math.floor(Number(uData.rewardsEarned) || 0)) + amount;
+		nextTotalRewards = Math.max(0, Math.floor(Number(uData.rewardsEarned) || 0)) + txAmount;
 		playerIgn = (uData.ign || uData.name || "Player").trim().slice(0, 60) || "Player";
 		playerMatches = Math.max(0, Math.floor(Number(uData.matchesPlayed) || 0));
 		playerKills = Math.max(0, Math.floor(Number(uData.totalKills) || 0));
 		tx.set(logRef, {
 			userId: activeUid,
 			type,
-			amount,
-			label: label.trim().slice(0, 80) || "Reward",
+			amount: txAmount,
+			label: txLabel,
 			dayKey,
 			createdAt: serverTimestamp()
 		});
@@ -66683,9 +66740,9 @@ async function runRewardClaimTransaction(params) {
 			return Number.isFinite(n) && n >= 0 ? Math.min(0x9184e729fff, n) : 0;
 		};
 		const userUpdatePayload = {
-			coins: currentCoins + amount,
+			coins: currentCoins + txAmount,
 			rewardsEarned: nextTotalRewards,
-			totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + amount,
+			totalCoinsEarned: Math.max(0, Math.floor(Number(uData.totalCoinsEarned) || 0)) + txAmount,
 			lastRewardLogId: chosenLogId,
 			...extraUpdates,
 			updatedAt: serverTimestamp()
@@ -66695,7 +66752,7 @@ async function runRewardClaimTransaction(params) {
 			if (!("watchCoins" in extraUpdates)) userUpdatePayload.watchCoins = 0;
 			userUpdatePayload.coinClaimedAtMs = 0;
 			userUpdatePayload.coinExpiresAtMs = 0;
-		} else if (amount > 0) {
+		} else if (txAmount > 0) {
 			userUpdatePayload.coinClaimedAtMs = nowMs;
 			userUpdatePayload.coinExpiresAtMs = nowMs + COIN_EXPIRATION_MS;
 		} else {
@@ -66709,7 +66766,9 @@ async function runRewardClaimTransaction(params) {
 		playerIgn,
 		playerMatches,
 		playerKills,
-		logId: finalLogId
+		logId: finalLogId,
+		awardedAmount,
+		finalLabel
 	};
 }
 async function executeDailyRewardClaim(params) {
@@ -66718,7 +66777,6 @@ async function executeDailyRewardClaim(params) {
 		...params,
 		uid: activeUid
 	};
-	const { amount } = resolvedParams;
 	let path = `users/${activeUid}/rewardLogs/${resolvedParams.logId}`;
 	try {
 		await auth.currentUser?.getIdToken().catch(() => {});
@@ -66734,13 +66792,13 @@ async function executeDailyRewardClaim(params) {
 			} else throw firstErr;
 		}
 		path = `users/${activeUid}/rewardLogs/${result.logId}`;
-		const { nextTotalRewards, playerIgn, playerMatches, playerKills } = result;
+		const { nextTotalRewards, playerIgn, playerMatches, playerKills, awardedAmount, finalLabel } = result;
 		(async () => {
 			try {
 				const lbRef = doc(db, "leaderboard", activeUid);
 				const lbSnap = await getDoc(lbRef);
 				if (lbSnap.exists()) await updateDoc(lbRef, {
-					rewardsEarned: (Number(lbSnap.data().rewardsEarned) || 0) + amount,
+					rewardsEarned: (Number(lbSnap.data().rewardsEarned) || 0) + awardedAmount,
 					updatedAt: serverTimestamp()
 				});
 				else {
@@ -66752,7 +66810,7 @@ async function executeDailyRewardClaim(params) {
 						rewardsEarned: 0,
 						updatedAt: serverTimestamp()
 					});
-					if (amount > 0 || playerMatches > 0 || playerKills > 0) await updateDoc(lbRef, {
+					if (awardedAmount > 0 || playerMatches > 0 || playerKills > 0) await updateDoc(lbRef, {
 						rewardsEarned: Math.min(2e3, nextTotalRewards),
 						updatedAt: serverTimestamp()
 					}).catch(() => {});
@@ -66764,31 +66822,45 @@ async function executeDailyRewardClaim(params) {
 			username: playerIgn,
 			email: auth.currentUser?.email || `${activeUid}@player.agbattle`,
 			eventType: "coins_received",
-			title: resolvedParams.label,
-			details: `+${amount} AG coins credited (${resolvedParams.type})`
+			title: finalLabel,
+			details: `+${awardedAmount} AG coins credited (${resolvedParams.type})`
 		});
-		return amount;
+		return awardedAmount;
 	} catch (error) {
 		if (error instanceof Error && (error.message.includes("Already claimed") || error.message.includes("No free spins") || error.message.includes("Daily limit") || error.message.includes("Daily spin log") || error.message.includes("Player profile not found") || error.message.includes("account is banned"))) throw error;
 		handleFirestoreError(error, OperationType.WRITE, path);
 	}
 }
-async function claimDailyLoginReward(uid, currentStreak, rewardCoins = 5) {
+async function claimDailyLoginReward(uid, currentStreak, baseRewardCoins = 5) {
 	const dayKey = getTodayKey();
-	const safeStreak = Math.max(0, Math.min(365, Number(currentStreak) || 0));
-	const nextStreak = safeStreak >= 7 ? 1 : safeStreak + 1;
-	const amount = Math.max(0, Math.min(500, Math.floor(Number(rewardCoins) || 0)));
+	const yesterdayKey = getYesterdayKey();
+	const schedule = getEscalatingStreakSchedule(baseRewardCoins);
+	const previewState = computeDailyStreakState(void 0, currentStreak, dayKey, yesterdayKey);
+	const fallbackAmount = Math.min(500, schedule[previewState.nextDay - 1] ?? 0);
 	return executeDailyRewardClaim({
 		uid,
 		logId: `daily_login_${dayKey}`,
 		type: "daily_login",
-		amount,
-		label: `Daily Login Streak (Day ${nextStreak})`,
+		amount: fallbackAmount,
+		label: `Daily Login Streak (Day ${previewState.nextDay})`,
 		dayKey,
 		buildUserUpdates: () => ({
-			dailyStreak: nextStreak,
+			dailyStreak: previewState.nextDay,
 			lastDailyLoginDate: dayKey
-		})
+		}),
+		resolveClaim: (uData) => {
+			if (uData.lastDailyLoginDate === dayKey) throw new Error("Already claimed today.");
+			const state = computeDailyStreakState(uData.lastDailyLoginDate, uData.dailyStreak, dayKey, yesterdayKey);
+			const nextDay = Math.min(7, Math.max(1, state.nextDay));
+			return {
+				amount: Math.min(500, schedule[nextDay - 1] ?? 0),
+				label: `Daily Check-in Streak (Day ${nextDay}/7)`,
+				updates: {
+					dailyStreak: nextDay,
+					lastDailyLoginDate: dayKey
+				}
+			};
+		}
 	});
 }
 async function claimDailyCheckInReward(uid, rewardCoins = 5) {
@@ -120233,4 +120305,4 @@ var ErrorBoundary = class extends import_react.Component {
 		return this.props.children;
 	}
 };
-export { DEFAULT_CONTACT_TEXT as $, onAuthStateChanged as $i, checkRewardedAdReady as $n, ShieldAlert as $r, submitUtrPayment as $t, RedeemCodePhoto as A, CircleAlert as Ai, isPushSupported as An, discordProvider as Ar, extractInstagramHandle as At, isEmbeddedIframe as B, getDoc as Bi, resolvePushDestination as Bn, Users as Br, parseSpinSlices as Bt, loadMyAdminGrant as C, Download as Ci, getNotificationPermission as Cn, WebPlugin as Cr, clearPendingAdMobReward as Ct, uploadManualScreenRecording as D, Clock as Di, hasInitializedNotificationBaseline as Dn, app as Dr, enqueuePendingAdMobReward as Dt, recoverPendingScreenRecordings as E, CloudUpload as Ei, hasDismissedPushPrompt as En, OperationType as Er, deleteMyPlayerAccount as Et, CameraPublisherClient as F, Bell as Fi, markNotificationBaselineInitialized as Fn, Zap as Fr, joinTournamentSlot as Ft, requestCameraPermissionOnly as G, query as Gi, unsubscribeDevicePush as Gn, TriangleAlert as Gr, recordBlockedLoginAttempt as Gt, openCameraLocalStream as H, limit as Hi, saveStoredActivityAlerts as Hn, UserPlus as Hr, performSpinAndWin as Ht, isAndroidDevice as I, BadgeCheck as Ii, markNotificationDelivered as In, X as Ir, loginPlayerWithEmail as It, startNativeAndroidScreenRecording as J, doc as Ji, getDefaultMatchBannerImage as Jn, Star as Jr, recordUserActivity as Jt, addNativeScreenStopListener as K, where as Ki, AG_PROMO_BANNER as Kn, Trash2 as Kr, recordLoginSuccess as Kt, isCameraHardwareSupported as L, ArrowUpRight as Li, markPushPromptDismissed as Ln, Wallet as Lr, normalizeInstagramUrl as Lt, checkForApkUpdate as M, CheckCheck as Mi, loadStoredActivityAlerts as Mn, googleProvider as Mr, formatAuthError as Mt, mergeRemoteApkRelease as N, ChartColumn as Ni, markAllInboxNotificationsRead as Nn, handleFirestoreError as Nr, getTodayKey as Nt, upsertRecordingMetadata as O, CircleQuestionMark as Oi, initFcmForegroundIfConfigured as On, auth as Or, ensureUserProfile as Ot, openFallbackBrowserDownload as P, Camera as Pi, markInboxNotificationRead as Pn, isOwnerEmail as Pr, isAdminEmail as Pt, DEFAULT_ABOUT_TEXT as Q, getRedirectResult as Qi, RewardVerificationDeferredError as Qn, ShieldCheck as Qr, sendResetPassword as Qt, isDisplayCapturePolicyAllowed as R, ArrowLeft as Ri, openAppNotificationSettings as Rn, Video as Rr, parseHiddenModes as Rt, validateSupportAttachmentFile as S, ExternalLink as Si, getDefaultPushDestinationUrl as Sn, App as Sr, clearCachedProfileLocally as St, createScreenRecordingId as T, Coins as Ti, hasDeliveredNotification as Tn, DEFAULT_LOGO_URL as Tr, createLoginEventId as Tt, openScreenShareStream as U, onSnapshot as Ui, scheduleBackgroundTestPush as Un, Upload as Ur, readCachedProfileLocally as Ut, isScreenShareSupported as V, getDocFromServer as Vi, saveReadNotificationIds as Vn, User as Vr, parseWithdrawTierOptions as Vt, queryCameraPermissionState as W, orderBy$1 as Wi, syncRawPushSubscription as Wn, Trophy as Wr, reconcilePendingAdMobRewards as Wt, uploadNativeAndroidRecordingChunked as X, GoogleAuthProvider as Xi, require_jsx_runtime as Xn, Smartphone as Xr, resolvePublicSettings as Xt, stopNativeAndroidScreenRecording as Y, FacebookAuthProvider as Yi, getDefaultModeImage as Yn, Sparkles as Yr, registerPlayerWithEmail as Yt, TOURNAMENT_MODES as Z, OAuthProvider as Zi, AGAdMob as Zn, Shield as Zr, restoreExistingSession as Zt, sendSupportChatMessage as _, Film as _i, deliverLocalOsNotification as _n, isCapacitorNative as _r, claimJoinMatchTask as _t, BrandHeader as a, require_client as aa, Paperclip as ai, updateOnlinePresence as an, preloadRewardedAd as ar, DEFAULT_PUBLIC_SETTINGS as at, subscribeSupportPresence as b, Eye as bi, fetchInboxNotificationsPage as bn, resolveApiUrl as br, claimWatchAdReward as bt, SUPPORT_WELCOME_HEADING as c, __exportAll as ca, Megaphone as ci, formatRelativeTimeAgo as cn, retryPendingAdMobVerifications as cr, DEFAULT_TELEGRAM_URL as ct, getSupportCategoryLabel as d, Lock as di, OFFICIAL_APK_DOWNLOAD_PAGE_URL as dn, showInterstitialIfEligible as dr, DEFAULT_WHATSAPP_CHANNEL_URL as dt, signInWithCredential as ea, Send as ei, submitWithdrawalRequest as en, ensureAdMobReady as er, DEFAULT_FAQ_TEXT as et, getSupportPriorityMeta as f, KeyRound as fi, formatApkReleaseDate as fn, tickSmartAutoAdTimer as fr, applyReferralCode as ft, normalizeTicketStatus as g, Gamepad2 as gi, deleteInboxNotification as gn, initCapacitorNativeBridge as gr, claimDailyLoginReward as gt, markSupportNotificationRead as h, Globe as hi, clearInboxHistory as hn, clearPendingCapacitorAuth as hr, claimDailyCheckInReward as ht, GoogleSignInButton as i, __vitePreload as ia, Play as ii, updateImportanceNotice as in, openAdMobPrivacyOptions as ir, DEFAULT_PRIVACY_POLICY as it, UpiMethodPhoto as j, Check as ji, loadReadNotificationIds as jn, facebookProvider as jr, fetchTournamentCredentials as jt, AgCoinIcon as k, CircleCheck as ki, isNotificationRelevantToUser as kn, db as kr, expireUserCoinsIfDue as kt, SUPPORT_WELCOME_SUBTEXT as l, __toCommonJS as la, Mail as li, modeToBannerId as ln, setSmartAutoAdAppActive as lr, DEFAULT_TERMS_CONDITIONS as lt, getTicketDisplayNumber as m, Headphones as mi, formatApkSizeLabel as mn, watchVerifiedAdMobRewardedAd as mr, changePlayerPassword as mt, AdminApp as n, signInWithRedirect as na, RefreshCw as ni, updateCameraSessionState as nn, isPrivacyOptionsAvailable as nr, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as nt, SupportChatThread as o, require_react as oa, Monitor as oi, validatePromoCode as on, recordSmartAdUserActivity as or, DEFAULT_SUPPORT_EMAIL as ot, getSupportStatusMeta as p, History as pi, formatApkReleaseDateTime as pn, watchJoinAdMobRewardedAd as pr, cacheProfileLocally as pt, isNativeAndroidScreenCaptureAvailable as q, collection as qi, MODE_CARD_CONFIG as qn, Ticket as qr, recordLogoutEvent as qt, ToastBar as r, signOut as ra, Plus as ri, updateFullUserProfile as rn, notifyNaturalScreenTransition as rr, DEFAULT_PAYMENT_SETTINGS as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __esmMin as sa, MessageCircle as si, formatFirestoreTime as sn, resolveAdMobUnitId as sr, DEFAULT_TELEGRAM_HANDLE as st, ErrorBoundary as t, signInWithPopup as ta, Search as ti, subscribePublishedApkReleases as tn, formatFriendlyAdError as tr, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as tt, createSupportTicketWithChat as u, __toESM as ua, LogOut as ui, readCompressedImage as un, showAppOpenIfEligible as ur, DEFAULT_TOURNAMENT_RULES as ut, subscribeSupportFaqs as v, FileText as vi, ensureDevicePushSubscribed as vn, openCapacitorAuthBridge as vr, claimPlayGameTask as vt, ScreenRecorderController as w, Copy as wi, getNotificationPermissionAsync as wn, ADMIN_EMAIL as wr, confirmForcedPasswordResetViaEmail as wt, uploadSupportAttachmentFile as x, EyeOff as xi, fetchUserNotificationStates as xn, syncCapacitorFcmToken as xr, claimWatchAdsBonusTask as xt, subscribeSupportNotifications as y, FilePlay as yi, extractTicketIdFromPushInput as yn, readPendingCapacitorAuth as yr, claimReferralBonus as yt, isDisplayCapturePolicyBlockedError as z, createLucideIcon as zi, requestPushPermission as zn, VideoOff as zr, parseQuickTopupPresets as zt };
+export { DEFAULT_CONTACT_TEXT as $, GoogleAuthProvider as $i, require_jsx_runtime as $n, Smartphone as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, Clock as Ai, hasInitializedNotificationBaseline as An, app as Ar, expireUserCoinsIfDue as At, isEmbeddedIframe as B, ArrowUpRight as Bi, markPushPromptDismissed as Bn, Wallet as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, Eye as Ci, fetchInboxNotificationsPage as Cn, resolveApiUrl as Cr, clearPendingAdMobReward as Ct, uploadManualScreenRecording as D, Copy as Di, getNotificationPermissionAsync as Dn, ADMIN_EMAIL as Dr, deleteMyPlayerAccount as Dt, recoverPendingScreenRecordings as E, Download as Ei, getNotificationPermission as En, WebPlugin as Er, createLoginEventId as Et, CameraPublisherClient as F, CheckCheck as Fi, loadStoredActivityAlerts as Fn, googleProvider as Fr, getTodayKey as Ft, requestCameraPermissionOnly as G, limit as Gi, saveStoredActivityAlerts as Gn, UserPlus as Gr, performSpinAndWin as Gt, openCameraLocalStream as H, createLucideIcon as Hi, requestPushPermission as Hn, VideoOff as Hr, parseQuickTopupPresets as Ht, isAndroidDevice as I, ChartColumn as Ii, markAllInboxNotificationsRead as In, handleFirestoreError as Ir, getYesterdayKey as It, startNativeAndroidScreenRecording as J, query as Ji, unsubscribeDevicePush as Jn, TriangleAlert as Jr, recordBlockedLoginAttempt as Jt, addNativeScreenStopListener as K, onSnapshot as Ki, scheduleBackgroundTestPush as Kn, Upload as Kr, readCachedProfileLocally as Kt, isCameraHardwareSupported as L, Camera as Li, markInboxNotificationRead as Ln, isOwnerEmail as Lr, isAdminEmail as Lt, checkForApkUpdate as M, CircleCheck as Mi, isNotificationRelevantToUser as Mn, db as Mr, fetchTournamentCredentials as Mt, mergeRemoteApkRelease as N, CircleAlert as Ni, isPushSupported as Nn, discordProvider as Nr, formatAuthError as Nt, upsertRecordingMetadata as O, Coins as Oi, hasDeliveredNotification as On, DEFAULT_LOGO_URL as Or, enqueuePendingAdMobReward as Ot, openFallbackBrowserDownload as P, Check as Pi, loadReadNotificationIds as Pn, facebookProvider as Pr, getEscalatingStreakSchedule as Pt, DEFAULT_ABOUT_TEXT as Q, FacebookAuthProvider as Qi, getDefaultModeImage as Qn, Sparkles as Qr, registerPlayerWithEmail as Qt, isDisplayCapturePolicyAllowed as R, Bell as Ri, markNotificationBaselineInitialized as Rn, Zap as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, FilePlay as Si, extractTicketIdFromPushInput as Sn, readPendingCapacitorAuth as Sr, clearCachedProfileLocally as St, createScreenRecordingId as T, ExternalLink as Ti, getDefaultPushDestinationUrl as Tn, App as Tr, confirmForcedPasswordResetViaEmail as Tt, openScreenShareStream as U, getDoc as Ui, resolvePushDestination as Un, Users as Ur, parseSpinSlices as Ut, isScreenShareSupported as V, ArrowLeft as Vi, openAppNotificationSettings as Vn, Video as Vr, parseHiddenModes as Vt, queryCameraPermissionState as W, getDocFromServer as Wi, saveReadNotificationIds as Wn, User as Wr, parseWithdrawTierOptions as Wt, uploadNativeAndroidRecordingChunked as X, collection as Xi, MODE_CARD_CONFIG as Xn, Ticket as Xr, recordLogoutEvent as Xt, stopNativeAndroidScreenRecording as Y, where as Yi, AG_PROMO_BANNER as Yn, Trash2 as Yr, recordLoginSuccess as Yt, TOURNAMENT_MODES as Z, doc as Zi, getDefaultMatchBannerImage as Zn, Star as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, Headphones as _i, formatApkSizeLabel as _n, watchVerifiedAdMobRewardedAd as _r, claimJoinMatchTask as _t, BrandHeader as a, signInWithRedirect as aa, RefreshCw as ai, updateCameraSessionState as an, isPrivacyOptionsAvailable as ar, DEFAULT_PUBLIC_SETTINGS as at, subscribeSupportPresence as b, Film as bi, deliverLocalOsNotification as bn, isCapacitorNative as br, claimWatchAdReward as bt, SUPPORT_WELCOME_HEADING as c, require_client as ca, Paperclip as ci, updateOnlinePresence as cn, preloadRewardedAd as cr, DEFAULT_TELEGRAM_URL as ct, getSupportCategoryLabel as d, __exportAll as da, Megaphone as di, formatRelativeTimeAgo as dn, retryPendingAdMobVerifications as dr, DEFAULT_WHATSAPP_CHANNEL_URL as dt, OAuthProvider as ea, Shield as ei, restoreExistingSession as en, AGAdMob as er, DEFAULT_FAQ_TEXT as et, getSupportPriorityMeta as f, __toCommonJS as fa, Mail as fi, modeToBannerId as fn, setSmartAutoAdAppActive as fr, applyReferralCode as ft, normalizeTicketStatus as g, History as gi, formatApkReleaseDateTime as gn, watchJoinAdMobRewardedAd as gr, claimDailyLoginReward as gt, markSupportNotificationRead as h, KeyRound as hi, formatApkReleaseDate as hn, tickSmartAutoAdTimer as hr, claimDailyCheckInReward as ht, GoogleSignInButton as i, signInWithPopup as ia, Search as ii, subscribePublishedApkReleases as in, formatFriendlyAdError as ir, DEFAULT_PRIVACY_POLICY as it, UpiMethodPhoto as j, CircleQuestionMark as ji, initFcmForegroundIfConfigured as jn, auth as jr, extractInstagramHandle as jt, AgCoinIcon as k, CloudUpload as ki, hasDismissedPushPrompt as kn, OperationType as kr, ensureUserProfile as kt, SUPPORT_WELCOME_SUBTEXT as l, require_react as la, Monitor as li, validatePromoCode as ln, recordSmartAdUserActivity as lr, DEFAULT_TERMS_CONDITIONS as lt, getTicketDisplayNumber as m, Lock as mi, OFFICIAL_APK_DOWNLOAD_PAGE_URL as mn, showInterstitialIfEligible as mr, changePlayerPassword as mt, AdminApp as n, onAuthStateChanged as na, ShieldAlert as ni, submitUtrPayment as nn, checkRewardedAdReady as nr, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as nt, SupportChatThread as o, signOut as oa, Plus as oi, updateFullUserProfile as on, notifyNaturalScreenTransition as or, DEFAULT_SUPPORT_EMAIL as ot, getSupportStatusMeta as p, __toESM as pa, LogOut as pi, readCompressedImage as pn, showAppOpenIfEligible as pr, cacheProfileLocally as pt, isNativeAndroidScreenCaptureAvailable as q, orderBy$1 as qi, syncRawPushSubscription as qn, Trophy as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, signInWithCredential as ra, Send as ri, submitWithdrawalRequest as rn, ensureAdMobReady as rr, DEFAULT_PAYMENT_SETTINGS as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __vitePreload as sa, Play as si, updateImportanceNotice as sn, openAdMobPrivacyOptions as sr, DEFAULT_TELEGRAM_HANDLE as st, ErrorBoundary as t, getRedirectResult as ta, ShieldCheck as ti, sendResetPassword as tn, RewardVerificationDeferredError as tr, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as tt, createSupportTicketWithChat as u, __esmMin as ua, MessageCircle as ui, formatFirestoreTime as un, resolveAdMobUnitId as ur, DEFAULT_TOURNAMENT_RULES as ut, subscribeSupportFaqs as v, Globe as vi, clearInboxHistory as vn, clearPendingCapacitorAuth as vr, claimPlayGameTask as vt, ScreenRecorderController as w, EyeOff as wi, fetchUserNotificationStates as wn, syncCapacitorFcmToken as wr, computeDailyStreakState as wt, uploadSupportAttachmentFile as x, FileText as xi, ensureDevicePushSubscribed as xn, openCapacitorAuthBridge as xr, claimWatchAdsBonusTask as xt, subscribeSupportNotifications as y, Gamepad2 as yi, deleteInboxNotification as yn, initCapacitorNativeBridge as yr, claimReferralBonus as yt, isDisplayCapturePolicyBlockedError as z, BadgeCheck as zi, markNotificationDelivered as zn, X as zr, loginPlayerWithEmail as zt };
