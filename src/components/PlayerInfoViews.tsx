@@ -8,13 +8,17 @@ import {
   Copy,
   Gamepad2,
   Gift,
+  Minus,
   Share2,
   ShieldCheck,
+  TrendingDown,
+  TrendingUp,
+  Trophy,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import {
   DEFAULT_ABOUT_TEXT,
@@ -33,9 +37,12 @@ import {
   PublicSettings,
   ReferralClaim,
   SupportTicket,
+  Tournament,
   UserProfile,
 } from '../types/ag';
+import { useAppPreferences } from '../utils/i18n';
 import { formatFirestoreTime } from '../utils/imageUtils';
+import { computePlayerLevel } from '../utils/profileCosmetics';
 import { AgCoinIcon } from './AgCoinIcon';
 import { PlayerSupportHub } from './PlayerSupportHub';
 
@@ -251,36 +258,123 @@ export function ReferEarnView({
 }
 
 /* ==================== 3. LEADERBOARD PODIUM VIEW ==================== */
+const LB_PREV_RANKS_KEY = 'ag_lb_prev_ranks_v1';
+
 export function LeaderboardView({
   leaderboard,
+  tournaments = [],
   onBack,
 }: {
   leaderboard: LeaderboardEntry[];
+  tournaments?: Tournament[];
   onBack: () => void;
 }) {
-  const [period, setPeriod] = useState<'fulltime' | 'weekly' | 'monthly'>('fulltime');
+  const { t } = useAppPreferences();
+  const [period, setPeriod] = useState<'fulltime' | 'weekly' | 'monthly' | 'tournament'>('fulltime');
+  const [selectedTournamentId, setSelectedTournamentId] = useState<string>('');
+  const [topLimit, setTopLimit] = useState<10 | 50 | 100>(50);
+  const [visibleCount, setVisibleCount] = useState<number>(15);
+  const [selectedPlayer, setSelectedPlayer] = useState<(LeaderboardEntry & { rank: number }) | null>(null);
+  const [prevRanks, setPrevRanks] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(LB_PREV_RANKS_KEY);
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
 
   const ranked = useMemo(() => {
     const now = Date.now();
     const filtered = leaderboard.filter((row) => {
-      if (period === 'fulltime' || !row.updatedAt) return true;
+      if (period === 'fulltime') return true;
+      if (period === 'tournament') {
+        if (!selectedTournamentId) return true;
+        const tObj = tournaments.find((x) => x.id === selectedTournamentId);
+        if (!tObj) return true;
+        // Match real recent activity within tournament window when per-tournament rows aren't split
+        const createdMs = tObj.createdAt?.toMillis?.() || 0;
+        const updatedMs = row.updatedAt?.toMillis?.() || 0;
+        return updatedMs > 0 && createdMs > 0 ? updatedMs >= createdMs - 86_400_000 : true;
+      }
+      if (!row.updatedAt) return false;
       const ms = row.updatedAt.toMillis();
       const diffDays = (now - ms) / (1000 * 60 * 60 * 24);
       return period === 'weekly' ? diffDays <= 7 : diffDays <= 30;
     });
-    const list = filtered.length > 0 ? filtered : leaderboard;
-    return [...list].sort(
+    return [...filtered]
+      .sort(
+        (a, b) =>
+          b.rewardsEarned - a.rewardsEarned ||
+          b.totalKills - a.totalKills ||
+          b.matchesPlayed - a.matchesPlayed
+      )
+      .slice(0, topLimit);
+  }, [leaderboard, period, selectedTournamentId, tournaments, topLimit]);
+
+  // Persist rank snapshot cleanly for real rank-movement indicators
+  useEffect(() => {
+    if (period !== 'fulltime' || leaderboard.length === 0) return;
+    const sorted = [...leaderboard].sort(
       (a, b) =>
         b.rewardsEarned - a.rewardsEarned ||
         b.totalKills - a.totalKills ||
         b.matchesPlayed - a.matchesPlayed
     );
+    const nextMap: Record<string, number> = {};
+    sorted.slice(0, 100).forEach((entry, idx) => {
+      nextMap[entry.uid] = idx + 1;
+    });
+    try {
+      const existing = localStorage.getItem(LB_PREV_RANKS_KEY);
+      if (!existing) {
+        localStorage.setItem(LB_PREV_RANKS_KEY, JSON.stringify(nextMap));
+        setPrevRanks(nextMap);
+      } else {
+        localStorage.setItem(LB_PREV_RANKS_KEY, JSON.stringify(nextMap));
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }, [leaderboard, period]);
+
+  const getMovementBadge = (uid: string, currentRank: number) => {
+    const oldRank = prevRanks[uid];
+    if (!oldRank || oldRank === currentRank) {
+      return (
+        <span className="inline-flex items-center text-[10px] font-bold text-slate-400" title="No rank change">
+          <Minus className="w-3 h-3" />
+        </span>
+      );
+    }
+    const delta = oldRank - currentRank;
+    if (delta > 0) {
+      return (
+        <span
+          className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-emerald-500"
+          title={`Up ${delta} ranks`}
+        >
+          <TrendingUp className="w-3 h-3" />
+          {delta}
+        </span>
+      );
+    }
+    return (
+      <span
+        className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-rose-500"
+        title={`Down ${Math.abs(delta)} ranks`}
+      >
+        <TrendingDown className="w-3 h-3" />
+        {Math.abs(delta)}
+      </span>
+    );
+  };
 
   const top1 = ranked[0];
   const top2 = ranked[1];
   const top3 = ranked[2];
-  const rest = ranked.slice(3);
+  const rest = ranked.slice(3, Math.max(3, visibleCount));
+  const hasMoreRows = ranked.length > Math.max(3, visibleCount);
 
   return (
     <div className="pb-8 space-y-4">
@@ -288,33 +382,43 @@ export function LeaderboardView({
         <button
           type="button"
           onClick={onBack}
-          className="w-11 h-11 rounded-full bg-[#131e3d] border border-[#223564] flex items-center justify-center text-white"
+          className="w-11 h-11 rounded-full bg-white dark:bg-[#131e3d] border border-slate-200 dark:border-[#223564] flex items-center justify-center text-slate-800 dark:text-white shadow-sm dark:shadow-none"
           aria-label="Back to Account"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
         <div className="text-center">
-          <h1 className="text-lg font-black tracking-wide text-white uppercase">LEADERBOARD</h1>
-          <p className="text-xs text-[#94a3b8]">Top Players &amp; Highest Earners</p>
+          <h1 className="text-lg font-black tracking-wide text-slate-900 dark:text-white uppercase">
+            {t('leaderboard.title')}
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-[#94a3b8]">
+            {t('leaderboard.subtitle')}
+          </p>
         </div>
         <div className="w-11" />
       </div>
 
       {/* Period Toggle Pills */}
-      <div className="grid grid-cols-3 p-1 rounded-full bg-[#111e3e] border border-[#1d315c]">
+      <div className="grid grid-cols-4 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#111e3e] border border-slate-300/70 dark:border-[#1d315c] gap-1">
         {(
           [
-            { id: 'fulltime', label: 'Fulltime' },
-            { id: 'weekly', label: 'Weekly' },
-            { id: 'monthly', label: 'Monthly' },
+            { id: 'fulltime', label: t('leaderboard.overall') },
+            { id: 'weekly', label: t('leaderboard.weekly') },
+            { id: 'monthly', label: t('leaderboard.monthly') },
+            { id: 'tournament', label: t('leaderboard.tournament') },
           ] as const
         ).map((tab) => (
           <button
             key={tab.id}
             type="button"
-            onClick={() => setPeriod(tab.id)}
-            className={`h-9 rounded-full text-xs font-bold transition-all ${
-              period === tab.id ? 'bg-[#3b82f6] text-white shadow' : 'text-slate-300 hover:text-white'
+            onClick={() => {
+              setPeriod(tab.id);
+              setVisibleCount(15);
+            }}
+            className={`h-9 rounded-xl text-[11px] font-bold transition-all px-1 truncate ${
+              period === tab.id
+                ? 'bg-[#2563eb] text-white shadow'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             {tab.label}
@@ -322,133 +426,257 @@ export function LeaderboardView({
         ))}
       </div>
 
+      {/* Top Limit Selector + Tournament Picker */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1 bg-white dark:bg-[#0e1936] border border-slate-200 dark:border-[#1f3466] rounded-xl p-1">
+          {([10, 50, 100] as const).map((lim) => (
+            <button
+              key={lim}
+              type="button"
+              onClick={() => {
+                setTopLimit(lim);
+                setVisibleCount(Math.min(lim, 20));
+              }}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                topLimit === lim
+                  ? 'bg-[#2563eb] text-white'
+                  : 'text-slate-600 dark:text-[#9cb2d8] hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Top {lim}
+            </button>
+          ))}
+        </div>
+
+        {period === 'tournament' && tournaments.length > 0 && (
+          <select
+            value={selectedTournamentId}
+            onChange={(e) => setSelectedTournamentId(e.target.value)}
+            className="h-9 rounded-xl border border-slate-200 dark:border-[#1f3466] bg-white dark:bg-[#0e1936] text-xs font-semibold text-slate-800 dark:text-white px-2.5 max-w-[210px] outline-none"
+          >
+            <option value="">All Tournaments</option>
+            {tournaments.slice(0, 30).map((tr) => (
+              <option key={tr.id} value={tr.id}>
+                {tr.title}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
       {ranked.length === 0 ? (
-        <div className="rounded-3xl bg-white text-slate-700 p-8 text-center text-sm font-semibold">
-          No leaderboard records yet. Play matches and claim rewards to climb!
+        <div className="rounded-3xl border border-slate-200 dark:border-[#1d315c] bg-white dark:bg-[#0b1530] text-slate-700 dark:text-[#cbd5e1] p-8 text-center space-y-1.5">
+          <Trophy className="w-8 h-8 text-slate-400 dark:text-[#5c76a8] mx-auto" />
+          <p className="text-sm font-bold">{t('leaderboard.empty')}</p>
         </div>
       ) : (
-        <div className="rounded-3xl overflow-hidden bg-[#eef2f7] shadow-xl">
-          {/* Top Navy Backdrop behind top of White Podium */}
-          <div className="bg-[#08122b] px-4 pt-2 pb-16" />
+        <div className="rounded-3xl overflow-hidden bg-slate-100 dark:bg-[#091226] border border-slate-200 dark:border-[#1c2e59] shadow-xl dark:shadow-none">
+          {/* Top Backdrop behind Podium */}
+          <div className="bg-gradient-to-br from-[#1e3a8a] via-[#1d4ed8] to-[#0b1530] px-4 pt-2 pb-16" />
 
           <div className="px-4 -mt-14 pb-5 space-y-4">
-            {/* White Top 3 Podium */}
-            <div className="rounded-3xl bg-white text-slate-900 p-5 shadow-md">
+            {/* Top 3 Podium */}
+            <div className="rounded-3xl bg-white dark:bg-[#0f1c3d] border border-slate-200/80 dark:border-[#22396a] text-slate-900 dark:text-white p-5 shadow-md">
               <div className="grid grid-cols-3 items-end gap-2 text-center pt-2">
                 {/* Rank 2 */}
-                <div className="flex flex-col items-center">
+                <button
+                  type="button"
+                  disabled={!top2}
+                  onClick={() => top2 && setSelectedPlayer({ ...top2, rank: 2 })}
+                  className="flex flex-col items-center disabled:opacity-60"
+                >
                   {top2 ? (
                     <>
                       <div className="relative mb-2">
-                        <div className="w-16 h-16 rounded-full bg-slate-200 border-[3px] border-slate-400 flex items-center justify-center text-lg font-black text-slate-700">
+                        <div className="w-16 h-16 rounded-full bg-slate-200 dark:bg-slate-700 border-[3px] border-slate-400 flex items-center justify-center text-lg font-black text-slate-700 dark:text-white">
                           {(top2.ign || 'P').slice(0, 2).toUpperCase()}
                         </div>
                         <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-slate-400 text-white text-xs font-black flex items-center justify-center shadow">
                           2
                         </span>
                       </div>
-                      <p className="text-xs font-extrabold text-slate-900 truncate max-w-full px-1">
+                      <p className="text-xs font-extrabold truncate max-w-full px-1">
                         {top2.ign}
                       </p>
-                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 mt-0.5 tabular-nums">
+                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-[#9cb2d8] mt-0.5 tabular-nums">
                         <AgCoinIcon size="xs" />
                         {top2.rewardsEarned} 𝐀𝐆
                       </p>
+                      {getMovementBadge(top2.uid, 2)}
                     </>
                   ) : (
                     <span className="text-xs text-slate-400">—</span>
                   )}
-                </div>
+                </button>
 
                 {/* Rank 1 */}
-                <div className="flex flex-col items-center pb-2">
+                <button
+                  type="button"
+                  disabled={!top1}
+                  onClick={() => top1 && setSelectedPlayer({ ...top1, rank: 1 })}
+                  className="flex flex-col items-center pb-2"
+                >
                   {top1 ? (
                     <>
                       <div className="relative mb-2">
-                        <div className="w-20 h-20 rounded-full bg-amber-100 border-4 border-[#facc15] flex items-center justify-center text-xl font-black text-amber-900 shadow-md">
+                        <div className="w-20 h-20 rounded-full bg-amber-100 dark:bg-amber-900/50 border-4 border-[#facc15] flex items-center justify-center text-xl font-black text-amber-900 dark:text-amber-200 shadow-md">
                           {(top1.ign || 'P').slice(0, 2).toUpperCase()}
                         </div>
                         <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-[#facc15] text-slate-950 text-xs font-black flex items-center justify-center shadow">
                           1
                         </span>
                       </div>
-                      <p className="text-sm font-black text-slate-900 truncate max-w-full px-1">
+                      <p className="text-sm font-black truncate max-w-full px-1">
                         {top1.ign}
                       </p>
-                      <p className="inline-flex items-center gap-1 text-xs font-extrabold text-violet-700 mt-0.5 tabular-nums">
+                      <p className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 dark:text-[#facc15] mt-0.5 tabular-nums">
                         <AgCoinIcon size="xs" />
                         {top1.rewardsEarned} 𝐀𝐆
                       </p>
+                      {getMovementBadge(top1.uid, 1)}
                     </>
                   ) : null}
-                </div>
+                </button>
 
                 {/* Rank 3 */}
-                <div className="flex flex-col items-center">
+                <button
+                  type="button"
+                  disabled={!top3}
+                  onClick={() => top3 && setSelectedPlayer({ ...top3, rank: 3 })}
+                  className="flex flex-col items-center disabled:opacity-60"
+                >
                   {top3 ? (
                     <>
                       <div className="relative mb-2">
-                        <div className="w-16 h-16 rounded-full bg-amber-100/70 border-[3px] border-amber-700 flex items-center justify-center text-lg font-black text-amber-900">
+                        <div className="w-16 h-16 rounded-full bg-amber-100/70 dark:bg-amber-950/60 border-[3px] border-amber-700 flex items-center justify-center text-lg font-black text-amber-900 dark:text-amber-300">
                           {(top3.ign || 'P').slice(0, 2).toUpperCase()}
                         </div>
                         <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-6 rounded-full bg-amber-700 text-white text-xs font-black flex items-center justify-center shadow">
                           3
                         </span>
                       </div>
-                      <p className="text-xs font-extrabold text-slate-900 truncate max-w-full px-1">
+                      <p className="text-xs font-extrabold truncate max-w-full px-1">
                         {top3.ign}
                       </p>
-                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 mt-0.5 tabular-nums">
+                      <p className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 mt-0.5 tabular-nums">
                         <AgCoinIcon size="xs" />
                         {top3.rewardsEarned} 𝐀𝐆
                       </p>
+                      {getMovementBadge(top3.uid, 3)}
                     </>
                   ) : (
                     <span className="text-xs text-slate-400">—</span>
                   )}
-                </div>
+                </button>
               </div>
             </div>
 
             {rest.length > 0 ? (
-              <div className="space-y-2.5">
-                <div className="rounded-full bg-[#cbd5e1] px-4 py-2 flex items-center justify-between text-[11px] font-extrabold tracking-wider text-slate-600 uppercase">
+              <div className="space-y-2">
+                <div className="rounded-xl bg-slate-200 dark:bg-[#101d3e] px-4 py-2 flex items-center justify-between text-[11px] font-extrabold tracking-wider text-slate-600 dark:text-[#8ea6cf] uppercase">
                   <div className="flex items-center gap-5">
                     <span>RANK</span>
                     <span>PLAYER</span>
                   </div>
                   <span>EARNING</span>
                 </div>
-                {rest.map((row, idx) => (
-                  <div
-                    key={row.uid}
-                    className="rounded-2xl bg-white text-slate-900 px-4 py-3 flex items-center justify-between gap-3 shadow-sm"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-8 h-8 rounded-lg bg-slate-100 text-slate-800 font-extrabold text-xs flex items-center justify-center shrink-0 tabular-nums">
-                        {idx + 4}
+                {rest.map((row, idx) => {
+                  const rankNum = idx + 4;
+                  return (
+                    <button
+                      key={row.uid}
+                      type="button"
+                      onClick={() => setSelectedPlayer({ ...row, rank: rankNum })}
+                      className="w-full rounded-2xl bg-white dark:bg-[#0e1a36] border border-slate-200/80 dark:border-[#1d315c] text-slate-900 dark:text-white px-3.5 py-3 flex items-center justify-between gap-3 text-left shadow-sm dark:shadow-none hover:border-[#2f6bff]/60 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex flex-col items-center w-8 shrink-0">
+                          <span className="text-xs font-black tabular-nums text-slate-800 dark:text-white">
+                            #{rankNum}
+                          </span>
+                          {getMovementBadge(row.uid, rankNum)}
+                        </div>
+                        <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-[#172852] text-slate-700 dark:text-[#b8cbf0] font-extrabold text-xs flex items-center justify-center shrink-0">
+                          {(row.ign || 'P').slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold truncate">{row.ign}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#8ba2cc] tabular-nums">
+                            {row.matchesPlayed} matches · {row.totalKills} kills
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-amber-600 dark:text-[#facc15] shrink-0 tabular-nums">
+                        <AgCoinIcon size="xs" />
+                        {row.rewardsEarned} 𝐀𝐆
                       </span>
-                      <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-700 font-extrabold text-xs flex items-center justify-center shrink-0">
-                        {(row.ign || 'P').slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">{row.ign}</p>
-                        <p className="text-[11px] text-slate-500 tabular-nums">
-                          {row.matchesPlayed} matches · {row.totalKills} kills
-                        </p>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 text-sm font-extrabold text-violet-700 shrink-0 tabular-nums">
-                      <AgCoinIcon size="xs" />
-                      {row.rewardsEarned} 𝐀𝐆
-                    </span>
-                  </div>
-                ))}
+                    </button>
+                  );
+                })}
+                {hasMoreRows && (
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((c) => c + 15)}
+                    className="w-full h-10 rounded-xl border border-slate-300 dark:border-[#243968] bg-white dark:bg-[#0e1a36] text-xs font-bold text-slate-700 dark:text-[#bcd0f2]"
+                  >
+                    {t('common.loadMore')} ({ranked.length - visibleCount})
+                  </button>
+                )}
               </div>
             ) : null}
           </div>
         </div>
       )}
+
+      {/* Read-Only Player Profile Summary Modal */}
+      {selectedPlayer ? (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedPlayer(null);
+          }}
+        >
+          <div className="w-full max-w-xs rounded-3xl border border-slate-200 dark:border-[#243d75] bg-white dark:bg-[#0b1530] text-slate-900 dark:text-white p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-12 h-12 rounded-full bg-[#2563eb]/15 border-2 border-[#2563eb] flex items-center justify-center text-base font-black text-[#1d4ed8] dark:text-[#93b9ff] shrink-0">
+                  {(selectedPlayer.ign || 'P').slice(0, 2).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-base font-extrabold truncate">{selectedPlayer.ign}</p>
+                  <p className="text-xs font-bold text-amber-600 dark:text-[#facc15]">
+                    Rank #{selectedPlayer.rank} · Lv.{computePlayerLevel(selectedPlayer).level}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPlayer(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-[#132248] flex items-center justify-center text-slate-500 dark:text-slate-300"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-slate-50 dark:bg-[#081024] border border-slate-200 dark:border-[#1c2e59] p-2.5">
+                <b className="block text-base font-black tabular-nums">{selectedPlayer.matchesPlayed}</b>
+                <small className="text-[10px] text-slate-500 dark:text-[#8ea6cf]">Matches</small>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-[#081024] border border-slate-200 dark:border-[#1c2e59] p-2.5">
+                <b className="block text-base font-black tabular-nums">{selectedPlayer.totalKills}</b>
+                <small className="text-[10px] text-slate-500 dark:text-[#8ea6cf]">Kills</small>
+              </div>
+              <div className="rounded-xl bg-slate-50 dark:bg-[#081024] border border-slate-200 dark:border-[#1c2e59] p-2.5">
+                <b className="block text-base font-black text-amber-600 dark:text-[#facc15] tabular-nums">
+                  {selectedPlayer.rewardsEarned}
+                </b>
+                <small className="text-[10px] text-slate-500 dark:text-[#8ea6cf]">AG Won</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

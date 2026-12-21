@@ -16,12 +16,37 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Bengali:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="/assets/admin-pgs9y8tI.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/src-rbfsZ79Z.js">
-    <link rel="stylesheet" crossorigin href="/assets/src-DSNTuJXj.css">
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('ag_battle_theme_mode_v1') || 'dark';
+          var lang = localStorage.getItem('ag_battle_lang_v1') || 'en';
+          var resolved =
+            mode === 'system'
+              ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : mode;
+          if (resolved !== 'light' && resolved !== 'dark' && resolved !== 'amoled') resolved = 'dark';
+          var root = document.documentElement;
+          root.classList.toggle('dark', resolved !== 'light');
+          root.classList.toggle('ag-theme-light', resolved === 'light');
+          root.classList.toggle('ag-theme-amoled', resolved === 'amoled');
+          root.setAttribute('data-theme', resolved);
+          root.setAttribute('data-theme-mode', mode);
+          root.style.colorScheme = resolved === 'light' ? 'light' : 'dark';
+          if (lang === 'en' || lang === 'bn' || lang === 'hi') root.lang = lang;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', resolved === 'light' ? '#f4f7fb' : resolved === 'amoled' ? '#000000' : '#04060b');
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/admin-uSUb27xC.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/src-CP6O5Z7T.js">
+    <link rel="stylesheet" crossorigin href="/assets/src-Cp5ziS35.css">
   <link rel="manifest" href="/manifest.webmanifest"></head>
   <body style="padding-bottom: 30px">
     <div id="root"></div>

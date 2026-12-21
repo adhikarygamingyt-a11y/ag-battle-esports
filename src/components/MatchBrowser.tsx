@@ -1,4 +1,5 @@
 import { ArrowLeft, Copy, Trophy } from 'lucide-react';
+import { useState } from 'react';
 import { getDefaultMatchBannerImage } from '../assets/modeArtwork';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import {
@@ -49,6 +50,7 @@ export function MatchBrowser({
   suppressAds = false,
 }: MatchBrowserProps) {
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
+  const [visibleMatches, setVisibleMatches] = useState(12);
 
   const handleJoinClick = (t: Tournament) => {
     onJoinMatch(t);
@@ -62,6 +64,7 @@ export function MatchBrowser({
     if (activeTab === 'ongoing') return t.status === 'ongoing';
     return t.status === 'done' || t.status === 'cancelled';
   });
+  const pagedMatches = filteredByTab.slice(0, visibleMatches);
 
   const bannerOf = (t: Tournament) =>
     t.match_banner_url?.trim() ||
@@ -77,19 +80,19 @@ export function MatchBrowser({
         <button
           type="button"
           onClick={onBack}
-          className="w-11 h-11 rounded-full bg-[#131e3d] border border-[#223564] flex items-center justify-center text-white shrink-0"
+          className="w-11 h-11 rounded-full bg-white dark:bg-[#131e3d] border border-slate-200 dark:border-[#223564] flex items-center justify-center text-slate-800 dark:text-white shrink-0 shadow-sm dark:shadow-none"
           aria-label="Go back"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <h1 className="text-base font-extrabold tracking-wide text-white uppercase truncate">
+        <h1 className="text-base font-extrabold tracking-wide text-slate-900 dark:text-white uppercase truncate">
           {title}
         </h1>
         <div className="w-11" />
       </div>
 
       {/* Sub Tabs */}
-      <div className="grid grid-cols-3 border-b border-[#1c2b52]">
+      <div className="grid grid-cols-3 border-b border-slate-200 dark:border-[#1c2b52]">
         {(
           [
             { id: 'upcoming' as MatchFilterTab, label: 'UPCOMING' },
@@ -100,11 +103,14 @@ export function MatchBrowser({
           <button
             key={item.id}
             type="button"
-            onClick={() => setActiveTab(item.id)}
+            onClick={() => {
+              setActiveTab(item.id);
+              setVisibleMatches(12);
+            }}
             className={`py-3 text-xs font-extrabold tracking-wider transition-colors border-b-2 ${
               activeTab === item.id
-                ? 'border-[#f5b727] text-[#f5b727]'
-                : 'border-transparent text-[#cbd5e1] hover:text-white'
+                ? 'border-[#2563eb] dark:border-[#f5b727] text-[#2563eb] dark:text-[#f5b727]'
+                : 'border-transparent text-slate-500 dark:text-[#cbd5e1] hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             {item.label}
@@ -113,9 +119,9 @@ export function MatchBrowser({
       </div>
 
       {/* Match List */}
-      {filteredByTab.length > 0 ? (
+      {pagedMatches.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredByTab.map((t) => {
+          {pagedMatches.map((t) => {
             const myReg = myRegistrations[t.id];
             const creds = myCredentials[t.id];
             const isFull = t.filledSlots >= t.slots;
@@ -371,9 +377,21 @@ export function MatchBrowser({
         </div>
       ) : (
         <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-8 text-center">
-          <p className="text-sm text-[#94a3b8]">No {activeTab} matches in this category yet.</p>
+          <p className="text-sm text-slate-500 dark:text-[#94a3b8]">
+            No {activeTab} matches in this category yet.
+          </p>
         </div>
       )}
+
+      {filteredByTab.length > visibleMatches ? (
+        <button
+          type="button"
+          onClick={() => setVisibleMatches((v) => v + 12)}
+          className="w-full h-11 rounded-2xl border border-slate-300 dark:border-[#243968] bg-white dark:bg-[#0b1530] text-xs font-bold text-slate-700 dark:text-[#bcd0f2] hover:bg-slate-50 dark:hover:bg-[#101f44]"
+        >
+          Load More ({filteredByTab.length - visibleMatches})
+        </button>
+      ) : null}
 
       {activeTab !== 'ongoing' ? (
         <>

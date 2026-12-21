@@ -1,9 +1,12 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --bg: #04060b;
   --s1: #0a0f1b;
   --s2: #0e1526;
+  --input-bg: #060a14;
+  --nav-bg: rgba(6, 10, 20, 0.94);
   --line: #18243f;
   --line2: #22345c;
   --blue: #2f7bff;
@@ -14,9 +17,52 @@
   --ok: #22c55e;
   --bad: #ef4444;
   --warn: #f59e0b;
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Noto Sans Bengali", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Bengali", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html.ag-theme-amoled {
+  --bg: #000000;
+  --s1: #05070c;
+  --s2: #0b0e16;
+  --input-bg: #020306;
+  --nav-bg: rgba(0, 0, 0, 0.96);
+  --line: #161d2b;
+  --line2: #252f44;
+  --blue: #2f7bff;
+  --blue2: #1a56d8;
+  --cyan: #38bdf8;
+  --text: #f3f6ff;
+  --mute: #8a99b8;
+  color-scheme: dark;
+}
+
+html.ag-theme-light {
+  --bg: #f4f7fb;
+  --s1: #ffffff;
+  --s2: #f8fafc;
+  --input-bg: #ffffff;
+  --nav-bg: rgba(255, 255, 255, 0.94);
+  --line: #dbe3f0;
+  --line2: #cbd5e1;
+  --blue: #1a6eff;
+  --blue2: #1454cc;
+  --cyan: #0284c7;
+  --text: #0f172a;
+  --mute: #475569;
+  color-scheme: light;
+}
+
+html.ag-theme-transition,
+html.ag-theme-transition body,
+html.ag-theme-transition header,
+html.ag-theme-transition nav,
+html.ag-theme-transition main,
+html.ag-theme-transition section,
+html.ag-theme-transition .ag-card,
+html.ag-theme-transition .ag-stat {
+  transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), color 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @layer base {
@@ -60,6 +106,14 @@
     z-index: 0;
   }
 
+  html.ag-theme-amoled body::before {
+    background: radial-gradient(900px 420px at 50% -160px, rgba(47, 123, 255, 0.08), transparent 70%);
+  }
+
+  html.ag-theme-light body::before {
+    background: radial-gradient(900px 420px at 50% -160px, rgba(26, 110, 255, 0.09), transparent 70%);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -92,7 +146,7 @@
     font-weight: 800;
     letter-spacing: 0.16em;
     font-size: 19px;
-    color: #fff;
+    color: var(--text);
     text-transform: uppercase;
     line-height: 1.1;
   }
@@ -171,7 +225,7 @@
   .ag-input {
     width: 100%;
     min-width: 0;
-    background: #060a14;
+    background: var(--input-bg);
     border: 1px solid var(--line2);
     color: var(--text);
     padding: 11px 12px;
@@ -268,7 +322,7 @@
     bottom: 0;
     left: 0;
     right: 0;
-    background: rgba(6, 10, 20, 0.94);
+    background: var(--nav-bg);
     border-top: 1px solid var(--line);
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
@@ -414,7 +468,7 @@
 
   .ag-bar {
     height: 4px;
-    background: #0a1328;
+    background: var(--line);
     border-radius: 9px;
     overflow: hidden;
     margin: 6px 0;
@@ -476,7 +530,7 @@
     aspect-ratio: 1;
     border-radius: 6px;
     border: 1px solid var(--line2);
-    background: #060a14;
+    background: var(--input-bg);
     color: var(--text);
     font-weight: 700;
     font-size: 13px;

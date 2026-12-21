@@ -17,6 +17,11 @@ import {
   isGoogleTestAdId,
 } from '../utils/admobBridge';
 import {
+  ALLOWED_FRAME_IDS,
+  ALLOWED_TITLE_IDS,
+  isValidCustomPhotoUrl,
+} from '../utils/profileCosmetics';
+import {
   collection,
   deleteDoc,
   doc,
@@ -1826,6 +1831,10 @@ export async function updateFullUserProfile(
     mobile: string;
     ign: string;
     ffuid: string;
+    bio?: string;
+    selectedFrame?: string;
+    selectedTitle?: string;
+    photoUrl?: string | null;
   }
 ): Promise<void> {
   const path = `users/${uid}`;
@@ -1834,7 +1843,7 @@ export async function updateFullUserProfile(
   const fullName = (`${cleanFirst} ${cleanLast}`.trim() || payload.ign.trim() || 'Player').slice(0, 80);
   const cleanIgn = payload.ign.trim().slice(0, 60) || fullName.slice(0, 60) || 'Player';
   const cleanMobile = payload.mobile.trim().slice(0, 20);
-  const profilePatch = {
+  const profilePatch: Record<string, unknown> = {
     name: fullName,
     firstName: cleanFirst,
     lastName: cleanLast,
@@ -1844,6 +1853,24 @@ export async function updateFullUserProfile(
     ffuid: payload.ffuid.trim().slice(0, 20),
     updatedAt: serverTimestamp(),
   };
+  if (typeof payload.bio === 'string') {
+    profilePatch.bio = payload.bio.trim().slice(0, 160);
+  }
+  if (typeof payload.selectedFrame === 'string' && ALLOWED_FRAME_IDS.includes(payload.selectedFrame)) {
+    profilePatch.selectedFrame = payload.selectedFrame;
+  }
+  if (typeof payload.selectedTitle === 'string' && ALLOWED_TITLE_IDS.includes(payload.selectedTitle)) {
+    profilePatch.selectedTitle = payload.selectedTitle;
+  }
+  if (payload.photoUrl === null) {
+    profilePatch.photoUrl = '';
+  } else if (typeof payload.photoUrl === 'string' && payload.photoUrl.trim()) {
+    const cleanPhoto = payload.photoUrl.trim();
+    if (!isValidCustomPhotoUrl(cleanPhoto)) {
+      throw new Error('Invalid avatar image. Please upload a JPG, PNG, or WEBP under 300KB.');
+    }
+    profilePatch.photoUrl = cleanPhoto;
+  }
   try {
     await runWithUserRepair(uid, () => updateDoc(doc(db, 'users', uid), profilePatch));
     await updateDoc(doc(db, 'leaderboard', uid), {

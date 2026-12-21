@@ -5,6 +5,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import { getStoredThemeMode, resolveThemeMode, syncNativeStatusBar } from './themeManager';
 
 const DEFAULT_LIVE_ORIGIN = 'https://ag-battle.vercel.app';
 
@@ -557,9 +558,8 @@ export function initCapacitorNativeBridge(options: CapacitorBridgeOptions): () =
 
   const setup = async () => {
     try {
-      await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-      await StatusBar.setBackgroundColor({ color: '#04060b' }).catch(() => {});
       await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+      await syncNativeStatusBar(resolveThemeMode(getStoredThemeMode()));
       await SplashScreen.hide({ fadeOutDuration: 300 }).catch(() => {});
 
       const launch = await App.getLaunchUrl().catch(() => null);

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { isCapacitorNative } from '../utils/capacitorBridge';
 import { formatRelativeTimeAgo } from '../utils/imageUtils';
+import { useAppPreferences } from '../utils/i18n';
 import { getKindBadgeMeta, HeadsUpKind } from './HeadsUpNotificationBanner';
 
 export type ActivityDestination =
@@ -45,22 +46,28 @@ export type NotificationFilterId =
   | 'unread'
   | 'read'
   | 'tournament'
-  | 'match_update'
-  | 'payment'
+  | 'room'
+  | 'results'
   | 'ag_coins'
+  | 'ads'
+  | 'payment'
   | 'admin'
-  | 'important';
+  | 'app_update'
+  | 'security';
 
 const FILTER_OPTIONS: { id: NotificationFilterId; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'unread', label: 'Unread' },
   { id: 'read', label: 'Read' },
   { id: 'tournament', label: 'Tournament' },
-  { id: 'match_update', label: 'Match Updates' },
-  { id: 'payment', label: 'Payment' },
+  { id: 'room', label: 'Room ID & Pass' },
+  { id: 'results', label: 'Results' },
   { id: 'ag_coins', label: 'AG Coins' },
-  { id: 'admin', label: 'Admin Announcements' },
-  { id: 'important', label: 'Important Updates' },
+  { id: 'ads', label: 'Rewarded Ads' },
+  { id: 'payment', label: 'Payments' },
+  { id: 'admin', label: 'Announcements' },
+  { id: 'app_update', label: 'App Updates' },
+  { id: 'security', label: 'Security' },
 ];
 
 export function matchesNotificationFilter(
@@ -71,14 +78,21 @@ export function matchesNotificationFilter(
   const isRead = readIds.has(item.id);
   const cat = (item.category || '').toLowerCase();
   const kind = (item.kind || '').toLowerCase();
+  const text = `${item.title} ${item.body}`.toLowerCase();
   if (filter === 'all') return true;
   if (filter === 'unread') return !isRead;
   if (filter === 'read') return isRead;
   if (filter === 'tournament') {
     return cat === 'tournament' || kind === 'tournament';
   }
-  if (filter === 'match_update') {
-    return cat === 'match_update' || cat === 'room' || kind === 'room' || kind === 'match';
+  if (filter === 'room') {
+    return cat === 'room' || cat === 'match_update' || kind === 'room' || /room\s*id|room\s*pass/.test(text);
+  }
+  if (filter === 'results') {
+    return cat === 'result' || cat === 'results' || /result|winner|booyah|prize pool/.test(text);
+  }
+  if (filter === 'ads') {
+    return cat === 'rewarded_ad' || cat === 'ads' || /rewarded ad|watch & earn|ad reward/.test(text);
   }
   if (filter === 'payment') {
     return (
@@ -101,12 +115,16 @@ export function matchesNotificationFilter(
       kind === 'support'
     );
   }
-  if (filter === 'important') {
+  if (filter === 'app_update') {
+    return cat === 'app_update' || cat === 'update' || item.destination === 'update' || /new version|update available/.test(text);
+  }
+  if (filter === 'security') {
     return (
-      item.priority === 'urgent' ||
-      cat === 'app_update' ||
+      cat === 'security' ||
       cat === 'maintenance' ||
-      cat === 'system'
+      cat === 'system' ||
+      item.priority === 'urgent' ||
+      /security|password|login|banned|suspended|alert/.test(text)
     );
   }
   return true;
@@ -153,6 +171,7 @@ export function NotificationActivitySheet({
   onLoadMore?: () => void;
   onOpenAnnouncementsPage: () => void;
 }) {
+  const { t } = useAppPreferences();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [activeFilter, setActiveFilter] = useState<NotificationFilterId>('all');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -185,7 +204,7 @@ export function NotificationActivitySheet({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -195,22 +214,22 @@ export function NotificationActivitySheet({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 48, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-            className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-[#223564] bg-[#0a132a] text-white max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-[#223564] bg-white dark:bg-[#0a132a] text-slate-900 dark:text-white max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
           >
             {/* Mobile Sheet Drag Handle */}
-            <div className="w-10 h-1.5 rounded-full bg-white/15 mx-auto mt-3 mb-1 sm:hidden" />
+            <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/15 mx-auto mt-3 mb-1 sm:hidden" />
 
             {/* Sheet Header */}
-            <div className="px-4 sm:px-5 py-3 border-b border-[#1c2d54] flex items-center justify-between gap-2">
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-[#1c2d54] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-9 h-9 rounded-2xl bg-[#132248] text-amber-300 flex items-center justify-center shrink-0">
+                <span className="w-9 h-9 rounded-2xl bg-amber-500/15 dark:bg-[#132248] text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
                   <Bell className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
-                  <h2 className="text-base font-extrabold text-white leading-tight truncate">
-                    Notification Center
+                  <h2 className="text-base font-extrabold text-slate-900 dark:text-white leading-tight truncate">
+                    {t('notif.title')}
                   </h2>
-                  <p className="text-[11px] text-slate-400 truncate">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                     {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
                     <span aria-hidden="true"> · </span>
                     <span>{items.length} total</span>
@@ -225,7 +244,7 @@ export function NotificationActivitySheet({
                   <button
                     type="button"
                     onClick={onMarkAllRead}
-                    className="min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold text-sky-300 hover:bg-[#132248] flex items-center gap-1 transition-colors whitespace-nowrap"
+                    className="min-h-[38px] px-2.5 rounded-xl text-[11px] font-bold text-sky-600 dark:text-sky-300 hover:bg-slate-100 dark:hover:bg-[#132248] flex items-center gap-1 transition-colors whitespace-nowrap"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
                     Mark all
@@ -275,16 +294,18 @@ export function NotificationActivitySheet({
               </div>
             </div>
 
-            {/* Category & Read Filter Tabs */}
-            <div className="px-3.5 py-2.5 bg-[#081024] border-b border-[#1c2d54] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {/* Category & Read Filter Tabs with per-category unread counts */}
+            <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-[#081024] border-b border-slate-200 dark:border-[#1c2d54] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {FILTER_OPTIONS.map((opt) => {
                 const selected = activeFilter === opt.id;
                 const count =
-                  opt.id === 'unread'
-                    ? unreadCount
-                    : opt.id === 'all'
+                  opt.id === 'all'
                     ? items.length
-                    : undefined;
+                    : opt.id === 'read'
+                    ? items.length - unreadCount
+                    : items.filter(
+                        (it) => !readIds.has(it.id) && matchesNotificationFilter(it, opt.id, readIds)
+                      ).length;
                 return (
                   <button
                     key={opt.id}
@@ -293,11 +314,11 @@ export function NotificationActivitySheet({
                     className={`shrink-0 px-3 py-1.5 rounded-lg text-[11px] font-bold border transition-colors whitespace-nowrap ${
                       selected
                         ? 'bg-[#2563eb] border-[#60a5fa] text-white'
-                        : 'bg-[#0e1936] border-[#1f3466] text-slate-300 hover:border-[#3b82f6]'
+                        : 'bg-white dark:bg-[#0e1936] border-slate-200 dark:border-[#1f3466] text-slate-700 dark:text-slate-300 hover:border-[#3b82f6]'
                     }`}
                   >
                     {opt.label}
-                    {typeof count === 'number' && count > 0 ? ` (${count})` : ''}
+                    {count > 0 ? ` (${count})` : ''}
                   </button>
                 );
               })}

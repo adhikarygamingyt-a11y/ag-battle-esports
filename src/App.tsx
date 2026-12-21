@@ -4,6 +4,7 @@ import PlayerApp from './apps/PlayerApp';
 import { ApkDownloadPage } from './components/ApkDownloadPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { StandaloneLegalPage } from './components/StandaloneLegalPage';
+import { AppPreferencesProvider } from './utils/i18n';
 
 type LegalPageMode = 'about' | 'faq' | 'privacy' | 'terms';
 
@@ -81,16 +82,18 @@ export default function App() {
   };
 
   return (
-    <ErrorBoundary>
-      {routeState.isDownload ? (
-        <ApkDownloadPage />
-      ) : routeState.legalMode ? (
-        <StandaloneLegalPage mode={routeState.legalMode} />
-      ) : routeState.isAdmin ? (
-        <AdminApp onOpenPlayer={openPlayer} />
-      ) : (
-        <PlayerApp onOpenAdmin={openAdmin} />
-      )}
-    </ErrorBoundary>
+    <AppPreferencesProvider>
+      <ErrorBoundary>
+        {routeState.isDownload ? (
+          <ApkDownloadPage />
+        ) : routeState.legalMode ? (
+          <StandaloneLegalPage mode={routeState.legalMode} />
+        ) : routeState.isAdmin ? (
+          <AdminApp onOpenPlayer={openPlayer} />
+        ) : (
+          <PlayerApp onOpenAdmin={openAdmin} />
+        )}
+      </ErrorBoundary>
+    </AppPreferencesProvider>
   );
 }

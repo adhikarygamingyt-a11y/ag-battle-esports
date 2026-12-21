@@ -49,6 +49,7 @@ import {
   WithdrawalRequest,
 } from '../types/ag';
 import { resolveApiUrl, safeParseJsonResponse } from '../utils/capacitorBridge';
+import { useAppPreferences } from '../utils/i18n';
 import { formatFirestoreTime } from '../utils/imageUtils';
 import { AgCoinIcon } from './AgCoinIcon';
 
@@ -187,9 +188,11 @@ export function AdminDashboard({
   onPaymentAction,
   onNavigateTab,
 }: AdminDashboardProps) {
+  const { resolvedTheme } = useAppPreferences();
   const todayKey = getTodayKey();
   const todayIsoPrefix = useMemo(() => toDayKey(new Date()), []);
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
+  const [analyticsRange, setAnalyticsRange] = useState<'7d' | '14d' | '30d' | 'all'>('30d');
   const [previewProof, setPreviewProof] = useState<PaymentRequest | null>(null);
 
   const allowTab = (tab: AdminTab): boolean => (canAccessTab ? canAccessTab(tab) : true);
@@ -750,8 +753,221 @@ export function AdminDashboard({
   const occupancyPct =
     totalSlotCapacity > 0 ? Math.round((totalSlotsBooked / totalSlotCapacity) * 100) : 0;
 
+  const analyticsOverview = useMemo(() => {
+    const days = analyticsRange === '7d' ? 7 : analyticsRange === '14d' ? 14 : analyticsRange === '30d' ? 30 : 0;
+    const cutoffMs = days > 0 ? nowMs - days * 86_400_000 : 0;
+    const dayMs = 86_400_000;
+
+    let dau = 0;
+    let wau = 0;
+    let mau = 0;
+    let newUsersInRange = 0;
+    let bannedUsers = 0;
+    const versionCounts: Record<string, number> = {};
+
+    nonAdminPlayers.forEach((u) => {
+      const lastMs = u.lastActiveAtMs || u.lastSeenMs || u.lastLoginAtMs || 0;
+      if (lastMs > 0) {
+        if (nowMs - lastMs <= dayMs) dau += 1;
+        if (nowMs - lastMs <= 7 * dayMs) wau += 1;
+        if (nowMs - lastMs <= 30 * dayMs) mau += 1;
+      }
+      const createdMs = u.createdAt?.toMillis?.() || 0;
+      if (!cutoffMs || createdMs >= cutoffMs) newUsersInRange += 1;
+      if (u.banned) bannedUsers += 1;
+      const ver = (u.appVersion || 'Unknown').trim() || 'Unknown';
+      versionCounts[ver] = (versionCounts[ver] || 0) + 1;
+    });
+
+    const appVersions = Object.entries(versionCounts)
+      .map(([version, count]) => ({ version: version.slice(0, 14), count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const tStats = {
+      total: tournaments.length,
+      ongoing: tournaments.filter((t) => t.status === 'ongoing').length,
+      upcoming: tournaments.filter((t) => t.status === 'open' || t.status === 'upcoming').length,
+      completed: tournaments.filter((t) => t.status === 'done').length,
+      cancelled: tournaments.filter((t) => t.status === 'cancelled').length,
+    };
+
+    const rangeTxs = coinTransactions.filter((tx) => {
+      if (!cutoffMs) return true;
+      const ms = tx.createdAt?.toMillis?.() || 0;
+      return ms >= cutoffMs;
+    });
+    const adminAdjustTxs = rangeTxs.filter((tx) =>
+      ['add', 'bonus', 'compensation', 'set', 'deduct', 'fraud_remove'].includes(tx.type)
+    );
+    const adminNetCoins = adminAdjustTxs.reduce((acc, tx) => acc + (tx.delta || 0), 0);
+    const txSpent = rangeTxs.reduce((acc, tx) => acc + (tx.delta < 0 ? Math.abs(tx.delta) : 0), 0);
+    const pendingDepositCoins = pendingPayments.reduce(
+      (acc, p) => acc + Math.round((p.amount || 0) * (pubSet.coinRate || 1)),
+      0
+    );
+
+    const rangeLogins = loginLogs.filter((l) => {
+      if (!cutoffMs) return true;
+      const ms = l.createdAt?.toMillis?.() || 0;
+      return ms >= cutoffMs;
+    });
+    const loginSuccess = rangeLogins.filter((l) => l.status !== 'failed' && !l.suspicious).length;
+    const loginFailed = rangeLogins.filter((l) => l.status === 'failed' || l.suspicious).length;
+
+    return {
+      dau,
+      wau,
+      mau,
+      newUsersInRange,
+      bannedUsers,
+      appVersions,
+      tStats,
+      adminAdjustCount: adminAdjustTxs.length,
+      adminNetCoins,
+      txSpent,
+      pendingDepositCoins,
+      loginSuccess,
+      loginFailed,
+    };
+  }, [analyticsRange, nowMs, nonAdminPlayers, tournaments, coinTransactions, pendingPayments, loginLogs, pubSet.coinRate]);
+
+  const chartGridStroke = resolvedTheme === 'light' ? '#e2e8f0' : '#1b2e59';
+  const chartTickFill = resolvedTheme === 'light' ? '#475569' : '#94a3b8';
+  const chartTooltipStyle =
+    resolvedTheme === 'light'
+      ? { backgroundColor: '#ffffff', border: '1px solid #cbd5e1', color: '#0f172a', borderRadius: 12, fontSize: 12 }
+      : { backgroundColor: '#0b1530', border: '1px solid #243d75', color: '#f8fafc', borderRadius: 12, fontSize: 12 };
+
   return (
     <main className="space-y-5">
+      {/* Analytics Overview with Date Range Filter */}
+      <section
+        aria-label="Platform analytics overview"
+        className="rounded-2xl border border-slate-200 dark:border-[#1d315c] bg-white dark:bg-[#0b142b] p-4 sm:p-5 space-y-4 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#2563eb] dark:text-[#38bdf8]" />
+              <span>Analytics Overview</span>
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-[#8ea6cf]">
+              Real-time metrics calculated from live Firestore records
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#070f24] border border-slate-200 dark:border-[#1d315c]">
+            {(
+              [
+                { id: '7d', label: '7D' },
+                { id: '14d', label: '14D' },
+                { id: '30d', label: '30D' },
+                { id: 'all', label: 'All' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAnalyticsRange(opt.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                  analyticsRange === opt.id
+                    ? 'bg-[#2563eb] text-white'
+                    : 'text-slate-600 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* User Analytics */}
+          <div className="rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400">
+              Users
+            </p>
+            <p className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
+              {nonAdminPlayers.length}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums">
+              DAU {analyticsOverview.dau} · WAU {analyticsOverview.wau} · MAU {analyticsOverview.mau}
+            </p>
+            <p className="text-[10.5px] text-slate-500 dark:text-[#7f96bf]">
+              +{analyticsOverview.newUsersInRange} new · {analyticsOverview.bannedUsers} banned
+            </p>
+          </div>
+
+          {/* Tournament Analytics */}
+          <div className="rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              Tournaments
+            </p>
+            <p className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
+              {analyticsOverview.tStats.total}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums">
+              Live {analyticsOverview.tStats.ongoing} · Open {analyticsOverview.tStats.upcoming} · Done {analyticsOverview.tStats.completed}
+            </p>
+            <p className="text-[10.5px] text-slate-500 dark:text-[#7f96bf]">
+              {totalSlotsBooked} players joined · {analyticsOverview.tStats.cancelled} cancelled
+            </p>
+          </div>
+
+          {/* Wallet Analytics */}
+          <div className="rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+              AG Wallet Flow
+            </p>
+            <p className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
+              {coinsInCirc.toLocaleString()}
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums">
+              Spent {analyticsOverview.txSpent.toLocaleString()} · Pending {analyticsOverview.pendingDepositCoins.toLocaleString()}
+            </p>
+            <p className="text-[10.5px] text-slate-500 dark:text-[#7f96bf]">
+              Admin adj: {analyticsOverview.adminAdjustCount} ({analyticsOverview.adminNetCoins >= 0 ? '+' : ''}{analyticsOverview.adminNetCoins})
+            </p>
+          </div>
+
+          {/* App & Login Health */}
+          <div className="rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5">
+            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              App Logins
+            </p>
+            <p className="text-xl font-black text-slate-900 dark:text-white tabular-nums">
+              {analyticsOverview.loginSuccess}
+            </p>
+            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums">
+              Successful logins ({analyticsRange.toUpperCase()})
+            </p>
+            <p className="text-[10.5px] text-rose-600 dark:text-rose-400 tabular-nums">
+              {analyticsOverview.loginFailed} failed / flagged
+            </p>
+          </div>
+        </div>
+
+        {/* App Version Distribution Chart */}
+        {analyticsOverview.appVersions.length > 0 ? (
+          <div className="rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3.5">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9cb2d8] mb-2">
+              App Version Distribution
+            </p>
+            <div className="h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={analyticsOverview.appVersions}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+                  <XAxis dataKey="version" tick={{ fill: chartTickFill, fontSize: 11 }} />
+                  <YAxis allowDecimals={false} tick={{ fill: chartTickFill, fontSize: 11 }} />
+                  <Tooltip contentStyle={chartTooltipStyle} />
+                  <Bar dataKey="count" name="Users" fill="#2563eb" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        ) : null}
+      </section>
+
       {/* Real-Time Operations & System Health Section */}
       {canLiveMetrics ? (
         <section

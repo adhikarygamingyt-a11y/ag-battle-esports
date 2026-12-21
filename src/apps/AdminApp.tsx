@@ -25,6 +25,7 @@ import {
   Bell,
   Camera,
   Coins,
+  Contrast,
   CreditCard,
   Download,
   ExternalLink,
@@ -37,16 +38,20 @@ import {
   LogOut,
   Mail,
   Megaphone,
+  MonitorSmartphone,
+  Moon,
   Radio,
   Send,
   Shield,
   ShieldAlert,
   Sliders,
+  Sun,
   Trophy,
   Users,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAppPreferences } from '../utils/i18n';
 import { AdminAdMobPanel } from '../components/AdminAdMobPanel';
 import { AdminBannerManager } from '../components/AdminBannerManager';
 import { AdminCameraPreviewPanel } from '../components/AdminCameraPreviewPanel';
@@ -1675,9 +1680,9 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   }
 
   return (
-    <div className="min-h-screen bg-[#050914] text-[#e9eefb] relative z-10">
+    <div className="min-h-screen bg-[#f4f7fb] dark:bg-[#050914] text-slate-900 dark:text-[#e9eefb] relative z-10 transition-colors">
       {/* Top SaaS Console Header */}
-      <header className="sticky top-0 z-30 h-16 bg-[#080e20]/95 backdrop-blur-md border-b border-[#18264a]">
+      <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#080e20]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#18264a] transition-colors">
         <div className="max-w-[1440px] mx-auto h-full px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <BrandHeader
@@ -1685,17 +1690,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
               logoUrl={pubSet.logoUrl}
               subtitle="ADMIN CONSOLE"
             />
-            <span className="hidden md:inline-block h-5 w-px bg-[#1f315e]" />
-            <span className="hidden md:inline-block text-xs font-extrabold uppercase tracking-widest text-[#38bdf8] whitespace-nowrap">
+            <span className="hidden md:inline-block h-5 w-px bg-slate-200 dark:bg-[#1f315e]" />
+            <span className="hidden md:inline-block text-xs font-extrabold uppercase tracking-widest text-[#2563eb] dark:text-[#38bdf8] whitespace-nowrap">
               {activeNavTitle}
             </span>
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <AdminThemeCycleButton onNotify={(msg) => showToast(msg, 'info')} />
             <button
               type="button"
               onClick={() => setIdleLocked(true)}
-              className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-xs font-bold text-amber-300 items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-xs font-bold text-amber-700 dark:text-amber-300 items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
               title="Lock Admin Session"
             >
               <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1705,7 +1711,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
               <button
                 type="button"
                 aria-label="Open App"
-                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-slate-800 dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 onClick={onOpenPlayer}
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -3414,3 +3420,45 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
     </div>
   );
 }
+
+const ADMIN_THEME_ORDER = ['light', 'dark', 'system', 'amoled'] as const;
+
+function AdminThemeCycleButton({ onNotify }: { onNotify?: (msg: string) => void }) {
+  const { themeMode, setThemeMode } = useAppPreferences();
+
+  const handleCycle = () => {
+    const idx = ADMIN_THEME_ORDER.indexOf(themeMode);
+    const next = ADMIN_THEME_ORDER[(idx + 1) % ADMIN_THEME_ORDER.length];
+    setThemeMode(next);
+    const labels: Record<typeof next, string> = {
+      light: 'Theme: Light',
+      dark: 'Theme: Dark',
+      system: 'Theme: System Default',
+      amoled: 'Theme: AMOLED Black',
+    };
+    onNotify?.(labels[next]);
+  };
+
+  const Icon =
+    themeMode === 'light'
+      ? Sun
+      : themeMode === 'amoled'
+      ? Contrast
+      : themeMode === 'system'
+      ? MonitorSmartphone
+      : Moon;
+
+  return (
+    <button
+      type="button"
+      onClick={handleCycle}
+      title={`Theme: ${themeMode} (click to switch)`}
+      aria-label="Switch theme mode"
+      className="h-8 sm:h-9 px-2.5 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-slate-800 dark:text-[#cfe0ff] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+    >
+      <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      <span className="hidden md:inline capitalize">{themeMode}</span>
+    </button>
+  );
+}
+

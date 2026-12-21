@@ -216,6 +216,9 @@ export interface UserProfile {
   lastName?: string;
   username?: string;
   photoUrl?: string;
+  bio?: string;
+  selectedFrame?: string;
+  selectedTitle?: string;
   mobile?: string;
   registeredPhone?: string;
   ign: string;

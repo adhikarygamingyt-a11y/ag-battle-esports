@@ -54132,6 +54132,21 @@ var Coins = createLucideIcon("coins", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Contrast = createLucideIcon("contrast", [["circle", {
+	cx: "12",
+	cy: "12",
+	r: "10",
+	key: "1mglay"
+}], ["path", {
+	d: "M12 18a6 6 0 0 0 0-12v12z",
+	key: "j4l70d"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Copy = createLucideIcon("copy", [["rect", {
 	width: "14",
 	height: "14",
@@ -54614,6 +54629,28 @@ var Image$1 = createLucideIcon("image", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Info = createLucideIcon("info", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["path", {
+		d: "M12 16v-4",
+		key: "1dtifu"
+	}],
+	["path", {
+		d: "M12 8h.01",
+		key: "e9boi3"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var KeyRound = createLucideIcon("key-round", [["path", {
 	d: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
 	key: "1s6t7t"
@@ -54904,6 +54941,34 @@ var MessageSquare = createLucideIcon("message-square", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var MonitorSmartphone = createLucideIcon("monitor-smartphone", [
+	["path", {
+		d: "M18 8V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h8",
+		key: "10dyio"
+	}],
+	["path", {
+		d: "M10 19v-3.96 3.15",
+		key: "1irgej"
+	}],
+	["path", {
+		d: "M7 19h5",
+		key: "qswx4l"
+	}],
+	["rect", {
+		width: "6",
+		height: "10",
+		x: "16",
+		y: "12",
+		rx: "2",
+		key: "1egngj"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Monitor = createLucideIcon("monitor", [
 	["rect", {
 		width: "20",
@@ -54928,6 +54993,16 @@ var Monitor = createLucideIcon("monitor", [
 		key: "vw1qmm"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Moon = createLucideIcon("moon", [["path", {
+	d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401",
+	key: "kfwtm"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -55417,6 +55492,52 @@ var Star = createLucideIcon("star", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Sun = createLucideIcon("sun", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "4",
+		key: "4exip2"
+	}],
+	["path", {
+		d: "M12 2v2",
+		key: "tus03m"
+	}],
+	["path", {
+		d: "M12 20v2",
+		key: "1lh1kg"
+	}],
+	["path", {
+		d: "m4.93 4.93 1.41 1.41",
+		key: "149t6j"
+	}],
+	["path", {
+		d: "m17.66 17.66 1.41 1.41",
+		key: "ptbguv"
+	}],
+	["path", {
+		d: "M2 12h2",
+		key: "1t8f8n"
+	}],
+	["path", {
+		d: "M20 12h2",
+		key: "1q8mjw"
+	}],
+	["path", {
+		d: "m6.34 17.66-1.41 1.41",
+		key: "1m8zz5"
+	}],
+	["path", {
+		d: "m19.07 4.93-1.41 1.41",
+		key: "1shlcs"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Ticket = createLucideIcon("ticket", [
 	["path", {
 		d: "M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z",
@@ -55793,6 +55914,1157 @@ var Zap = createLucideIcon("zap", [["path", {
 	d: "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z",
 	key: "1xq2db"
 }]]);
+// node_modules/@capacitor/core/dist/index.js
+/*! Capacitor: https://capacitorjs.com/ - MIT License */
+var ExceptionCode;
+(function(ExceptionCode) {
+	/**
+	* API is not implemented.
+	*
+	* This usually means the API can't be used because it is not implemented for
+	* the current platform.
+	*/
+	ExceptionCode["Unimplemented"] = "UNIMPLEMENTED";
+	/**
+	* API is not available.
+	*
+	* This means the API can't be used right now because:
+	*   - it is currently missing a prerequisite, such as network connectivity
+	*   - it requires a particular platform or browser version
+	*/
+	ExceptionCode["Unavailable"] = "UNAVAILABLE";
+})(ExceptionCode || (ExceptionCode = {}));
+var CapacitorException = class extends Error {
+	constructor(message, code, data) {
+		super(message);
+		this.message = message;
+		this.code = code;
+		this.data = data;
+	}
+};
+var getPlatformId = (win) => {
+	var _a, _b;
+	if (win === null || win === void 0 ? void 0 : win.androidBridge) return "android";
+	else if ((_b = (_a = win === null || win === void 0 ? void 0 : win.webkit) === null || _a === void 0 ? void 0 : _a.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) return "ios";
+	else return "web";
+};
+var createCapacitor = (win) => {
+	const capCustomPlatform = win.CapacitorCustomPlatform || null;
+	const cap = win.Capacitor || {};
+	const Plugins = cap.Plugins = cap.Plugins || {};
+	const getPlatform = () => {
+		return capCustomPlatform !== null ? capCustomPlatform.name : getPlatformId(win);
+	};
+	const isNativePlatform = () => getPlatform() !== "web";
+	const isPluginAvailable = (pluginName) => {
+		const plugin = registeredPlugins.get(pluginName);
+		if (plugin === null || plugin === void 0 ? void 0 : plugin.platforms.has(getPlatform())) return true;
+		if (getPluginHeader(pluginName)) return true;
+		return false;
+	};
+	const getPluginHeader = (pluginName) => {
+		var _a;
+		return (_a = cap.PluginHeaders) === null || _a === void 0 ? void 0 : _a.find((h) => h.name === pluginName);
+	};
+	const handleError = (err) => win.console.error(err);
+	const registeredPlugins = /* @__PURE__ */ new Map();
+	const registerPlugin = (pluginName, jsImplementations = {}) => {
+		const registeredPlugin = registeredPlugins.get(pluginName);
+		if (registeredPlugin) {
+			console.warn(`Capacitor plugin "${pluginName}" already registered. Cannot register plugins twice.`);
+			return registeredPlugin.proxy;
+		}
+		const platform = getPlatform();
+		const pluginHeader = getPluginHeader(pluginName);
+		let jsImplementation;
+		const loadPluginImplementation = async () => {
+			if (!jsImplementation && platform in jsImplementations) jsImplementation = typeof jsImplementations[platform] === "function" ? jsImplementation = await jsImplementations[platform]() : jsImplementation = jsImplementations[platform];
+			else if (capCustomPlatform !== null && !jsImplementation && "web" in jsImplementations) jsImplementation = typeof jsImplementations["web"] === "function" ? jsImplementation = await jsImplementations["web"]() : jsImplementation = jsImplementations["web"];
+			return jsImplementation;
+		};
+		const createPluginMethod = (impl, prop) => {
+			var _a, _b;
+			if (pluginHeader) {
+				const methodHeader = pluginHeader === null || pluginHeader === void 0 ? void 0 : pluginHeader.methods.find((m) => prop === m.name);
+				if (methodHeader) {
+					if (methodHeader.rtype === "promise") return (options) => cap.nativePromise(pluginName, prop.toString(), options);
+					else return (options, callback) => cap.nativeCallback(pluginName, prop.toString(), options, callback);
+				} else if (impl) return (_a = impl[prop]) === null || _a === void 0 ? void 0 : _a.bind(impl);
+			} else if (impl) return (_b = impl[prop]) === null || _b === void 0 ? void 0 : _b.bind(impl);
+			else throw new CapacitorException(`"${pluginName}" plugin is not implemented on ${platform}`, ExceptionCode.Unimplemented);
+		};
+		const createPluginMethodWrapper = (prop) => {
+			let remove;
+			const wrapper = (...args) => {
+				const p = loadPluginImplementation().then((impl) => {
+					const fn = createPluginMethod(impl, prop);
+					if (fn) {
+						const p = fn(...args);
+						remove = p === null || p === void 0 ? void 0 : p.remove;
+						return p;
+					} else throw new CapacitorException(`"${pluginName}.${prop}()" is not implemented on ${platform}`, ExceptionCode.Unimplemented);
+				});
+				if (prop === "addListener") p.remove = async () => remove();
+				return p;
+			};
+			wrapper.toString = () => `${prop.toString()}() { [capacitor code] }`;
+			Object.defineProperty(wrapper, "name", {
+				value: prop,
+				writable: false,
+				configurable: false
+			});
+			return wrapper;
+		};
+		const addListener = createPluginMethodWrapper("addListener");
+		const removeListener = createPluginMethodWrapper("removeListener");
+		const addListenerNative = (eventName, callback) => {
+			const call = addListener({ eventName }, callback);
+			const remove = async () => {
+				const callbackId = await call;
+				removeListener({
+					eventName,
+					callbackId
+				}, callback);
+			};
+			const p = new Promise((resolve) => call.then(() => resolve({ remove })));
+			p.remove = async () => {
+				console.warn(`Using addListener() without 'await' is deprecated.`);
+				await remove();
+			};
+			return p;
+		};
+		const proxy = new Proxy({}, { get(_, prop) {
+			switch (prop) {
+				case "$$typeof": return;
+				case "toJSON": return () => ({});
+				case "addListener": return pluginHeader ? addListenerNative : addListener;
+				case "removeListener": return removeListener;
+				default: return createPluginMethodWrapper(prop);
+			}
+		} });
+		Plugins[pluginName] = proxy;
+		registeredPlugins.set(pluginName, {
+			name: pluginName,
+			proxy,
+			platforms: /* @__PURE__ */ new Set([...Object.keys(jsImplementations), ...pluginHeader ? [platform] : []])
+		});
+		return proxy;
+	};
+	if (!cap.convertFileSrc) cap.convertFileSrc = (filePath) => filePath;
+	cap.getPlatform = getPlatform;
+	cap.handleError = handleError;
+	cap.isNativePlatform = isNativePlatform;
+	cap.isPluginAvailable = isPluginAvailable;
+	cap.registerPlugin = registerPlugin;
+	cap.Exception = CapacitorException;
+	cap.DEBUG = !!cap.DEBUG;
+	cap.isLoggingEnabled = !!cap.isLoggingEnabled;
+	return cap;
+};
+var initCapacitorGlobal = (win) => win.Capacitor = createCapacitor(win);
+var Capacitor = /*#__PURE__*/ initCapacitorGlobal(typeof globalThis !== "undefined" ? globalThis : typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : {});
+var registerPlugin = Capacitor.registerPlugin;
+/**
+* Base class web plugins should extend.
+*/
+var WebPlugin = class {
+	constructor() {
+		this.listeners = {};
+		this.retainedEventArguments = {};
+		this.windowListeners = {};
+	}
+	addListener(eventName, listenerFunc) {
+		let firstListener = false;
+		if (!this.listeners[eventName]) {
+			this.listeners[eventName] = [];
+			firstListener = true;
+		}
+		this.listeners[eventName].push(listenerFunc);
+		const windowListener = this.windowListeners[eventName];
+		if (windowListener && !windowListener.registered) this.addWindowListener(windowListener);
+		if (firstListener) this.sendRetainedArgumentsForEvent(eventName);
+		const remove = async () => this.removeListener(eventName, listenerFunc);
+		return Promise.resolve({ remove });
+	}
+	async removeAllListeners() {
+		this.listeners = {};
+		for (const listener in this.windowListeners) this.removeWindowListener(this.windowListeners[listener]);
+		this.windowListeners = {};
+	}
+	notifyListeners(eventName, data, retainUntilConsumed) {
+		const listeners = this.listeners[eventName];
+		if (!listeners) {
+			if (retainUntilConsumed) {
+				let args = this.retainedEventArguments[eventName];
+				if (!args) args = [];
+				args.push(data);
+				this.retainedEventArguments[eventName] = args;
+			}
+			return;
+		}
+		listeners.forEach((listener) => listener(data));
+	}
+	hasListeners(eventName) {
+		var _a;
+		return !!((_a = this.listeners[eventName]) === null || _a === void 0 ? void 0 : _a.length);
+	}
+	registerWindowListener(windowEventName, pluginEventName) {
+		this.windowListeners[pluginEventName] = {
+			registered: false,
+			windowEventName,
+			pluginEventName,
+			handler: (event) => {
+				this.notifyListeners(pluginEventName, event);
+			}
+		};
+	}
+	unimplemented(msg = "not implemented") {
+		return new Capacitor.Exception(msg, ExceptionCode.Unimplemented);
+	}
+	unavailable(msg = "not available") {
+		return new Capacitor.Exception(msg, ExceptionCode.Unavailable);
+	}
+	async removeListener(eventName, listenerFunc) {
+		const listeners = this.listeners[eventName];
+		if (!listeners) return;
+		const index = listeners.indexOf(listenerFunc);
+		this.listeners[eventName].splice(index, 1);
+		if (!this.listeners[eventName].length) this.removeWindowListener(this.windowListeners[eventName]);
+	}
+	addWindowListener(handle) {
+		window.addEventListener(handle.windowEventName, handle.handler);
+		handle.registered = true;
+	}
+	removeWindowListener(handle) {
+		if (!handle) return;
+		window.removeEventListener(handle.windowEventName, handle.handler);
+		handle.registered = false;
+	}
+	sendRetainedArgumentsForEvent(eventName) {
+		const args = this.retainedEventArguments[eventName];
+		if (!args) return;
+		delete this.retainedEventArguments[eventName];
+		args.forEach((arg) => {
+			this.notifyListeners(eventName, arg);
+		});
+	}
+};
+/******** END WEB VIEW PLUGIN ********/
+/******** COOKIES PLUGIN ********/
+/**
+* Safely web encode a string value (inspired by js-cookie)
+* @param str The string value to encode
+*/
+var encode$1 = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
+/**
+* Safely web decode a string value (inspired by js-cookie)
+* @param str The string value to decode
+*/
+var decode = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
+var CapacitorCookiesPluginWeb = class extends WebPlugin {
+	async getCookies() {
+		const cookies = document.cookie;
+		const cookieMap = {};
+		cookies.split(";").forEach((cookie) => {
+			if (cookie.length <= 0) return;
+			let [key, value] = cookie.replace(/=/, "CAP_COOKIE").split("CAP_COOKIE");
+			key = decode(key).trim();
+			value = decode(value).trim();
+			cookieMap[key] = value;
+		});
+		return cookieMap;
+	}
+	async setCookie(options) {
+		try {
+			const encodedKey = encode$1(options.key);
+			const encodedValue = encode$1(options.value);
+			const expires = options.expires ? `; expires=${options.expires.replace("expires=", "")}` : "";
+			const path = (options.path || "/").replace("path=", "");
+			const domain = options.url != null && options.url.length > 0 ? `domain=${options.url}` : "";
+			document.cookie = `${encodedKey}=${encodedValue || ""}${expires}; path=${path}; ${domain};`;
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+	async deleteCookie(options) {
+		try {
+			document.cookie = `${options.key}=; Max-Age=0`;
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+	async clearCookies() {
+		try {
+			const cookies = document.cookie.split(";") || [];
+			for (const cookie of cookies) document.cookie = cookie.replace(/^ +/, "").replace(/=.*/, `=;expires=${(/* @__PURE__ */ new Date()).toUTCString()};path=/`);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+	async clearAllCookies() {
+		try {
+			await this.clearCookies();
+		} catch (error) {
+			return Promise.reject(error);
+		}
+	}
+};
+registerPlugin("CapacitorCookies", { web: () => new CapacitorCookiesPluginWeb() });
+/**
+* Read in a Blob value and return it as a base64 string
+* @param blob The blob value to convert to a base64 string
+*/
+var readBlobAsBase64 = async (blob) => new Promise((resolve, reject) => {
+	const reader = new FileReader();
+	reader.onload = () => {
+		const base64String = reader.result;
+		resolve(base64String.indexOf(",") >= 0 ? base64String.split(",")[1] : base64String);
+	};
+	reader.onerror = (error) => reject(error);
+	reader.readAsDataURL(blob);
+});
+/**
+* Normalize an HttpHeaders map by lowercasing all of the values
+* @param headers The HttpHeaders object to normalize
+*/
+var normalizeHttpHeaders = (headers = {}) => {
+	const originalKeys = Object.keys(headers);
+	return Object.keys(headers).map((k) => k.toLocaleLowerCase()).reduce((acc, key, index) => {
+		acc[key] = headers[originalKeys[index]];
+		return acc;
+	}, {});
+};
+/**
+* Builds a string of url parameters that
+* @param params A map of url parameters
+* @param shouldEncode true if you should encodeURIComponent() the values (true by default)
+*/
+var buildUrlParams = (params, shouldEncode = true) => {
+	if (!params) return null;
+	return Object.entries(params).reduce((accumulator, entry) => {
+		const [key, value] = entry;
+		let encodedValue;
+		let item;
+		if (Array.isArray(value)) {
+			item = "";
+			value.forEach((str) => {
+				encodedValue = shouldEncode ? encodeURIComponent(str) : str;
+				item += `${key}=${encodedValue}&`;
+			});
+			item.slice(0, -1);
+		} else {
+			encodedValue = shouldEncode ? encodeURIComponent(value) : value;
+			item = `${key}=${encodedValue}`;
+		}
+		return `${accumulator}&${item}`;
+	}, "").substr(1);
+};
+/**
+* Build the RequestInit object based on the options passed into the initial request
+* @param options The Http plugin options
+* @param extra Any extra RequestInit values
+*/
+var buildRequestInit = (options, extra = {}) => {
+	const output = Object.assign({
+		method: options.method || "GET",
+		headers: options.headers
+	}, extra);
+	const type = normalizeHttpHeaders(options.headers)["content-type"] || "";
+	if (typeof options.data === "string") output.body = options.data;
+	else if (type.includes("application/x-www-form-urlencoded")) {
+		const params = new URLSearchParams();
+		for (const [key, value] of Object.entries(options.data || {})) params.set(key, value);
+		output.body = params.toString();
+	} else if (type.includes("multipart/form-data") || options.data instanceof FormData) {
+		const form = new FormData();
+		if (options.data instanceof FormData) options.data.forEach((value, key) => {
+			form.append(key, value);
+		});
+		else for (const key of Object.keys(options.data)) form.append(key, options.data[key]);
+		output.body = form;
+		const headers = new Headers(output.headers);
+		headers.delete("content-type");
+		output.headers = headers;
+	} else if (type.includes("application/json") || typeof options.data === "object") output.body = JSON.stringify(options.data);
+	return output;
+};
+var CapacitorHttpPluginWeb = class extends WebPlugin {
+	/**
+	* Perform an Http request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async request(options) {
+		const requestInit = buildRequestInit(options, options.webFetchExtra);
+		const urlParams = buildUrlParams(options.params, options.shouldEncodeUrlParams);
+		const url = urlParams ? `${options.url}?${urlParams}` : options.url;
+		const response = await fetch(url, requestInit);
+		const contentType = response.headers.get("content-type") || "";
+		let { responseType = "text" } = response.ok ? options : {};
+		if (contentType.includes("application/json")) responseType = "json";
+		let data;
+		let blob;
+		switch (responseType) {
+			case "arraybuffer":
+			case "blob":
+				blob = await response.blob();
+				data = await readBlobAsBase64(blob);
+				break;
+			case "json":
+				data = await response.json();
+				break;
+			default: data = await response.text();
+		}
+		const headers = {};
+		response.headers.forEach((value, key) => {
+			headers[key] = value;
+		});
+		return {
+			data,
+			headers,
+			status: response.status,
+			url: response.url
+		};
+	}
+	/**
+	* Perform an Http GET request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async get(options) {
+		return this.request(Object.assign(Object.assign({}, options), { method: "GET" }));
+	}
+	/**
+	* Perform an Http POST request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async post(options) {
+		return this.request(Object.assign(Object.assign({}, options), { method: "POST" }));
+	}
+	/**
+	* Perform an Http PUT request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async put(options) {
+		return this.request(Object.assign(Object.assign({}, options), { method: "PUT" }));
+	}
+	/**
+	* Perform an Http PATCH request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async patch(options) {
+		return this.request(Object.assign(Object.assign({}, options), { method: "PATCH" }));
+	}
+	/**
+	* Perform an Http DELETE request given a set of options
+	* @param options Options to build the HTTP request
+	*/
+	async delete(options) {
+		return this.request(Object.assign(Object.assign({}, options), { method: "DELETE" }));
+	}
+};
+registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
+// node_modules/@capacitor/status-bar/dist/esm/definitions.js
+var Style;
+(function(Style) {
+	/**
+	* Light text for dark backgrounds.
+	*
+	* @since 1.0.0
+	*/
+	Style["Dark"] = "DARK";
+	/**
+	* Dark text for light backgrounds.
+	*
+	* @since 1.0.0
+	*/
+	Style["Light"] = "LIGHT";
+	/**
+	* The style is based on the device appearance.
+	* If the device is using Dark mode, the statusbar text will be light.
+	* If the device is using Light mode, the statusbar text will be dark.
+	*
+	* @since 1.0.0
+	*/
+	Style["Default"] = "DEFAULT";
+})(Style || (Style = {}));
+var Animation;
+(function(Animation) {
+	/**
+	* No animation during show/hide.
+	*
+	* @since 1.0.0
+	*/
+	Animation["None"] = "NONE";
+	/**
+	* Slide animation during show/hide.
+	* It doesn't work on iOS 15+.
+	*
+	* @deprecated Use Animation.Fade or Animation.None instead.
+	*
+	* @since 1.0.0
+	*/
+	Animation["Slide"] = "SLIDE";
+	/**
+	* Fade animation during show/hide.
+	*
+	* @since 1.0.0
+	*/
+	Animation["Fade"] = "FADE";
+})(Animation || (Animation = {}));
+// node_modules/@capacitor/status-bar/dist/esm/index.js
+var StatusBar = registerPlugin("StatusBar");
+// src/utils/themeManager.ts
+var THEME_STORAGE_KEY = "ag_battle_theme_mode_v1";
+var THEME_META_COLORS = {
+	light: "#f4f7fb",
+	dark: "#04060b",
+	amoled: "#000000"
+};
+var VALID_MODES = /* @__PURE__ */ new Set([
+	"light",
+	"dark",
+	"system",
+	"amoled"
+]);
+function isValidThemeMode(value) {
+	return typeof value === "string" && VALID_MODES.has(value);
+}
+function getStoredThemeMode() {
+	if (typeof window === "undefined") return "dark";
+	try {
+		const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
+		if (isValidThemeMode(raw)) return raw;
+	} catch {}
+	return "dark";
+}
+function saveThemeMode(mode) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(THEME_STORAGE_KEY, mode);
+	} catch {}
+}
+function getSystemPrefersDark() {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+	try {
+		return window.matchMedia("(prefers-color-scheme: dark)").matches;
+	} catch {
+		return true;
+	}
+}
+function resolveThemeMode(mode, systemPrefersDark = getSystemPrefersDark()) {
+	if (mode === "system") return systemPrefersDark ? "dark" : "light";
+	return mode;
+}
+function updateThemeColorMetaTags(resolved) {
+	if (typeof document === "undefined") return;
+	const color = THEME_META_COLORS[resolved];
+	const metas = document.querySelectorAll("meta[name=\"theme-color\"]");
+	if (metas.length > 0) metas.forEach((meta) => meta.setAttribute("content", color));
+	else {
+		const meta = document.createElement("meta");
+		meta.setAttribute("name", "theme-color");
+		meta.setAttribute("content", color);
+		document.head.appendChild(meta);
+	}
+	const appleMeta = document.querySelector("meta[name=\"apple-mobile-web-app-status-bar-style\"]");
+	if (appleMeta) appleMeta.setAttribute("content", resolved === "light" ? "default" : "black-translucent");
+}
+function syncNativeStatusBar(resolved) {
+	try {
+		if (!Capacitor.isNativePlatform()) return;
+		const bgColor = THEME_META_COLORS[resolved];
+		const barStyle = resolved === "light" ? Style.Light : Style.Dark;
+		StatusBar.setStyle({ style: barStyle }).catch(() => {});
+		StatusBar.setBackgroundColor({ color: bgColor }).catch(() => {});
+	} catch {}
+}
+var transitionClearTimer = null;
+function applyThemeMode(mode, options) {
+	const resolved = resolveThemeMode(mode, options?.systemPrefersDark);
+	if (options?.persist) saveThemeMode(mode);
+	if (typeof document === "undefined") return resolved;
+	const root = document.documentElement;
+	if (options?.animate) {
+		root.classList.add("ag-theme-transition");
+		if (transitionClearTimer !== null) window.clearTimeout(transitionClearTimer);
+		transitionClearTimer = window.setTimeout(() => {
+			root.classList.remove("ag-theme-transition");
+			transitionClearTimer = null;
+		}, 260);
+	}
+	root.classList.toggle("dark", resolved !== "light");
+	root.classList.toggle("ag-theme-light", resolved === "light");
+	root.classList.toggle("ag-theme-amoled", resolved === "amoled");
+	root.setAttribute("data-theme", resolved);
+	root.setAttribute("data-theme-mode", mode);
+	root.style.colorScheme = resolved === "light" ? "light" : "dark";
+	updateThemeColorMetaTags(resolved);
+	syncNativeStatusBar(resolved);
+	if (typeof window !== "undefined") try {
+		window.dispatchEvent(new CustomEvent("ag-theme-changed", { detail: {
+			mode,
+			resolved
+		} }));
+	} catch {}
+	return resolved;
+}
+function subscribeSystemThemeChanges(callback) {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+	const mq = window.matchMedia("(prefers-color-scheme: dark)");
+	const handler = (event) => {
+		callback(event.matches);
+	};
+	if (typeof mq.addEventListener === "function") {
+		mq.addEventListener("change", handler);
+		return () => mq.removeEventListener("change", handler);
+	}
+	mq.addListener(handler);
+	return () => mq.removeListener(handler);
+}
+// node_modules/react/cjs/react-jsx-runtime.production.js
+/**
+* @license React
+* react-jsx-runtime.production.js
+*
+* Copyright (c) Meta Platforms, Inc. and affiliates.
+*
+* This source code is licensed under the MIT license found in the
+* LICENSE file in the root directory of this source tree.
+*/
+var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
+	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
+	var REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
+	function jsxProd(type, config, maybeKey) {
+		var key = null;
+		void 0 !== maybeKey && (key = "" + maybeKey);
+		void 0 !== config.key && (key = "" + config.key);
+		if ("key" in config) {
+			maybeKey = {};
+			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
+		} else maybeKey = config;
+		config = maybeKey.ref;
+		return {
+			$$typeof: REACT_ELEMENT_TYPE,
+			type,
+			key,
+			ref: void 0 !== config ? config : null,
+			props: maybeKey
+		};
+	}
+	exports.Fragment = REACT_FRAGMENT_TYPE;
+	exports.jsx = jsxProd;
+	exports.jsxs = jsxProd;
+}));
+// node_modules/react/jsx-runtime.js
+var require_jsx_runtime = /* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_react_jsx_runtime_production();
+}));
+// src/utils/i18n.tsx
+var import_jsx_runtime = require_jsx_runtime();
+var LANGUAGE_STORAGE_KEY = "ag_battle_lang_v1";
+var EN = {
+	"nav.home": "Home",
+	"nav.earn": "Earn",
+	"nav.account": "Account",
+	"nav.matches": "Matches",
+	"settings.title": "Appearance & Language",
+	"settings.subtitle": "Personalize display theme and app language",
+	"theme.section": "Theme Customization",
+	"theme.light": "Light Theme",
+	"theme.lightDesc": "Clean, bright interface with crisp dark text",
+	"theme.dark": "Dark Theme",
+	"theme.darkDesc": "Signature AG BATTLE deep esports navy",
+	"theme.system": "System Default",
+	"theme.systemDesc": "Automatically follows your device appearance",
+	"theme.amoled": "AMOLED Black",
+	"theme.amoledDesc": "Pure pitch-black canvas for OLED battery savings",
+	"theme.active": "Active",
+	"theme.previewTitle": "Live Theme Preview",
+	"theme.previewSub": "Squad · Bermuda · Prize Pool 500 AG",
+	"theme.previewCta": "Join Match",
+	"theme.savedToast": "Theme updated",
+	"lang.section": "App Language",
+	"lang.savedToast": "Language updated",
+	"lang.note": "Player names, tournament titles, and IDs stay in their original text.",
+	"account.sectionAccount": "ACCOUNT",
+	"account.sectionPreferences": "PREFERENCES",
+	"account.sectionSupport": "SUPPORT & LEGAL",
+	"account.myProfile": "My Profile",
+	"account.myWallet": "My Wallet",
+	"account.myStats": "My Statistics",
+	"account.tournamentHistory": "Tournament History",
+	"account.topPlayers": "Top Players",
+	"account.referEarn": "Refer & Earn",
+	"account.announcement": "Announcement",
+	"account.importanceNotice": "Importance Notice",
+	"account.contactUs": "Contact Us",
+	"account.faq": "FAQ",
+	"account.aboutUs": "About Us",
+	"account.privacyPolicy": "Privacy Policy",
+	"account.terms": "Terms & Conditions",
+	"account.deleteAccount": "Delete Account",
+	"account.logout": "Logout",
+	"common.back": "Back",
+	"common.save": "Save",
+	"common.cancel": "Cancel",
+	"common.copy": "Copy",
+	"common.copied": "Copied",
+	"common.loading": "Loading...",
+	"common.loadMore": "Load More",
+	"common.all": "All",
+	"common.refresh": "Refresh",
+	"common.verified": "Verified",
+	"wallet.title": "My Wallet",
+	"wallet.available": "Available AG Coins",
+	"wallet.totalEarned": "Total Earned",
+	"wallet.totalSpent": "Total Spent",
+	"wallet.pendingRewards": "Pending Rewards",
+	"wallet.withdraw": "Withdraw Win Coins",
+	"wallet.transactions": "Transactions & Coin Sources",
+	"wallet.history": "Wallet History",
+	"wallet.topEarners": "Top Earners",
+	"wallet.withdrawals": "Withdraw",
+	"wallet.filterAll": "All History",
+	"wallet.filterAds": "Rewarded Ads",
+	"wallet.filterTournaments": "Tournament Rewards",
+	"wallet.filterDaily": "Daily Rewards",
+	"wallet.filterPromo": "Promo / Referral",
+	"wallet.filterAdmin": "Admin Adjustments",
+	"wallet.filterEntry": "Entry & Refunds",
+	"wallet.filterDeposits": "UPI Deposits",
+	"wallet.filterWithdrawals": "Withdrawals",
+	"wallet.noTransactions": "No matching transactions found.",
+	"wallet.txId": "Tx ID",
+	"lb.title": "LEADERBOARD",
+	"lb.subtitle": "Live Player Rankings & Verified Stats",
+	"lb.overall": "Overall",
+	"lb.weekly": "Weekly",
+	"lb.monthly": "Monthly",
+	"lb.tournament": "Tournament",
+	"lb.top10": "Top 10",
+	"lb.top50": "Top 50",
+	"lb.top100": "Top 100",
+	"lb.rank": "Rank",
+	"lb.player": "Player",
+	"lb.earning": "Earning",
+	"lb.empty": "No leaderboard records yet. Play matches and claim rewards to climb!",
+	"lb.viewProfile": "Player Summary",
+	"lb.selectTournament": "Select Tournament",
+	"notif.title": "Notification Center",
+	"notif.unread": "unread",
+	"notif.allCaughtUp": "All caught up",
+	"notif.markAll": "Mark all",
+	"notif.clear": "Clear",
+	"notif.all": "All",
+	"notif.tournament": "Tournament",
+	"notif.room": "Room ID & Pass",
+	"notif.results": "Results",
+	"notif.coins": "AG Coins",
+	"notif.ads": "Rewarded Ads",
+	"notif.announcements": "Announcements",
+	"notif.updates": "App Updates",
+	"notif.security": "Security",
+	"notif.empty": "No notifications yet",
+	"profile.title": "Update Profile",
+	"profile.customization": "Profile Customization",
+	"profile.preview": "Live Profile Preview",
+	"profile.avatar": "Custom Avatar",
+	"profile.changeAvatar": "Upload Photo",
+	"profile.removeAvatar": "Remove",
+	"profile.bio": "Player Bio",
+	"profile.bioPlaceholder": "Tell other players about your role or squad...",
+	"profile.frame": "Avatar Frame",
+	"profile.playerTitle": "Player Title",
+	"profile.badges": "Achievement Badges",
+	"profile.level": "Level",
+	"profile.memberSince": "Member since",
+	"profile.save": "Save Profile",
+	"profile.saving": "Saving...",
+	"profile.statsLocked": "UID, verified badge, match stats, and wallet balance are managed by AG BATTLE.",
+	"history.title": "Tournament History",
+	"history.all": "All",
+	"history.completed": "Completed",
+	"history.upcoming": "Upcoming",
+	"history.ongoing": "Ongoing",
+	"history.cancelled": "Cancelled",
+	"history.joined": "Joined",
+	"history.wins": "Wins",
+	"history.matches": "Matches",
+	"history.kills": "Kills",
+	"history.avgPlace": "Avg Rank",
+	"history.rewards": "Rewards",
+	"history.empty": "No tournaments found for this filter yet."
+};
+var DICTS = {
+	en: EN,
+	bn: {
+		...EN,
+		"nav.home": "হোম",
+		"nav.earn": "আর্ন",
+		"nav.account": "অ্যাকাউন্ট",
+		"nav.matches": "ম্যাচ",
+		"settings.title": "থিম ও ভাষা",
+		"settings.subtitle": "অ্যাপের থিম এবং ভাষা আপনার মতো সাজান",
+		"theme.section": "থিম কাস্টমাইজেশন",
+		"theme.light": "লাইট থিম",
+		"theme.lightDesc": "পরিষ্কার উজ্জ্বল ইন্টারফেস ও স্পষ্ট গাঢ় লেখা",
+		"theme.dark": "ডার্ক থিম",
+		"theme.darkDesc": "AG BATTLE-এর প্রিমিয়াম ই-স্পোর্টস ডার্ক লুক",
+		"theme.system": "সিস্টেম ডিফল্ট",
+		"theme.systemDesc": "ফোনের লাইট বা ডার্ক মোড স্বয়ংক্রিয়ভাবে অনুসরণ করবে",
+		"theme.amoled": "অ্যামোলেড ব্ল্যাক",
+		"theme.amoledDesc": "OLED স্ক্রিনে ব্যাটারি বাঁচাতে পিওর কালো ব্যাকগ্রাউন্ড",
+		"theme.active": "সক্রিয়",
+		"theme.previewTitle": "লাইভ থিম প্রিভিউ",
+		"theme.previewSub": "স্কোয়াড · বারমুডা · প্রাইজ পুল 500 AG",
+		"theme.previewCta": "ম্যাচে যোগ দিন",
+		"theme.savedToast": "থিম আপডেট হয়েছে",
+		"lang.section": "অ্যাপের ভাষা",
+		"lang.savedToast": "ভাষা পরিবর্তন হয়েছে",
+		"lang.note": "খেলোয়াড়ের নাম, টুর্নামেন্টের নাম ও আইডি অপরিবর্তিত থাকবে।",
+		"account.sectionAccount": "অ্যাকাউন্ট",
+		"account.sectionPreferences": "পছন্দসমূহ",
+		"account.sectionSupport": "সাপোর্ট ও নীতিমালা",
+		"account.myProfile": "আমার প্রোফাইল",
+		"account.myWallet": "আমার ওয়ালেট",
+		"account.myStats": "আমার পরিসংখ্যান",
+		"account.tournamentHistory": "টুর্নামেন্ট ইতিহাস",
+		"account.topPlayers": "সেরা খেলোয়াড়",
+		"account.referEarn": "রেফার ও আয়",
+		"account.announcement": "ঘোষণা",
+		"account.importanceNotice": "গুরুত্বপূর্ণ নোটিশ",
+		"account.contactUs": "যোগাযোগ করুন",
+		"account.faq": "প্রশ্নোত্তর",
+		"account.aboutUs": "আমাদের সম্পর্কে",
+		"account.privacyPolicy": "গোপনীয়তা নীতি",
+		"account.terms": "শর্তাবলী",
+		"account.deleteAccount": "অ্যাকাউন্ট মুছুন",
+		"account.logout": "লগআউট",
+		"common.back": "পিছনে",
+		"common.save": "সংরক্ষণ",
+		"common.cancel": "বাতিল",
+		"common.copy": "কপি",
+		"common.copied": "কপি হয়েছে",
+		"common.loading": "লোড হচ্ছে...",
+		"common.loadMore": "আরও দেখুন",
+		"common.all": "সব",
+		"common.refresh": "রিফ্রেশ",
+		"common.verified": "ভেরিফায়েড",
+		"wallet.title": "আমার ওয়ালেট",
+		"wallet.available": "উপলব্ধ AG কয়েন",
+		"wallet.totalEarned": "মোট আয়",
+		"wallet.totalSpent": "মোট খরচ",
+		"wallet.pendingRewards": "পেন্ডিং রিওয়ার্ড",
+		"wallet.withdraw": "উইন কয়েন তুলুন",
+		"wallet.transactions": "লেনদেন ও কয়েনের উৎস",
+		"wallet.history": "ওয়ালেট ইতিহাস",
+		"wallet.topEarners": "সেরা আয়কারী",
+		"wallet.withdrawals": "উইথড্র",
+		"wallet.filterAll": "সব ইতিহাস",
+		"wallet.filterAds": "রিওয়ার্ডেড অ্যাড",
+		"wallet.filterTournaments": "টুর্নামেন্ট রিওয়ার্ড",
+		"wallet.filterDaily": "ডেইলি রিওয়ার্ড",
+		"wallet.filterPromo": "প্রোমো / রেফারেল",
+		"wallet.filterAdmin": "অ্যাডমিন সমন্বয়",
+		"wallet.filterEntry": "এন্ট্রি ও রিফান্ড",
+		"wallet.filterDeposits": "UPI ডিপোজিট",
+		"wallet.filterWithdrawals": "উইথড্রয়াল",
+		"wallet.noTransactions": "এই ফিল্টারে কোনো লেনদেন নেই।",
+		"wallet.txId": "লেনদেন আইডি",
+		"lb.title": "লিডারবোর্ড",
+		"lb.subtitle": "লাইভ র‍্যাংকিং ও ভেরিফায়েড পরিসংখ্যান",
+		"lb.overall": "সামগ্রিক",
+		"lb.weekly": "সাপ্তাহিক",
+		"lb.monthly": "মাসিক",
+		"lb.tournament": "টুর্নামেন্ট",
+		"lb.top10": "সেরা ১০",
+		"lb.top50": "সেরা ৫০",
+		"lb.top100": "সেরা ১০০",
+		"lb.rank": "র‍্যাংক",
+		"lb.player": "খেলোয়াড়",
+		"lb.earning": "আয়",
+		"lb.empty": "এখনো কোনো লিডারবোর্ড রেকর্ড নেই। ম্যাচ খেলে র‍্যাংকে উঠুন!",
+		"lb.viewProfile": "খেলোয়াড়ের সারসংক্ষেপ",
+		"lb.selectTournament": "টুর্নামেন্ট নির্বাচন করুন",
+		"notif.title": "নোটিফিকেশন সেন্টার",
+		"notif.unread": "অপঠিত",
+		"notif.allCaughtUp": "সব পড়া হয়েছে",
+		"notif.markAll": "সব পড়া হয়েছে চিহ্নিত",
+		"notif.clear": "মুছুন",
+		"notif.all": "সব",
+		"notif.tournament": "টুর্নামেন্ট",
+		"notif.room": "রুম আইডি ও পাস",
+		"notif.results": "ফলাফল",
+		"notif.coins": "AG কয়েন",
+		"notif.ads": "রিওয়ার্ডেড অ্যাড",
+		"notif.announcements": "ঘোষণা",
+		"notif.updates": "অ্যাপ আপডেট",
+		"notif.security": "সিকিউরিটি",
+		"notif.empty": "এখনো কোনো নোটিফিকেশন নেই",
+		"profile.title": "প্রোফাইল আপডেট",
+		"profile.customization": "প্রোফাইল কাস্টমাইজেশন",
+		"profile.preview": "লাইভ প্রোফাইল প্রিভিউ",
+		"profile.avatar": "কাস্টম ছবি",
+		"profile.changeAvatar": "ছবি আপলোড",
+		"profile.removeAvatar": "মুছে ফেলুন",
+		"profile.bio": "প্লেয়ার বায়ো",
+		"profile.bioPlaceholder": "আপনার রোল বা স্কোয়াড সম্পর্কে লিখুন...",
+		"profile.frame": "অ্যাভাটার ফ্রেম",
+		"profile.playerTitle": "প্লেয়ার টাইটেল",
+		"profile.badges": "অর্জন ব্যাজ",
+		"profile.level": "লেভেল",
+		"profile.memberSince": "সদস্য হয়েছেন",
+		"profile.save": "প্রোফাইল সেভ করুন",
+		"profile.saving": "সেভ হচ্ছে...",
+		"profile.statsLocked": "UID, ভেরিফায়েড ব্যাজ, ম্যাচ পরিসংখ্যান ও ওয়ালেট ব্যালেন্স AG BATTLE পরিচালনা করে।",
+		"history.title": "টুর্নামেন্ট ইতিহাস",
+		"history.all": "সব",
+		"history.completed": "সম্পন্ন",
+		"history.upcoming": "আসন্ন",
+		"history.ongoing": "চলমান",
+		"history.cancelled": "বাতিল",
+		"history.joined": "যোগ দেওয়া",
+		"history.wins": "জয়",
+		"history.matches": "ম্যাচ",
+		"history.kills": "কিল",
+		"history.avgPlace": "গড় র‍্যাংক",
+		"history.rewards": "রিওয়ার্ড",
+		"history.empty": "এই ফিল্টারে কোনো টুর্নামেন্ট পাওয়া যায়নি।"
+	},
+	hi: {
+		...EN,
+		"nav.home": "होम",
+		"nav.earn": "कमाएँ",
+		"nav.account": "अकाउंट",
+		"nav.matches": "मैच",
+		"settings.title": "थीम और भाषा",
+		"settings.subtitle": "ऐप का थीम और भाषा अपनी पसंद से बदलें",
+		"theme.section": "थीम कस्टमाइजेशन",
+		"theme.light": "लाइट थीम",
+		"theme.lightDesc": "साफ़, उजला इंटरफ़ेस और स्पष्ट गहरा टेक्स्ट",
+		"theme.dark": "डार्क थीम",
+		"theme.darkDesc": "AG BATTLE का प्रीमियम ई-स्पोर्ट्स डार्क लुक",
+		"theme.system": "सिस्टम डिफ़ॉल्ट",
+		"theme.systemDesc": "फ़ोन की लाइट या डार्क सेटिंग अपने आप अपनाता है",
+		"theme.amoled": "AMOLED ब्लैक",
+		"theme.amoledDesc": "OLED बैटरी बचत के लिए शुद्ध काला बैकग्राउंड",
+		"theme.active": "सक्रिय",
+		"theme.previewTitle": "लाइव थीम प्रीव्यू",
+		"theme.previewSub": "स्क्वॉड · बरमूडा · प्राइज़ पूल 500 AG",
+		"theme.previewCta": "मैच जॉइन करें",
+		"theme.savedToast": "थीम अपडेट हो गई",
+		"lang.section": "ऐप की भाषा",
+		"lang.savedToast": "भाषा बदल गई",
+		"lang.note": "खिलाड़ियों के नाम, टूर्नामेंट नाम और आईडी मूल रूप में ही रहेंगे।",
+		"account.sectionAccount": "अकाउंट",
+		"account.sectionPreferences": "प्राथमिकताएँ",
+		"account.sectionSupport": "सपोर्ट और नियम",
+		"account.myProfile": "मेरी प्रोफ़ाइल",
+		"account.myWallet": "मेरा वॉलेट",
+		"account.myStats": "मेरे आँकड़े",
+		"account.tournamentHistory": "टूर्नामेंट इतिहास",
+		"account.topPlayers": "टॉप खिलाड़ी",
+		"account.referEarn": "रेफ़र और कमाएँ",
+		"account.announcement": "घोषणा",
+		"account.importanceNotice": "महत्वपूर्ण सूचना",
+		"account.contactUs": "संपर्क करें",
+		"account.faq": "सामान्य प्रश्न",
+		"account.aboutUs": "हमारे बारे में",
+		"account.privacyPolicy": "गोपनीयता नीति",
+		"account.terms": "नियम और शर्तें",
+		"account.deleteAccount": "अकाउंट हटाएँ",
+		"account.logout": "लॉगआउट",
+		"common.back": "वापस",
+		"common.save": "सेव करें",
+		"common.cancel": "रद्द करें",
+		"common.copy": "कॉपी",
+		"common.copied": "कॉपी हो गया",
+		"common.loading": "लोड हो रहा है...",
+		"common.loadMore": "और देखें",
+		"common.all": "सभी",
+		"common.refresh": "रिफ्रेश",
+		"common.verified": "वेरिफ़ाइड",
+		"wallet.title": "मेरा वॉलेट",
+		"wallet.available": "उपलब्ध AG कॉइन",
+		"wallet.totalEarned": "कुल कमाई",
+		"wallet.totalSpent": "कुल खर्च",
+		"wallet.pendingRewards": "पेंडिंग रिवॉर्ड",
+		"wallet.withdraw": "विन कॉइन निकालें",
+		"wallet.transactions": "लेन-देन और कॉइन स्रोत",
+		"wallet.history": "वॉलेट इतिहास",
+		"wallet.topEarners": "टॉप अर्नर",
+		"wallet.withdrawals": "विड्रॉ",
+		"wallet.filterAll": "सभी इतिहास",
+		"wallet.filterAds": "रिवॉर्डेड ऐड",
+		"wallet.filterTournaments": "टूर्नामेंट रिवॉर्ड",
+		"wallet.filterDaily": "डेली रिवॉर्ड",
+		"wallet.filterPromo": "प्रोमो / रेफ़रल",
+		"wallet.filterAdmin": "एडमिन समायोजन",
+		"wallet.filterEntry": "एंट्री और रिफ़ंड",
+		"wallet.filterDeposits": "UPI डिपॉज़िट",
+		"wallet.filterWithdrawals": "विड्रॉअल",
+		"wallet.noTransactions": "इस फ़िल्टर में कोई लेन-देन नहीं है।",
+		"wallet.txId": "लेन-देन आईडी",
+		"lb.title": "लीडरबोर्ड",
+		"lb.subtitle": "लाइव रैंकिंग और वेरिफ़ाइड आँकड़े",
+		"lb.overall": "कुल",
+		"lb.weekly": "साप्ताहिक",
+		"lb.monthly": "मासिक",
+		"lb.tournament": "टूर्नामेंट",
+		"lb.top10": "टॉप 10",
+		"lb.top50": "टॉप 50",
+		"lb.top100": "टॉप 100",
+		"lb.rank": "रैंक",
+		"lb.player": "खिलाड़ी",
+		"lb.earning": "कमाई",
+		"lb.empty": "अभी कोई लीडरबोर्ड रिकॉर्ड नहीं है। मैच खेलकर रैंक बढ़ाएँ!",
+		"lb.viewProfile": "खिलाड़ी सारांश",
+		"lb.selectTournament": "टूर्नामेंट चुनें",
+		"notif.title": "नोटिफ़िकेशन सेंटर",
+		"notif.unread": "अपठित",
+		"notif.allCaughtUp": "सब पढ़ लिया",
+		"notif.markAll": "सभी पढ़ा चिह्नित",
+		"notif.clear": "साफ़ करें",
+		"notif.all": "सभी",
+		"notif.tournament": "टूर्नामेंट",
+		"notif.room": "रूम आईडी व पास",
+		"notif.results": "परिणाम",
+		"notif.coins": "AG कॉइन",
+		"notif.ads": "रिवॉर्डेड ऐड",
+		"notif.announcements": "घोषणाएँ",
+		"notif.updates": "ऐप अपडेट",
+		"notif.security": "सुरक्षा",
+		"notif.empty": "अभी कोई नोटिफ़िकेशन नहीं है",
+		"profile.title": "प्रोफ़ाइल अपडेट",
+		"profile.customization": "प्रोफ़ाइल कस्टमाइज़ेशन",
+		"profile.preview": "लाइव प्रोफ़ाइल प्रीव्यू",
+		"profile.avatar": "कस्टम फ़ोटो",
+		"profile.changeAvatar": "फ़ोटो अपलोड",
+		"profile.removeAvatar": "हटाएँ",
+		"profile.bio": "प्लेयर बायो",
+		"profile.bioPlaceholder": "अपने रोल या स्क्वॉड के बारे में लिखें...",
+		"profile.frame": "अवतार फ़्रेम",
+		"profile.playerTitle": "प्लेयर टाइटल",
+		"profile.badges": "उपलब्धि बैज",
+		"profile.level": "लेवल",
+		"profile.memberSince": "सदस्य बने",
+		"profile.save": "प्रोफ़ाइल सेव करें",
+		"profile.saving": "सेव हो रहा है...",
+		"profile.statsLocked": "UID, वेरिफ़ाइड बैज, मैच आँकड़े और वॉलेट बैलेंस AG BATTLE द्वारा प्रबंधित हैं।",
+		"history.title": "टूर्नामेंट इतिहास",
+		"history.all": "सभी",
+		"history.completed": "पूर्ण",
+		"history.upcoming": "आगामी",
+		"history.ongoing": "चालू",
+		"history.cancelled": "रद्द",
+		"history.joined": "जॉइन किए",
+		"history.wins": "जीत",
+		"history.matches": "मैच",
+		"history.kills": "किल",
+		"history.avgPlace": "औसत रैंक",
+		"history.rewards": "रिवॉर्ड",
+		"history.empty": "इस फ़िल्टर के लिए कोई टूर्नामेंट नहीं मिला।"
+	}
+};
+function isValidLanguage(value) {
+	return value === "en" || value === "bn" || value === "hi";
+}
+function getStoredLanguage() {
+	if (typeof window === "undefined") return "en";
+	try {
+		const raw = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+		if (isValidLanguage(raw)) return raw;
+	} catch {}
+	return "en";
+}
+function saveLanguage(lang) {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+	} catch {}
+}
+function translate(lang, key, fallback) {
+	return DICTS[lang]?.[key] ?? EN[key] ?? fallback ?? key;
+}
+var AppPreferencesContext = (0, import_react.createContext)({
+	themeMode: "dark",
+	resolvedTheme: "dark",
+	setThemeMode: () => {},
+	language: "en",
+	setLanguage: () => {},
+	t: (key, fallback) => EN[key] ?? fallback ?? key
+});
+function AppPreferencesProvider({ children }) {
+	const [themeMode, setThemeModeState] = (0, import_react.useState)(() => getStoredThemeMode());
+	const [resolvedTheme, setResolvedTheme] = (0, import_react.useState)(() => applyThemeMode(getStoredThemeMode(), { persist: false }));
+	const [language, setLanguageState] = (0, import_react.useState)(() => getStoredLanguage());
+	const setThemeMode = (0, import_react.useCallback)((mode) => {
+		setThemeModeState(mode);
+		const next = applyThemeMode(mode, {
+			animate: true,
+			persist: true
+		});
+		setResolvedTheme(next);
+	}, []);
+	const setLanguage = (0, import_react.useCallback)((lang) => {
+		setLanguageState(lang);
+		saveLanguage(lang);
+		if (typeof document !== "undefined") document.documentElement.lang = lang;
+	}, []);
+	(0, import_react.useEffect)(() => {
+		if (typeof document !== "undefined") document.documentElement.lang = language;
+	}, [language]);
+	(0, import_react.useEffect)(() => {
+		if (themeMode !== "system") return void 0;
+		return subscribeSystemThemeChanges((prefersDark) => {
+			const next = applyThemeMode("system", {
+				animate: true,
+				persist: false,
+				systemPrefersDark: prefersDark
+			});
+			setResolvedTheme(next);
+		});
+	}, [themeMode]);
+	(0, import_react.useEffect)(() => {
+		const onStorage = (event) => {
+			if (event.key === "ag_battle_theme_mode_v1" && isValidThemeMode(event.newValue)) {
+				setThemeModeState(event.newValue);
+				setResolvedTheme(applyThemeMode(event.newValue, {
+					animate: true,
+					persist: false
+				}));
+			}
+			if (event.key === "ag_battle_lang_v1" && isValidLanguage(event.newValue)) {
+				setLanguageState(event.newValue);
+				if (typeof document !== "undefined") document.documentElement.lang = event.newValue;
+			}
+		};
+		window.addEventListener("storage", onStorage);
+		return () => window.removeEventListener("storage", onStorage);
+	}, []);
+	const t = (0, import_react.useCallback)((key, fallback) => translate(language, key, fallback), [language]);
+	const value = (0, import_react.useMemo)(() => ({
+		themeMode,
+		resolvedTheme,
+		setThemeMode,
+		language,
+		setLanguage,
+		t
+	}), [
+		themeMode,
+		resolvedTheme,
+		setThemeMode,
+		language,
+		setLanguage,
+		t
+	]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AppPreferencesContext.Provider, {
+		value,
+		children
+	});
+}
+function useAppPreferences() {
+	return (0, import_react.useContext)(AppPreferencesContext);
+}
 // node_modules/@firebase/installations/dist/esm/index.esm.js
 var name$3 = "@firebase/installations";
 var version$3 = "0.6.24";
@@ -56023,14 +57295,14 @@ function generateFid() {
 		const fidByteArray = /* @__PURE__ */ new Uint8Array(17);
 		(self.crypto || self.msCrypto).getRandomValues(fidByteArray);
 		fidByteArray[0] = 112 + fidByteArray[0] % 16;
-		const fid = encode$1(fidByteArray);
+		const fid = encode(fidByteArray);
 		return VALID_FID_PATTERN.test(fid) ? fid : INVALID_FID;
 	} catch {
 		return INVALID_FID;
 	}
 }
 /** Converts a FID Uint8Array to a base64 string representation. */
-function encode$1(fidByteArray) {
+function encode(fidByteArray) {
 	return bufferToBase64UrlSafe(fidByteArray).substr(0, 22);
 }
 /**
@@ -60301,510 +61573,12 @@ async function testConnection() {
 	}
 }
 testConnection();
-// node_modules/@capacitor/core/dist/index.js
-/*! Capacitor: https://capacitorjs.com/ - MIT License */
-var ExceptionCode;
-(function(ExceptionCode) {
-	/**
-	* API is not implemented.
-	*
-	* This usually means the API can't be used because it is not implemented for
-	* the current platform.
-	*/
-	ExceptionCode["Unimplemented"] = "UNIMPLEMENTED";
-	/**
-	* API is not available.
-	*
-	* This means the API can't be used right now because:
-	*   - it is currently missing a prerequisite, such as network connectivity
-	*   - it requires a particular platform or browser version
-	*/
-	ExceptionCode["Unavailable"] = "UNAVAILABLE";
-})(ExceptionCode || (ExceptionCode = {}));
-var CapacitorException = class extends Error {
-	constructor(message, code, data) {
-		super(message);
-		this.message = message;
-		this.code = code;
-		this.data = data;
-	}
-};
-var getPlatformId = (win) => {
-	var _a, _b;
-	if (win === null || win === void 0 ? void 0 : win.androidBridge) return "android";
-	else if ((_b = (_a = win === null || win === void 0 ? void 0 : win.webkit) === null || _a === void 0 ? void 0 : _a.messageHandlers) === null || _b === void 0 ? void 0 : _b.bridge) return "ios";
-	else return "web";
-};
-var createCapacitor = (win) => {
-	const capCustomPlatform = win.CapacitorCustomPlatform || null;
-	const cap = win.Capacitor || {};
-	const Plugins = cap.Plugins = cap.Plugins || {};
-	const getPlatform = () => {
-		return capCustomPlatform !== null ? capCustomPlatform.name : getPlatformId(win);
-	};
-	const isNativePlatform = () => getPlatform() !== "web";
-	const isPluginAvailable = (pluginName) => {
-		const plugin = registeredPlugins.get(pluginName);
-		if (plugin === null || plugin === void 0 ? void 0 : plugin.platforms.has(getPlatform())) return true;
-		if (getPluginHeader(pluginName)) return true;
-		return false;
-	};
-	const getPluginHeader = (pluginName) => {
-		var _a;
-		return (_a = cap.PluginHeaders) === null || _a === void 0 ? void 0 : _a.find((h) => h.name === pluginName);
-	};
-	const handleError = (err) => win.console.error(err);
-	const registeredPlugins = /* @__PURE__ */ new Map();
-	const registerPlugin = (pluginName, jsImplementations = {}) => {
-		const registeredPlugin = registeredPlugins.get(pluginName);
-		if (registeredPlugin) {
-			console.warn(`Capacitor plugin "${pluginName}" already registered. Cannot register plugins twice.`);
-			return registeredPlugin.proxy;
-		}
-		const platform = getPlatform();
-		const pluginHeader = getPluginHeader(pluginName);
-		let jsImplementation;
-		const loadPluginImplementation = async () => {
-			if (!jsImplementation && platform in jsImplementations) jsImplementation = typeof jsImplementations[platform] === "function" ? jsImplementation = await jsImplementations[platform]() : jsImplementation = jsImplementations[platform];
-			else if (capCustomPlatform !== null && !jsImplementation && "web" in jsImplementations) jsImplementation = typeof jsImplementations["web"] === "function" ? jsImplementation = await jsImplementations["web"]() : jsImplementation = jsImplementations["web"];
-			return jsImplementation;
-		};
-		const createPluginMethod = (impl, prop) => {
-			var _a, _b;
-			if (pluginHeader) {
-				const methodHeader = pluginHeader === null || pluginHeader === void 0 ? void 0 : pluginHeader.methods.find((m) => prop === m.name);
-				if (methodHeader) {
-					if (methodHeader.rtype === "promise") return (options) => cap.nativePromise(pluginName, prop.toString(), options);
-					else return (options, callback) => cap.nativeCallback(pluginName, prop.toString(), options, callback);
-				} else if (impl) return (_a = impl[prop]) === null || _a === void 0 ? void 0 : _a.bind(impl);
-			} else if (impl) return (_b = impl[prop]) === null || _b === void 0 ? void 0 : _b.bind(impl);
-			else throw new CapacitorException(`"${pluginName}" plugin is not implemented on ${platform}`, ExceptionCode.Unimplemented);
-		};
-		const createPluginMethodWrapper = (prop) => {
-			let remove;
-			const wrapper = (...args) => {
-				const p = loadPluginImplementation().then((impl) => {
-					const fn = createPluginMethod(impl, prop);
-					if (fn) {
-						const p = fn(...args);
-						remove = p === null || p === void 0 ? void 0 : p.remove;
-						return p;
-					} else throw new CapacitorException(`"${pluginName}.${prop}()" is not implemented on ${platform}`, ExceptionCode.Unimplemented);
-				});
-				if (prop === "addListener") p.remove = async () => remove();
-				return p;
-			};
-			wrapper.toString = () => `${prop.toString()}() { [capacitor code] }`;
-			Object.defineProperty(wrapper, "name", {
-				value: prop,
-				writable: false,
-				configurable: false
-			});
-			return wrapper;
-		};
-		const addListener = createPluginMethodWrapper("addListener");
-		const removeListener = createPluginMethodWrapper("removeListener");
-		const addListenerNative = (eventName, callback) => {
-			const call = addListener({ eventName }, callback);
-			const remove = async () => {
-				const callbackId = await call;
-				removeListener({
-					eventName,
-					callbackId
-				}, callback);
-			};
-			const p = new Promise((resolve) => call.then(() => resolve({ remove })));
-			p.remove = async () => {
-				console.warn(`Using addListener() without 'await' is deprecated.`);
-				await remove();
-			};
-			return p;
-		};
-		const proxy = new Proxy({}, { get(_, prop) {
-			switch (prop) {
-				case "$$typeof": return;
-				case "toJSON": return () => ({});
-				case "addListener": return pluginHeader ? addListenerNative : addListener;
-				case "removeListener": return removeListener;
-				default: return createPluginMethodWrapper(prop);
-			}
-		} });
-		Plugins[pluginName] = proxy;
-		registeredPlugins.set(pluginName, {
-			name: pluginName,
-			proxy,
-			platforms: /* @__PURE__ */ new Set([...Object.keys(jsImplementations), ...pluginHeader ? [platform] : []])
-		});
-		return proxy;
-	};
-	if (!cap.convertFileSrc) cap.convertFileSrc = (filePath) => filePath;
-	cap.getPlatform = getPlatform;
-	cap.handleError = handleError;
-	cap.isNativePlatform = isNativePlatform;
-	cap.isPluginAvailable = isPluginAvailable;
-	cap.registerPlugin = registerPlugin;
-	cap.Exception = CapacitorException;
-	cap.DEBUG = !!cap.DEBUG;
-	cap.isLoggingEnabled = !!cap.isLoggingEnabled;
-	return cap;
-};
-var initCapacitorGlobal = (win) => win.Capacitor = createCapacitor(win);
-var Capacitor = /*#__PURE__*/ initCapacitorGlobal(typeof globalThis !== "undefined" ? globalThis : typeof self !== "undefined" ? self : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : {});
-var registerPlugin = Capacitor.registerPlugin;
-/**
-* Base class web plugins should extend.
-*/
-var WebPlugin = class {
-	constructor() {
-		this.listeners = {};
-		this.retainedEventArguments = {};
-		this.windowListeners = {};
-	}
-	addListener(eventName, listenerFunc) {
-		let firstListener = false;
-		if (!this.listeners[eventName]) {
-			this.listeners[eventName] = [];
-			firstListener = true;
-		}
-		this.listeners[eventName].push(listenerFunc);
-		const windowListener = this.windowListeners[eventName];
-		if (windowListener && !windowListener.registered) this.addWindowListener(windowListener);
-		if (firstListener) this.sendRetainedArgumentsForEvent(eventName);
-		const remove = async () => this.removeListener(eventName, listenerFunc);
-		return Promise.resolve({ remove });
-	}
-	async removeAllListeners() {
-		this.listeners = {};
-		for (const listener in this.windowListeners) this.removeWindowListener(this.windowListeners[listener]);
-		this.windowListeners = {};
-	}
-	notifyListeners(eventName, data, retainUntilConsumed) {
-		const listeners = this.listeners[eventName];
-		if (!listeners) {
-			if (retainUntilConsumed) {
-				let args = this.retainedEventArguments[eventName];
-				if (!args) args = [];
-				args.push(data);
-				this.retainedEventArguments[eventName] = args;
-			}
-			return;
-		}
-		listeners.forEach((listener) => listener(data));
-	}
-	hasListeners(eventName) {
-		var _a;
-		return !!((_a = this.listeners[eventName]) === null || _a === void 0 ? void 0 : _a.length);
-	}
-	registerWindowListener(windowEventName, pluginEventName) {
-		this.windowListeners[pluginEventName] = {
-			registered: false,
-			windowEventName,
-			pluginEventName,
-			handler: (event) => {
-				this.notifyListeners(pluginEventName, event);
-			}
-		};
-	}
-	unimplemented(msg = "not implemented") {
-		return new Capacitor.Exception(msg, ExceptionCode.Unimplemented);
-	}
-	unavailable(msg = "not available") {
-		return new Capacitor.Exception(msg, ExceptionCode.Unavailable);
-	}
-	async removeListener(eventName, listenerFunc) {
-		const listeners = this.listeners[eventName];
-		if (!listeners) return;
-		const index = listeners.indexOf(listenerFunc);
-		this.listeners[eventName].splice(index, 1);
-		if (!this.listeners[eventName].length) this.removeWindowListener(this.windowListeners[eventName]);
-	}
-	addWindowListener(handle) {
-		window.addEventListener(handle.windowEventName, handle.handler);
-		handle.registered = true;
-	}
-	removeWindowListener(handle) {
-		if (!handle) return;
-		window.removeEventListener(handle.windowEventName, handle.handler);
-		handle.registered = false;
-	}
-	sendRetainedArgumentsForEvent(eventName) {
-		const args = this.retainedEventArguments[eventName];
-		if (!args) return;
-		delete this.retainedEventArguments[eventName];
-		args.forEach((arg) => {
-			this.notifyListeners(eventName, arg);
-		});
-	}
-};
-/******** END WEB VIEW PLUGIN ********/
-/******** COOKIES PLUGIN ********/
-/**
-* Safely web encode a string value (inspired by js-cookie)
-* @param str The string value to encode
-*/
-var encode = (str) => encodeURIComponent(str).replace(/%(2[346B]|5E|60|7C)/g, decodeURIComponent).replace(/[()]/g, escape);
-/**
-* Safely web decode a string value (inspired by js-cookie)
-* @param str The string value to decode
-*/
-var decode = (str) => str.replace(/(%[\dA-F]{2})+/gi, decodeURIComponent);
-var CapacitorCookiesPluginWeb = class extends WebPlugin {
-	async getCookies() {
-		const cookies = document.cookie;
-		const cookieMap = {};
-		cookies.split(";").forEach((cookie) => {
-			if (cookie.length <= 0) return;
-			let [key, value] = cookie.replace(/=/, "CAP_COOKIE").split("CAP_COOKIE");
-			key = decode(key).trim();
-			value = decode(value).trim();
-			cookieMap[key] = value;
-		});
-		return cookieMap;
-	}
-	async setCookie(options) {
-		try {
-			const encodedKey = encode(options.key);
-			const encodedValue = encode(options.value);
-			const expires = options.expires ? `; expires=${options.expires.replace("expires=", "")}` : "";
-			const path = (options.path || "/").replace("path=", "");
-			const domain = options.url != null && options.url.length > 0 ? `domain=${options.url}` : "";
-			document.cookie = `${encodedKey}=${encodedValue || ""}${expires}; path=${path}; ${domain};`;
-		} catch (error) {
-			return Promise.reject(error);
-		}
-	}
-	async deleteCookie(options) {
-		try {
-			document.cookie = `${options.key}=; Max-Age=0`;
-		} catch (error) {
-			return Promise.reject(error);
-		}
-	}
-	async clearCookies() {
-		try {
-			const cookies = document.cookie.split(";") || [];
-			for (const cookie of cookies) document.cookie = cookie.replace(/^ +/, "").replace(/=.*/, `=;expires=${(/* @__PURE__ */ new Date()).toUTCString()};path=/`);
-		} catch (error) {
-			return Promise.reject(error);
-		}
-	}
-	async clearAllCookies() {
-		try {
-			await this.clearCookies();
-		} catch (error) {
-			return Promise.reject(error);
-		}
-	}
-};
-registerPlugin("CapacitorCookies", { web: () => new CapacitorCookiesPluginWeb() });
-/**
-* Read in a Blob value and return it as a base64 string
-* @param blob The blob value to convert to a base64 string
-*/
-var readBlobAsBase64 = async (blob) => new Promise((resolve, reject) => {
-	const reader = new FileReader();
-	reader.onload = () => {
-		const base64String = reader.result;
-		resolve(base64String.indexOf(",") >= 0 ? base64String.split(",")[1] : base64String);
-	};
-	reader.onerror = (error) => reject(error);
-	reader.readAsDataURL(blob);
-});
-/**
-* Normalize an HttpHeaders map by lowercasing all of the values
-* @param headers The HttpHeaders object to normalize
-*/
-var normalizeHttpHeaders = (headers = {}) => {
-	const originalKeys = Object.keys(headers);
-	return Object.keys(headers).map((k) => k.toLocaleLowerCase()).reduce((acc, key, index) => {
-		acc[key] = headers[originalKeys[index]];
-		return acc;
-	}, {});
-};
-/**
-* Builds a string of url parameters that
-* @param params A map of url parameters
-* @param shouldEncode true if you should encodeURIComponent() the values (true by default)
-*/
-var buildUrlParams = (params, shouldEncode = true) => {
-	if (!params) return null;
-	return Object.entries(params).reduce((accumulator, entry) => {
-		const [key, value] = entry;
-		let encodedValue;
-		let item;
-		if (Array.isArray(value)) {
-			item = "";
-			value.forEach((str) => {
-				encodedValue = shouldEncode ? encodeURIComponent(str) : str;
-				item += `${key}=${encodedValue}&`;
-			});
-			item.slice(0, -1);
-		} else {
-			encodedValue = shouldEncode ? encodeURIComponent(value) : value;
-			item = `${key}=${encodedValue}`;
-		}
-		return `${accumulator}&${item}`;
-	}, "").substr(1);
-};
-/**
-* Build the RequestInit object based on the options passed into the initial request
-* @param options The Http plugin options
-* @param extra Any extra RequestInit values
-*/
-var buildRequestInit = (options, extra = {}) => {
-	const output = Object.assign({
-		method: options.method || "GET",
-		headers: options.headers
-	}, extra);
-	const type = normalizeHttpHeaders(options.headers)["content-type"] || "";
-	if (typeof options.data === "string") output.body = options.data;
-	else if (type.includes("application/x-www-form-urlencoded")) {
-		const params = new URLSearchParams();
-		for (const [key, value] of Object.entries(options.data || {})) params.set(key, value);
-		output.body = params.toString();
-	} else if (type.includes("multipart/form-data") || options.data instanceof FormData) {
-		const form = new FormData();
-		if (options.data instanceof FormData) options.data.forEach((value, key) => {
-			form.append(key, value);
-		});
-		else for (const key of Object.keys(options.data)) form.append(key, options.data[key]);
-		output.body = form;
-		const headers = new Headers(output.headers);
-		headers.delete("content-type");
-		output.headers = headers;
-	} else if (type.includes("application/json") || typeof options.data === "object") output.body = JSON.stringify(options.data);
-	return output;
-};
-var CapacitorHttpPluginWeb = class extends WebPlugin {
-	/**
-	* Perform an Http request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async request(options) {
-		const requestInit = buildRequestInit(options, options.webFetchExtra);
-		const urlParams = buildUrlParams(options.params, options.shouldEncodeUrlParams);
-		const url = urlParams ? `${options.url}?${urlParams}` : options.url;
-		const response = await fetch(url, requestInit);
-		const contentType = response.headers.get("content-type") || "";
-		let { responseType = "text" } = response.ok ? options : {};
-		if (contentType.includes("application/json")) responseType = "json";
-		let data;
-		let blob;
-		switch (responseType) {
-			case "arraybuffer":
-			case "blob":
-				blob = await response.blob();
-				data = await readBlobAsBase64(blob);
-				break;
-			case "json":
-				data = await response.json();
-				break;
-			default: data = await response.text();
-		}
-		const headers = {};
-		response.headers.forEach((value, key) => {
-			headers[key] = value;
-		});
-		return {
-			data,
-			headers,
-			status: response.status,
-			url: response.url
-		};
-	}
-	/**
-	* Perform an Http GET request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async get(options) {
-		return this.request(Object.assign(Object.assign({}, options), { method: "GET" }));
-	}
-	/**
-	* Perform an Http POST request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async post(options) {
-		return this.request(Object.assign(Object.assign({}, options), { method: "POST" }));
-	}
-	/**
-	* Perform an Http PUT request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async put(options) {
-		return this.request(Object.assign(Object.assign({}, options), { method: "PUT" }));
-	}
-	/**
-	* Perform an Http PATCH request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async patch(options) {
-		return this.request(Object.assign(Object.assign({}, options), { method: "PATCH" }));
-	}
-	/**
-	* Perform an Http DELETE request given a set of options
-	* @param options Options to build the HTTP request
-	*/
-	async delete(options) {
-		return this.request(Object.assign(Object.assign({}, options), { method: "DELETE" }));
-	}
-};
-registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DRVgXpw-.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-BA7dS_d8.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BmASnm80.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-CYjVitXr.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-Br2CTRnE.js").then((m) => new m.SplashScreenWeb()), []) });
-// node_modules/@capacitor/status-bar/dist/esm/definitions.js
-var Style;
-(function(Style) {
-	/**
-	* Light text for dark backgrounds.
-	*
-	* @since 1.0.0
-	*/
-	Style["Dark"] = "DARK";
-	/**
-	* Dark text for light backgrounds.
-	*
-	* @since 1.0.0
-	*/
-	Style["Light"] = "LIGHT";
-	/**
-	* The style is based on the device appearance.
-	* If the device is using Dark mode, the statusbar text will be light.
-	* If the device is using Light mode, the statusbar text will be dark.
-	*
-	* @since 1.0.0
-	*/
-	Style["Default"] = "DEFAULT";
-})(Style || (Style = {}));
-var Animation;
-(function(Animation) {
-	/**
-	* No animation during show/hide.
-	*
-	* @since 1.0.0
-	*/
-	Animation["None"] = "NONE";
-	/**
-	* Slide animation during show/hide.
-	* It doesn't work on iOS 15+.
-	*
-	* @deprecated Use Animation.Fade or Animation.None instead.
-	*
-	* @since 1.0.0
-	*/
-	Animation["Slide"] = "SLIDE";
-	/**
-	* Fade animation during show/hide.
-	*
-	* @since 1.0.0
-	*/
-	Animation["Fade"] = "FADE";
-})(Animation || (Animation = {}));
-// node_modules/@capacitor/status-bar/dist/esm/index.js
-var StatusBar = registerPlugin("StatusBar");
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-DrnT6jJx.js").then((m) => new m.SplashScreenWeb()), []) });
 // src/utils/capacitorBridge.ts
 var DEFAULT_LIVE_ORIGIN = "https://ag-battle.vercel.app";
 async function safeParseJsonResponse(res) {
@@ -61136,9 +61910,8 @@ function initCapacitorNativeBridge(options) {
 	};
 	const setup = async () => {
 		try {
-			await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
-			await StatusBar.setBackgroundColor({ color: "#04060b" }).catch(() => {});
 			await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
+			await syncNativeStatusBar(resolveThemeMode(getStoredThemeMode()));
 			await SplashScreen.hide({ fadeOutDuration: 300 }).catch(() => {});
 			const launch = await App.getLaunchUrl().catch(() => null);
 			if (!disposed && launch?.url) dispatchIncomingUrl(launch.url);
@@ -61808,46 +62581,7 @@ async function watchJoinAdMobRewardedAd(pubSet, uid, purpose) {
 	});
 	return activeRewardedWatchPromise;
 }
-// node_modules/react/cjs/react-jsx-runtime.production.js
-/**
-* @license React
-* react-jsx-runtime.production.js
-*
-* Copyright (c) Meta Platforms, Inc. and affiliates.
-*
-* This source code is licensed under the MIT license found in the
-* LICENSE file in the root directory of this source tree.
-*/
-var require_react_jsx_runtime_production = /* @__PURE__ */ __commonJSMin(((exports) => {
-	var REACT_ELEMENT_TYPE = Symbol.for("react.transitional.element");
-	var REACT_FRAGMENT_TYPE = Symbol.for("react.fragment");
-	function jsxProd(type, config, maybeKey) {
-		var key = null;
-		void 0 !== maybeKey && (key = "" + maybeKey);
-		void 0 !== config.key && (key = "" + config.key);
-		if ("key" in config) {
-			maybeKey = {};
-			for (var propName in config) "key" !== propName && (maybeKey[propName] = config[propName]);
-		} else maybeKey = config;
-		config = maybeKey.ref;
-		return {
-			$$typeof: REACT_ELEMENT_TYPE,
-			type,
-			key,
-			ref: void 0 !== config ? config : null,
-			props: maybeKey
-		};
-	}
-	exports.Fragment = REACT_FRAGMENT_TYPE;
-	exports.jsx = jsxProd;
-	exports.jsxs = jsxProd;
-}));
-// node_modules/react/jsx-runtime.js
-var require_jsx_runtime = /* @__PURE__ */ __commonJSMin(((exports, module) => {
-	module.exports = require_react_jsx_runtime_production();
-}));
 // src/components/AdminAdMobPanel.tsx
-var import_jsx_runtime = require_jsx_runtime();
 function AdminAdMobPanel({ setDraft, setSetDraft, onSaveAll, showToast }) {
 	const [report, setReport] = (0, import_react.useState)(null);
 	const [loadingReport, setLoadingReport] = (0, import_react.useState)(false);
@@ -64620,6 +65354,167 @@ async function initFcmForegroundIfConfigured(firebaseApp, onForegroundMessage) {
 		return () => {};
 	}
 }
+// src/utils/profileCosmetics.ts
+var PROFILE_FRAMES = [
+	{
+		id: "classic",
+		label: "Classic",
+		ringClass: "ring-2 ring-slate-400/70",
+		previewBgClass: "bg-slate-200 dark:bg-slate-800",
+		minLevel: 1
+	},
+	{
+		id: "electric_cyan",
+		label: "Electric Cyan",
+		ringClass: "ring-[3px] ring-[#38bdf8] shadow-[0_0_16px_rgba(56,189,248,0.45)]",
+		previewBgClass: "bg-sky-500/20",
+		minLevel: 1
+	},
+	{
+		id: "gold_champion",
+		label: "Gold Champion",
+		ringClass: "ring-[3px] ring-[#facc15] shadow-[0_0_18px_rgba(250,204,21,0.45)]",
+		previewBgClass: "bg-amber-500/20",
+		minLevel: 1
+	},
+	{
+		id: "ember_strike",
+		label: "Ember Strike",
+		ringClass: "ring-[3px] ring-orange-500 shadow-[0_0_16px_rgba(249,115,22,0.45)]",
+		previewBgClass: "bg-orange-500/20",
+		minLevel: 1
+	},
+	{
+		id: "royal_violet",
+		label: "Royal Violet",
+		ringClass: "ring-[3px] ring-violet-400 shadow-[0_0_16px_rgba(167,139,250,0.45)]",
+		previewBgClass: "bg-violet-500/20",
+		minLevel: 1
+	},
+	{
+		id: "emerald_pro",
+		label: "Emerald Pro",
+		ringClass: "ring-[3px] ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.45)]",
+		previewBgClass: "bg-emerald-500/20",
+		minLevel: 1
+	}
+];
+var PROFILE_TITLES = [
+	{
+		id: "competitor",
+		label: "Competitor"
+	},
+	{
+		id: "sharpshooter",
+		label: "Sharpshooter"
+	},
+	{
+		id: "squad_leader",
+		label: "Squad Leader"
+	},
+	{
+		id: "clutch_specialist",
+		label: "Clutch Specialist"
+	},
+	{
+		id: "rising_star",
+		label: "Rising Star"
+	},
+	{
+		id: "veteran",
+		label: "Arena Veteran"
+	}
+];
+var ALLOWED_FRAME_IDS = PROFILE_FRAMES.map((f) => f.id);
+var ALLOWED_TITLE_IDS = PROFILE_TITLES.map((t) => t.id);
+function getProfileFrame(frameId) {
+	return PROFILE_FRAMES.find((f) => f.id === frameId) ?? PROFILE_FRAMES[0];
+}
+function getProfileTitle(titleId) {
+	return PROFILE_TITLES.find((t) => t.id === titleId) ?? PROFILE_TITLES[0];
+}
+/**
+* Computes player level strictly from verified cumulative gameplay statistics.
+*/
+function computePlayerLevel(profile) {
+	const matches = Math.max(0, Number(profile.matchesPlayed) || 0);
+	const kills = Math.max(0, Number(profile.totalKills) || 0);
+	const wins = Math.max(0, Number(profile.tournamentsWon) || 0);
+	const rewards = Math.max(0, Number(profile.rewardsEarned) || 0);
+	const xp = matches * 40 + kills * 12 + wins * 150 + Math.floor(rewards / 20);
+	const xpPerLevel = 250;
+	const level = Math.max(1, Math.floor(xp / xpPerLevel) + 1);
+	const levelFloor = (level - 1) * xpPerLevel;
+	const progressPct = Math.min(100, Math.round((xp - levelFloor) / xpPerLevel * 100));
+	return {
+		level,
+		xp,
+		nextLevelXp: level * xpPerLevel,
+		progressPct
+	};
+}
+/**
+* Computes verifiable achievement badges strictly from real player records.
+*/
+function computeAchievementBadges(profile) {
+	const matches = Math.max(0, Number(profile.matchesPlayed) || 0);
+	const kills = Math.max(0, Number(profile.totalKills) || 0);
+	const wins = Math.max(0, Number(profile.tournamentsWon) || 0);
+	const streak = Math.max(0, Number(profile.dailyStreak) || 0);
+	const rewards = Math.max(0, Number(profile.rewardsEarned) || 0);
+	return [
+		{
+			id: "verified_player",
+			label: "Verified Player",
+			description: "Confirmed by AG BATTLE",
+			earned: Boolean(profile.verified),
+			toneClass: "border-sky-400/50 bg-sky-500/15 text-sky-600 dark:text-sky-300"
+		},
+		{
+			id: "first_drop",
+			label: "First Match",
+			description: "Play 1 tournament match",
+			earned: matches >= 1,
+			toneClass: "border-emerald-400/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+		},
+		{
+			id: "sharpshooter",
+			label: "10+ Kills",
+			description: "Record 10 verified kills",
+			earned: kills >= 10,
+			toneClass: "border-orange-400/50 bg-orange-500/15 text-orange-700 dark:text-orange-300"
+		},
+		{
+			id: "champion",
+			label: "Winner",
+			description: "Win an official tournament",
+			earned: wins >= 1,
+			toneClass: "border-amber-400/50 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+		},
+		{
+			id: "streak_master",
+			label: "7-Day Streak",
+			description: "Reach a 7-day check-in streak",
+			earned: streak >= 7,
+			toneClass: "border-violet-400/50 bg-violet-500/15 text-violet-700 dark:text-violet-300"
+		},
+		{
+			id: "earner",
+			label: "500+ AG Earned",
+			description: "Earn 500 total reward coins",
+			earned: rewards >= 500,
+			toneClass: "border-cyan-400/50 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300"
+		}
+	];
+}
+function isValidCustomPhotoUrl(url) {
+	const clean = url.trim();
+	if (!clean) return true;
+	if (clean.length > 3e5) return false;
+	if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(clean)) return true;
+	if (/^https:\/\/[^\s<>"']+$/i.test(clean)) return true;
+	return false;
+}
 // src/utils/apkVersionUtils.ts
 function parseVersionParts(raw) {
 	const clean = (raw || "").trim().replace(/^v/i, "").split(/[-+]/)[0] || "";
@@ -66305,6 +67200,15 @@ async function updateFullUserProfile(uid, payload) {
 		ffuid: payload.ffuid.trim().slice(0, 20),
 		updatedAt: serverTimestamp()
 	};
+	if (typeof payload.bio === "string") profilePatch.bio = payload.bio.trim().slice(0, 160);
+	if (typeof payload.selectedFrame === "string" && ALLOWED_FRAME_IDS.includes(payload.selectedFrame)) profilePatch.selectedFrame = payload.selectedFrame;
+	if (typeof payload.selectedTitle === "string" && ALLOWED_TITLE_IDS.includes(payload.selectedTitle)) profilePatch.selectedTitle = payload.selectedTitle;
+	if (payload.photoUrl === null) profilePatch.photoUrl = "";
+	else if (typeof payload.photoUrl === "string" && payload.photoUrl.trim()) {
+		const cleanPhoto = payload.photoUrl.trim();
+		if (!isValidCustomPhotoUrl(cleanPhoto)) throw new Error("Invalid avatar image. Please upload a JPG, PNG, or WEBP under 300KB.");
+		profilePatch.photoUrl = cleanPhoto;
+	}
 	try {
 		await runWithUserRepair(uid, () => updateDoc(doc(db, "users", uid), profilePatch));
 		await updateDoc(doc(db, "leaderboard", uid), {
@@ -104994,9 +105898,11 @@ function formatRelativeSeconds(fromMs, nowMs) {
 	return `${Math.floor(mins / 60)}h ago`;
 }
 function AdminDashboard({ pubSet, nonAdminPlayers, tournaments, payments, pendingPayments, withdrawals = [], coinTransactions = [], loginLogs = [], userSessions = [], screenRecordings = [], pendingSupportCount = 0, totalRevenue, coinsInCirc, totalSlotsBooked, canLiveMetrics = true, canAccessTab, onPaymentAction, onNavigateTab }) {
+	const { resolvedTheme } = useAppPreferences();
 	const todayKey = getTodayKey();
 	const todayIsoPrefix = (0, import_react.useMemo)(() => toDayKey(/* @__PURE__ */ new Date()), []);
 	const [activityFilter, setActivityFilter] = (0, import_react.useState)("all");
+	const [analyticsRange, setAnalyticsRange] = (0, import_react.useState)("30d");
 	const [previewProof, setPreviewProof] = (0, import_react.useState)(null);
 	const allowTab = (tab) => canAccessTab ? canAccessTab(tab) : true;
 	const navigateIfAllowed = (tab) => {
@@ -105452,9 +106358,323 @@ function AdminDashboard({ pubSet, nonAdminPlayers, tournaments, payments, pendin
 		canAccessTab
 	]);
 	const occupancyPct = totalSlotCapacity > 0 ? Math.round(totalSlotsBooked / totalSlotCapacity * 100) : 0;
+	const analyticsOverview = (0, import_react.useMemo)(() => {
+		const days = analyticsRange === "7d" ? 7 : analyticsRange === "14d" ? 14 : analyticsRange === "30d" ? 30 : 0;
+		const cutoffMs = days > 0 ? nowMs - days * 864e5 : 0;
+		const dayMs = 864e5;
+		let dau = 0;
+		let wau = 0;
+		let mau = 0;
+		let newUsersInRange = 0;
+		let bannedUsers = 0;
+		const versionCounts = {};
+		nonAdminPlayers.forEach((u) => {
+			const lastMs = u.lastActiveAtMs || u.lastSeenMs || u.lastLoginAtMs || 0;
+			if (lastMs > 0) {
+				if (nowMs - lastMs <= dayMs) dau += 1;
+				if (nowMs - lastMs <= 7 * dayMs) wau += 1;
+				if (nowMs - lastMs <= 30 * dayMs) mau += 1;
+			}
+			const createdMs = u.createdAt?.toMillis?.() || 0;
+			if (!cutoffMs || createdMs >= cutoffMs) newUsersInRange += 1;
+			if (u.banned) bannedUsers += 1;
+			const ver = (u.appVersion || "Unknown").trim() || "Unknown";
+			versionCounts[ver] = (versionCounts[ver] || 0) + 1;
+		});
+		const appVersions = Object.entries(versionCounts).map(([version, count]) => ({
+			version: version.slice(0, 14),
+			count
+		})).sort((a, b) => b.count - a.count).slice(0, 6);
+		const tStats = {
+			total: tournaments.length,
+			ongoing: tournaments.filter((t) => t.status === "ongoing").length,
+			upcoming: tournaments.filter((t) => t.status === "open" || t.status === "upcoming").length,
+			completed: tournaments.filter((t) => t.status === "done").length,
+			cancelled: tournaments.filter((t) => t.status === "cancelled").length
+		};
+		const rangeTxs = coinTransactions.filter((tx) => {
+			if (!cutoffMs) return true;
+			return (tx.createdAt?.toMillis?.() || 0) >= cutoffMs;
+		});
+		const adminAdjustTxs = rangeTxs.filter((tx) => [
+			"add",
+			"bonus",
+			"compensation",
+			"set",
+			"deduct",
+			"fraud_remove"
+		].includes(tx.type));
+		const adminNetCoins = adminAdjustTxs.reduce((acc, tx) => acc + (tx.delta || 0), 0);
+		const txSpent = rangeTxs.reduce((acc, tx) => acc + (tx.delta < 0 ? Math.abs(tx.delta) : 0), 0);
+		const pendingDepositCoins = pendingPayments.reduce((acc, p) => acc + Math.round((p.amount || 0) * (pubSet.coinRate || 1)), 0);
+		const rangeLogins = loginLogs.filter((l) => {
+			if (!cutoffMs) return true;
+			return (l.createdAt?.toMillis?.() || 0) >= cutoffMs;
+		});
+		const loginSuccess = rangeLogins.filter((l) => l.status !== "failed" && !l.suspicious).length;
+		const loginFailed = rangeLogins.filter((l) => l.status === "failed" || l.suspicious).length;
+		return {
+			dau,
+			wau,
+			mau,
+			newUsersInRange,
+			bannedUsers,
+			appVersions,
+			tStats,
+			adminAdjustCount: adminAdjustTxs.length,
+			adminNetCoins,
+			txSpent,
+			pendingDepositCoins,
+			loginSuccess,
+			loginFailed
+		};
+	}, [
+		analyticsRange,
+		nowMs,
+		nonAdminPlayers,
+		tournaments,
+		coinTransactions,
+		pendingPayments,
+		loginLogs,
+		pubSet.coinRate
+	]);
+	const chartGridStroke = resolvedTheme === "light" ? "#e2e8f0" : "#1b2e59";
+	const chartTickFill = resolvedTheme === "light" ? "#475569" : "#94a3b8";
+	const chartTooltipStyle = resolvedTheme === "light" ? {
+		backgroundColor: "#ffffff",
+		border: "1px solid #cbd5e1",
+		color: "#0f172a",
+		borderRadius: 12,
+		fontSize: 12
+	} : {
+		backgroundColor: "#0b1530",
+		border: "1px solid #243d75",
+		color: "#f8fafc",
+		borderRadius: 12,
+		fontSize: 12
+	};
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
 		className: "space-y-5",
 		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+				"aria-label": "Platform analytics overview",
+				className: "rounded-2xl border border-slate-200 dark:border-[#1d315c] bg-white dark:bg-[#0b142b] p-4 sm:p-5 space-y-4 shadow-sm",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-wrap items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h2", {
+							className: "text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TrendingUp, { className: "w-4 h-4 text-[#2563eb] dark:text-[#38bdf8]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Analytics Overview" })]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-[11px] text-slate-500 dark:text-[#8ea6cf]",
+							children: "Real-time metrics calculated from live Firestore records"
+						})] }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#070f24] border border-slate-200 dark:border-[#1d315c]",
+							children: [
+								{
+									id: "7d",
+									label: "7D"
+								},
+								{
+									id: "14d",
+									label: "14D"
+								},
+								{
+									id: "30d",
+									label: "30D"
+								},
+								{
+									id: "all",
+									label: "All"
+								}
+							].map((opt) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => setAnalyticsRange(opt.id),
+								className: `px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${analyticsRange === opt.id ? "bg-[#2563eb] text-white" : "text-slate-600 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white"}`,
+								children: opt.label
+							}, opt.id))
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "grid grid-cols-2 lg:grid-cols-4 gap-3",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10.5px] font-extrabold uppercase tracking-wider text-sky-600 dark:text-sky-400",
+										children: "Users"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xl font-black text-slate-900 dark:text-white tabular-nums",
+										children: nonAdminPlayers.length
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums",
+										children: [
+											"DAU ",
+											analyticsOverview.dau,
+											" · WAU ",
+											analyticsOverview.wau,
+											" · MAU ",
+											analyticsOverview.mau
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[10.5px] text-slate-500 dark:text-[#7f96bf]",
+										children: [
+											"+",
+											analyticsOverview.newUsersInRange,
+											" new · ",
+											analyticsOverview.bannedUsers,
+											" banned"
+										]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10.5px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400",
+										children: "Tournaments"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xl font-black text-slate-900 dark:text-white tabular-nums",
+										children: analyticsOverview.tStats.total
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums",
+										children: [
+											"Live ",
+											analyticsOverview.tStats.ongoing,
+											" · Open ",
+											analyticsOverview.tStats.upcoming,
+											" · Done ",
+											analyticsOverview.tStats.completed
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[10.5px] text-slate-500 dark:text-[#7f96bf]",
+										children: [
+											totalSlotsBooked,
+											" players joined · ",
+											analyticsOverview.tStats.cancelled,
+											" cancelled"
+										]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10.5px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400",
+										children: "AG Wallet Flow"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xl font-black text-slate-900 dark:text-white tabular-nums",
+										children: coinsInCirc.toLocaleString()
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[11px] text-slate-600 dark:text-[#9cb2d8] tabular-nums",
+										children: [
+											"Spent ",
+											analyticsOverview.txSpent.toLocaleString(),
+											" · Pending ",
+											analyticsOverview.pendingDepositCoins.toLocaleString()
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[10.5px] text-slate-500 dark:text-[#7f96bf]",
+										children: [
+											"Admin adj: ",
+											analyticsOverview.adminAdjustCount,
+											" (",
+											analyticsOverview.adminNetCoins >= 0 ? "+" : "",
+											analyticsOverview.adminNetCoins,
+											")"
+										]
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3 space-y-1.5",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[10.5px] font-extrabold uppercase tracking-wider text-indigo-600 dark:text-indigo-400",
+										children: "App Logins"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xl font-black text-slate-900 dark:text-white tabular-nums",
+										children: analyticsOverview.loginSuccess
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold tabular-nums",
+										children: [
+											"Successful logins (",
+											analyticsRange.toUpperCase(),
+											")"
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+										className: "text-[10.5px] text-rose-600 dark:text-rose-400 tabular-nums",
+										children: [analyticsOverview.loginFailed, " failed / flagged"]
+									})
+								]
+							})
+						]
+					}),
+					analyticsOverview.appVersions.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-slate-200 dark:border-[#1c2f59] bg-slate-50 dark:bg-[#081024] p-3.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+							className: "text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-[#9cb2d8] mb-2",
+							children: "App Version Distribution"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "h-44 w-full",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ResponsiveContainer, {
+								width: "100%",
+								height: "100%",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(BarChart, {
+									data: analyticsOverview.appVersions,
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CartesianGrid, {
+											strokeDasharray: "3 3",
+											stroke: chartGridStroke
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(XAxis, {
+											dataKey: "version",
+											tick: {
+												fill: chartTickFill,
+												fontSize: 11
+											}
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(YAxis, {
+											allowDecimals: false,
+											tick: {
+												fill: chartTickFill,
+												fontSize: 11
+											}
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Tooltip, { contentStyle: chartTooltipStyle }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bar, {
+											dataKey: "count",
+											name: "Users",
+											fill: "#2563eb",
+											radius: [
+												6,
+												6,
+												0,
+												0
+											]
+										})
+									]
+								})
+							})
+						})]
+					}) : null
+				]
+			}),
 			canLiveMetrics ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
 				"aria-label": "Real-time metrics and system health",
 				className: "rounded-2xl border border-[#1d315c] bg-[#0b142b] p-4 sm:p-5 space-y-4 shadow-sm",
@@ -117129,15 +118349,98 @@ function GoogleSignInButton({ label = "Sign in with Google", loading = false, di
 	});
 }
 // src/components/ToastBar.tsx
-function ToastBar({ message }) {
+/**
+* Unwraps JSON error payloads like {"error":"..."} into clean display text.
+*/
+function normalizeToastMessage(raw) {
+	if (typeof raw !== "string") return "";
+	const trimmed = raw.trim();
+	if (!trimmed) return "";
+	if (trimmed.startsWith("{")) try {
+		const parsed = JSON.parse(trimmed);
+		if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim();
+		if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim();
+	} catch {}
+	return trimmed;
+}
+/**
+* Infers a semantic notification tone when callers pass only a message string.
+*/
+function inferToastTone(message) {
+	const text = normalizeToastMessage(message).toLowerCase();
+	if (!text) return "info";
+	if (/\b(could not sync|verify permissions)\b/.test(text)) return "warning";
+	if (/\b(failed|failure|error|invalid|not found|denied|unauthorized|forbidden|permission|unavailable|could not|unable to|exception|crash|missing)\b/.test(text)) return "error";
+	if (/\b(warning|warn|required|check |enter |fill |select |cannot |limit|expired|flagged|rejected|cancelled|canceled|refunded|reversed|already|not enough|closed|full|minimum)\b/.test(text)) return "warning";
+	if (/\b(saved|created|updated|published|approved|sent|dispatched|deleted|downloaded|exported|copied|restored|cleared|verified|delivered|completed|success|welcome|added|credited|marked|revoked)\b/.test(text)) return "success";
+	return "info";
+}
+function getToastDurationMs(tone, customDurationMs) {
+	if (typeof customDurationMs === "number" && Number.isFinite(customDurationMs) && customDurationMs >= 800) return Math.round(customDurationMs);
+	switch (tone) {
+		case "error": return 4600;
+		case "warning": return 3800;
+		case "success": return 2800;
+		default: return 3e3;
+	}
+}
+var TONE_CONFIG = {
+	success: {
+		containerClass: "border-[var(--ok)]/65 bg-[#091c16]/95 text-[#ecfdf5] shadow-[0_12px_32px_rgba(0,0,0,0.48)]",
+		iconClass: "text-[var(--ok)]",
+		Icon: CircleCheck
+	},
+	error: {
+		containerClass: "border-[var(--bad)]/70 bg-[#230c10]/95 text-[#fef2f2] shadow-[0_12px_32px_rgba(0,0,0,0.52)]",
+		iconClass: "text-[var(--bad)]",
+		Icon: CircleAlert
+	},
+	warning: {
+		containerClass: "border-[var(--warn)]/68 bg-[#241807]/95 text-[#fffbeb] shadow-[0_12px_32px_rgba(0,0,0,0.48)]",
+		iconClass: "text-[var(--warn)]",
+		Icon: TriangleAlert
+	},
+	info: {
+		containerClass: "border-[var(--blue)]/68 bg-[#0b1b3a]/95 text-[#eff6ff] shadow-[0_12px_32px_rgba(0,0,0,0.48)]",
+		iconClass: "text-[var(--blue)]",
+		Icon: Info
+	}
+};
+function ToastBar({ message, tone, toastKey, onDismiss }) {
 	if (!message) return null;
-	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+	const cleanMessage = normalizeToastMessage(message);
+	if (!cleanMessage) return null;
+	const resolvedTone = tone ?? inferToastTone(cleanMessage);
+	const { containerClass, iconClass, Icon } = TONE_CONFIG[resolvedTone];
+	const isAssertive = resolvedTone === "error";
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 		id: "toast",
-		role: "status",
-		"aria-live": "polite",
-		className: "fixed left-1/2 -translate-x-1/2 z-50 max-w-[90%] rounded-lg bg-[#2f7bff] px-4 py-2.5 text-[13px] font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.45)] top-[calc(env(safe-area-inset-top,0px)+16px)]",
-		children: message
-	});
+		"data-tone": resolvedTone,
+		role: isAssertive ? "alert" : "status",
+		"aria-live": isAssertive ? "assertive" : "polite",
+		"aria-atomic": "true",
+		className: `ag-toast-enter fixed left-1/2 z-[120] flex w-max max-w-[min(92vw,460px)] -translate-x-1/2 items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] font-semibold leading-snug backdrop-blur-md top-[calc(env(safe-area-inset-top,0px)+16px)] ${containerClass}`,
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
+				className: `h-4 w-4 shrink-0 ${iconClass}`,
+				"aria-hidden": "true"
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+				className: "min-w-0 break-words",
+				children: cleanMessage
+			}),
+			onDismiss ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+				type: "button",
+				onClick: onDismiss,
+				"aria-label": "Dismiss notification",
+				className: "ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-current/70 transition-colors hover:bg-white/10 hover:text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, {
+					className: "h-3.5 w-3.5",
+					"aria-hidden": "true"
+				})
+			}) : null
+		]
+	}, toastKey ?? `${resolvedTone}:${cleanMessage}`);
 }
 // src/apps/AdminApp.tsx
 function AdminApp({ onOpenPlayer } = {}) {
@@ -117174,7 +118477,8 @@ function AdminApp({ onOpenPlayer } = {}) {
 	const [adminEmailInput, setAdminEmailInput] = (0, import_react.useState)("");
 	const [adminPassInput, setAdminPassInput] = (0, import_react.useState)("");
 	const [adminAuthError, setAdminAuthError] = (0, import_react.useState)(null);
-	const [toastMsg, setToastMsg] = (0, import_react.useState)(null);
+	const [toastState, setToastState] = (0, import_react.useState)(null);
+	const toastSeqRef = (0, import_react.useRef)(0);
 	const [previewPayment, setPreviewPayment] = (0, import_react.useState)(null);
 	const [inspectedUserState, setInspectedUserState] = (0, import_react.useState)(null);
 	const [reauthPending, setReauthPending] = (0, import_react.useState)(null);
@@ -117211,19 +118515,29 @@ function AdminApp({ onOpenPlayer } = {}) {
 	const [redeemCodeDrafts, setRedeemCodeDrafts] = (0, import_react.useState)({});
 	const [setDraft, setSetDraft] = (0, import_react.useState)(DEFAULT_PUBLIC_SETTINGS);
 	const [upiDraft, setUpiDraft] = (0, import_react.useState)(DEFAULT_PAYMENT_SETTINGS.upi);
-	const showToast = (0, import_react.useCallback)((msg) => {
-		let cleanMsg = msg;
-		if (typeof msg === "string" && msg.trim().startsWith("{")) try {
-			const parsed = JSON.parse(msg);
-			if (parsed.error) cleanMsg = parsed.error;
-		} catch {}
-		setToastMsg(cleanMsg);
+	const dismissToast = (0, import_react.useCallback)(() => {
+		setToastState(null);
+	}, []);
+	const showToast = (0, import_react.useCallback)((msg, tone, durationMs) => {
+		const cleanMsg = normalizeToastMessage(msg);
+		if (!cleanMsg) return;
+		const resolvedTone = tone ?? inferToastTone(cleanMsg);
+		const resolvedDuration = getToastDurationMs(resolvedTone, durationMs);
+		toastSeqRef.current += 1;
+		setToastState({
+			id: toastSeqRef.current,
+			message: cleanMsg,
+			tone: resolvedTone,
+			durationMs: resolvedDuration
+		});
 	}, []);
 	(0, import_react.useEffect)(() => {
-		if (!toastMsg) return void 0;
-		const t = setTimeout(() => setToastMsg(null), 2800);
-		return () => clearTimeout(t);
-	}, [toastMsg]);
+		if (!toastState) return void 0;
+		const timer = window.setTimeout(() => {
+			setToastState((current) => current?.id === toastState.id ? null : current);
+		}, toastState.durationMs);
+		return () => window.clearTimeout(timer);
+	}, [toastState]);
 	(0, import_react.useEffect)(() => {
 		document.title = `${pubSet.appName || "AG BATTLE"} Admin`;
 	}, [pubSet.appName]);
@@ -118347,14 +119661,19 @@ function AdminApp({ onOpenPlayer } = {}) {
 					}) : null
 				]
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ToastBar, { message: toastMsg })
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ToastBar, {
+				message: toastState?.message ?? null,
+				tone: toastState?.tone,
+				toastKey: toastState?.id,
+				onDismiss: dismissToast
+			})
 		]
 	});
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "min-h-screen bg-[#050914] text-[#e9eefb] relative z-10",
+		className: "min-h-screen bg-[#f4f7fb] dark:bg-[#050914] text-slate-900 dark:text-[#e9eefb] relative z-10 transition-colors",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
-				className: "sticky top-0 z-30 h-16 bg-[#080e20]/95 backdrop-blur-md border-b border-[#18264a]",
+				className: "sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#080e20]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#18264a] transition-colors",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "max-w-[1440px] mx-auto h-full px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -118365,19 +119684,20 @@ function AdminApp({ onOpenPlayer } = {}) {
 								logoUrl: pubSet.logoUrl,
 								subtitle: "ADMIN CONSOLE"
 							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "hidden md:inline-block h-5 w-px bg-[#1f315e]" }),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "hidden md:inline-block h-5 w-px bg-slate-200 dark:bg-[#1f315e]" }),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "hidden md:inline-block text-xs font-extrabold uppercase tracking-widest text-[#38bdf8] whitespace-nowrap",
+								className: "hidden md:inline-block text-xs font-extrabold uppercase tracking-widest text-[#2563eb] dark:text-[#38bdf8] whitespace-nowrap",
 								children: activeNavTitle
 							})
 						]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex items-center gap-1.5 sm:gap-2 shrink-0",
 						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AdminThemeCycleButton, { onNotify: (msg) => showToast(msg, "info") }),
 							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: () => setIdleLocked(true),
-								className: "hidden sm:inline-flex h-9 px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-xs font-bold text-amber-300 items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors",
+								className: "hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-xs font-bold text-amber-700 dark:text-amber-300 items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors",
 								title: "Lock Admin Session",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, {
 									className: "w-3.5 h-3.5 shrink-0",
@@ -118387,7 +119707,7 @@ function AdminApp({ onOpenPlayer } = {}) {
 							onOpenPlayer ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								"aria-label": "Open App",
-								className: "h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-[#22345c] bg-[#0b1530] hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors",
+								className: "h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-slate-800 dark:text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors",
 								onClick: onOpenPlayer,
 								children: [
 									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, {
@@ -120242,8 +121562,47 @@ function AdminApp({ onOpenPlayer } = {}) {
 				onUnlock: () => setIdleLocked(false),
 				onLogout: handleLogout
 			}) : null,
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ToastBar, { message: toastMsg })
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ToastBar, {
+				message: toastState?.message ?? null,
+				tone: toastState?.tone,
+				toastKey: toastState?.id,
+				onDismiss: dismissToast
+			})
 		]
+	});
+}
+var ADMIN_THEME_ORDER = [
+	"light",
+	"dark",
+	"system",
+	"amoled"
+];
+function AdminThemeCycleButton({ onNotify }) {
+	const { themeMode, setThemeMode } = useAppPreferences();
+	const handleCycle = () => {
+		const next = ADMIN_THEME_ORDER[(ADMIN_THEME_ORDER.indexOf(themeMode) + 1) % ADMIN_THEME_ORDER.length];
+		setThemeMode(next);
+		onNotify?.({
+			light: "Theme: Light",
+			dark: "Theme: Dark",
+			system: "Theme: System Default",
+			amoled: "Theme: AMOLED Black"
+		}[next]);
+	};
+	const Icon = themeMode === "light" ? Sun : themeMode === "amoled" ? Contrast : themeMode === "system" ? MonitorSmartphone : Moon;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+		type: "button",
+		onClick: handleCycle,
+		title: `Theme: ${themeMode} (click to switch)`,
+		"aria-label": "Switch theme mode",
+		className: "h-8 sm:h-9 px-2.5 rounded-lg border border-slate-300 dark:border-[#22345c] bg-slate-100 dark:bg-[#0b1530] hover:bg-slate-200 dark:hover:bg-[#122046] text-[11px] sm:text-xs font-bold text-slate-800 dark:text-[#cfe0ff] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Icon, {
+			className: "w-3.5 h-3.5 shrink-0",
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+			className: "hidden md:inline capitalize",
+			children: themeMode
+		})]
 	});
 }
 // src/components/ErrorBoundary.tsx
@@ -120305,4 +121664,4 @@ var ErrorBoundary = class extends import_react.Component {
 		return this.props.children;
 	}
 };
-export { DEFAULT_CONTACT_TEXT as $, GoogleAuthProvider as $i, require_jsx_runtime as $n, Smartphone as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, Clock as Ai, hasInitializedNotificationBaseline as An, app as Ar, expireUserCoinsIfDue as At, isEmbeddedIframe as B, ArrowUpRight as Bi, markPushPromptDismissed as Bn, Wallet as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, Eye as Ci, fetchInboxNotificationsPage as Cn, resolveApiUrl as Cr, clearPendingAdMobReward as Ct, uploadManualScreenRecording as D, Copy as Di, getNotificationPermissionAsync as Dn, ADMIN_EMAIL as Dr, deleteMyPlayerAccount as Dt, recoverPendingScreenRecordings as E, Download as Ei, getNotificationPermission as En, WebPlugin as Er, createLoginEventId as Et, CameraPublisherClient as F, CheckCheck as Fi, loadStoredActivityAlerts as Fn, googleProvider as Fr, getTodayKey as Ft, requestCameraPermissionOnly as G, limit as Gi, saveStoredActivityAlerts as Gn, UserPlus as Gr, performSpinAndWin as Gt, openCameraLocalStream as H, createLucideIcon as Hi, requestPushPermission as Hn, VideoOff as Hr, parseQuickTopupPresets as Ht, isAndroidDevice as I, ChartColumn as Ii, markAllInboxNotificationsRead as In, handleFirestoreError as Ir, getYesterdayKey as It, startNativeAndroidScreenRecording as J, query as Ji, unsubscribeDevicePush as Jn, TriangleAlert as Jr, recordBlockedLoginAttempt as Jt, addNativeScreenStopListener as K, onSnapshot as Ki, scheduleBackgroundTestPush as Kn, Upload as Kr, readCachedProfileLocally as Kt, isCameraHardwareSupported as L, Camera as Li, markInboxNotificationRead as Ln, isOwnerEmail as Lr, isAdminEmail as Lt, checkForApkUpdate as M, CircleCheck as Mi, isNotificationRelevantToUser as Mn, db as Mr, fetchTournamentCredentials as Mt, mergeRemoteApkRelease as N, CircleAlert as Ni, isPushSupported as Nn, discordProvider as Nr, formatAuthError as Nt, upsertRecordingMetadata as O, Coins as Oi, hasDeliveredNotification as On, DEFAULT_LOGO_URL as Or, enqueuePendingAdMobReward as Ot, openFallbackBrowserDownload as P, Check as Pi, loadReadNotificationIds as Pn, facebookProvider as Pr, getEscalatingStreakSchedule as Pt, DEFAULT_ABOUT_TEXT as Q, FacebookAuthProvider as Qi, getDefaultModeImage as Qn, Sparkles as Qr, registerPlayerWithEmail as Qt, isDisplayCapturePolicyAllowed as R, Bell as Ri, markNotificationBaselineInitialized as Rn, Zap as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, FilePlay as Si, extractTicketIdFromPushInput as Sn, readPendingCapacitorAuth as Sr, clearCachedProfileLocally as St, createScreenRecordingId as T, ExternalLink as Ti, getDefaultPushDestinationUrl as Tn, App as Tr, confirmForcedPasswordResetViaEmail as Tt, openScreenShareStream as U, getDoc as Ui, resolvePushDestination as Un, Users as Ur, parseSpinSlices as Ut, isScreenShareSupported as V, ArrowLeft as Vi, openAppNotificationSettings as Vn, Video as Vr, parseHiddenModes as Vt, queryCameraPermissionState as W, getDocFromServer as Wi, saveReadNotificationIds as Wn, User as Wr, parseWithdrawTierOptions as Wt, uploadNativeAndroidRecordingChunked as X, collection as Xi, MODE_CARD_CONFIG as Xn, Ticket as Xr, recordLogoutEvent as Xt, stopNativeAndroidScreenRecording as Y, where as Yi, AG_PROMO_BANNER as Yn, Trash2 as Yr, recordLoginSuccess as Yt, TOURNAMENT_MODES as Z, doc as Zi, getDefaultMatchBannerImage as Zn, Star as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, Headphones as _i, formatApkSizeLabel as _n, watchVerifiedAdMobRewardedAd as _r, claimJoinMatchTask as _t, BrandHeader as a, signInWithRedirect as aa, RefreshCw as ai, updateCameraSessionState as an, isPrivacyOptionsAvailable as ar, DEFAULT_PUBLIC_SETTINGS as at, subscribeSupportPresence as b, Film as bi, deliverLocalOsNotification as bn, isCapacitorNative as br, claimWatchAdReward as bt, SUPPORT_WELCOME_HEADING as c, require_client as ca, Paperclip as ci, updateOnlinePresence as cn, preloadRewardedAd as cr, DEFAULT_TELEGRAM_URL as ct, getSupportCategoryLabel as d, __exportAll as da, Megaphone as di, formatRelativeTimeAgo as dn, retryPendingAdMobVerifications as dr, DEFAULT_WHATSAPP_CHANNEL_URL as dt, OAuthProvider as ea, Shield as ei, restoreExistingSession as en, AGAdMob as er, DEFAULT_FAQ_TEXT as et, getSupportPriorityMeta as f, __toCommonJS as fa, Mail as fi, modeToBannerId as fn, setSmartAutoAdAppActive as fr, applyReferralCode as ft, normalizeTicketStatus as g, History as gi, formatApkReleaseDateTime as gn, watchJoinAdMobRewardedAd as gr, claimDailyLoginReward as gt, markSupportNotificationRead as h, KeyRound as hi, formatApkReleaseDate as hn, tickSmartAutoAdTimer as hr, claimDailyCheckInReward as ht, GoogleSignInButton as i, signInWithPopup as ia, Search as ii, subscribePublishedApkReleases as in, formatFriendlyAdError as ir, DEFAULT_PRIVACY_POLICY as it, UpiMethodPhoto as j, CircleQuestionMark as ji, initFcmForegroundIfConfigured as jn, auth as jr, extractInstagramHandle as jt, AgCoinIcon as k, CloudUpload as ki, hasDismissedPushPrompt as kn, OperationType as kr, ensureUserProfile as kt, SUPPORT_WELCOME_SUBTEXT as l, require_react as la, Monitor as li, validatePromoCode as ln, recordSmartAdUserActivity as lr, DEFAULT_TERMS_CONDITIONS as lt, getTicketDisplayNumber as m, Lock as mi, OFFICIAL_APK_DOWNLOAD_PAGE_URL as mn, showInterstitialIfEligible as mr, changePlayerPassword as mt, AdminApp as n, onAuthStateChanged as na, ShieldAlert as ni, submitUtrPayment as nn, checkRewardedAdReady as nr, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as nt, SupportChatThread as o, signOut as oa, Plus as oi, updateFullUserProfile as on, notifyNaturalScreenTransition as or, DEFAULT_SUPPORT_EMAIL as ot, getSupportStatusMeta as p, __toESM as pa, LogOut as pi, readCompressedImage as pn, showAppOpenIfEligible as pr, cacheProfileLocally as pt, isNativeAndroidScreenCaptureAvailable as q, orderBy$1 as qi, syncRawPushSubscription as qn, Trophy as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, signInWithCredential as ra, Send as ri, submitWithdrawalRequest as rn, ensureAdMobReady as rr, DEFAULT_PAYMENT_SETTINGS as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __vitePreload as sa, Play as si, updateImportanceNotice as sn, openAdMobPrivacyOptions as sr, DEFAULT_TELEGRAM_HANDLE as st, ErrorBoundary as t, getRedirectResult as ta, ShieldCheck as ti, sendResetPassword as tn, RewardVerificationDeferredError as tr, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as tt, createSupportTicketWithChat as u, __esmMin as ua, MessageCircle as ui, formatFirestoreTime as un, resolveAdMobUnitId as ur, DEFAULT_TOURNAMENT_RULES as ut, subscribeSupportFaqs as v, Globe as vi, clearInboxHistory as vn, clearPendingCapacitorAuth as vr, claimPlayGameTask as vt, ScreenRecorderController as w, EyeOff as wi, fetchUserNotificationStates as wn, syncCapacitorFcmToken as wr, computeDailyStreakState as wt, uploadSupportAttachmentFile as x, FileText as xi, ensureDevicePushSubscribed as xn, openCapacitorAuthBridge as xr, claimWatchAdsBonusTask as xt, subscribeSupportNotifications as y, Gamepad2 as yi, deleteInboxNotification as yn, initCapacitorNativeBridge as yr, claimReferralBonus as yt, isDisplayCapturePolicyBlockedError as z, BadgeCheck as zi, markNotificationDelivered as zn, X as zr, loginPlayerWithEmail as zt };
+export { DEFAULT_CONTACT_TEXT as $, Camera as $i, scheduleBackgroundTestPush as $n, User as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, Info as Ai, fetchInboxNotificationsPage as An, syncCapacitorFcmToken as Ar, expireUserCoinsIfDue as At, isEmbeddedIframe as B, ExternalLink as Bi, isPushSupported as Bn, googleProvider as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, __vitePreload as Ca, MonitorSmartphone as Ci, getProfileTitle as Cn, watchVerifiedAdMobRewardedAd as Cr, clearPendingAdMobReward as Ct, uploadManualScreenRecording as D, __exportAll as Da, LogOut as Di, deliverLocalOsNotification as Dn, openCapacitorAuthBridge as Dr, deleteMyPlayerAccount as Dt, recoverPendingScreenRecordings as E, __esmMin as Ea, Mail as Ei, deleteInboxNotification as En, isCapacitorNative as Er, createLoginEventId as Et, CameraPublisherClient as F, Film as Fi, hasDeliveredNotification as Fn, app as Fr, getTodayKey as Ft, requestCameraPermissionOnly as G, CloudUpload as Gi, markNotificationBaselineInitialized as Gn, require_jsx_runtime as Gr, performSpinAndWin as Gt, openCameraLocalStream as H, Copy as Hi, loadStoredActivityAlerts as Hn, isOwnerEmail as Hr, parseQuickTopupPresets as Ht, isAndroidDevice as I, FileText as Ii, hasDismissedPushPrompt as In, auth as Ir, getYesterdayKey as It, startNativeAndroidScreenRecording as J, CircleCheck as Ji, openAppNotificationSettings as Jn, X as Jr, recordBlockedLoginAttempt as Jt, addNativeScreenStopListener as K, Clock as Ki, markNotificationDelivered as Kn, WebPlugin as Kr, readCachedProfileLocally as Kt, isCameraHardwareSupported as L, FilePlay as Li, hasInitializedNotificationBaseline as Ln, db as Lr, isAdminEmail as Lt, checkForApkUpdate as M, Headphones as Mi, getDefaultPushDestinationUrl as Mn, ADMIN_EMAIL as Mr, fetchTournamentCredentials as Mt, mergeRemoteApkRelease as N, Globe as Ni, getNotificationPermission as Nn, DEFAULT_LOGO_URL as Nr, formatAuthError as Nt, upsertRecordingMetadata as O, __toCommonJS as Oa, Lock as Oi, ensureDevicePushSubscribed as On, readPendingCapacitorAuth as Or, enqueuePendingAdMobReward as Ot, openFallbackBrowserDownload as P, Gamepad2 as Pi, getNotificationPermissionAsync as Pn, OperationType as Pr, getEscalatingStreakSchedule as Pt, DEFAULT_ABOUT_TEXT as Q, ChartColumn as Qi, saveStoredActivityAlerts as Qn, Users as Qr, registerPlayerWithEmail as Qt, isDisplayCapturePolicyAllowed as R, Eye as Ri, initFcmForegroundIfConfigured as Rn, discordProvider as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, signOut as Sa, Monitor as Si, getProfileFrame as Sn, watchJoinAdMobRewardedAd as Sr, clearCachedProfileLocally as St, createScreenRecordingId as T, require_react as Ta, Megaphone as Ti, clearInboxHistory as Tn, initCapacitorNativeBridge as Tr, confirmForcedPasswordResetViaEmail as Tt, openScreenShareStream as U, Contrast as Ui, markAllInboxNotificationsRead as Un, AppPreferencesProvider as Ur, parseSpinSlices as Ut, isScreenShareSupported as V, Download as Vi, loadReadNotificationIds as Vn, handleFirestoreError as Vr, parseHiddenModes as Vt, queryCameraPermissionState as W, Coins as Wi, markInboxNotificationRead as Wn, useAppPreferences as Wr, parseWithdrawTierOptions as Wt, uploadNativeAndroidRecordingChunked as X, Check as Xi, resolvePushDestination as Xn, Video as Xr, recordLogoutEvent as Xt, stopNativeAndroidScreenRecording as Y, CircleAlert as Yi, requestPushPermission as Yn, Wallet as Yr, recordLoginSuccess as Yt, TOURNAMENT_MODES as Z, CheckCheck as Zi, saveReadNotificationIds as Zn, VideoOff as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, getRedirectResult as _a, Plus as _i, formatApkSizeLabel as _n, retryPendingAdMobVerifications as _r, claimJoinMatchTask as _t, BrandHeader as a, getDoc as aa, Trash2 as ai, updateCameraSessionState as an, getDefaultModeImage as ar, DEFAULT_PUBLIC_SETTINGS as at, subscribeSupportPresence as b, signInWithPopup as ba, Palette as bi, computeAchievementBadges as bn, showInterstitialIfEligible as br, claimWatchAdReward as bt, SUPPORT_WELCOME_HEADING as c, onSnapshot as ca, Star as ci, updateOnlinePresence as cn, checkRewardedAdReady as cr, DEFAULT_TELEGRAM_URL as ct, getSupportCategoryLabel as d, where as da, Shield as di, formatRelativeTimeAgo as dn, isPrivacyOptionsAvailable as dr, DEFAULT_WHATSAPP_CHANNEL_URL as dt, Bell as ea, UserPlus as ei, restoreExistingSession as en, syncRawPushSubscription as er, DEFAULT_FAQ_TEXT as et, getSupportPriorityMeta as f, collection as fa, ShieldCheck as fi, modeToBannerId as fn, notifyNaturalScreenTransition as fr, applyReferralCode as ft, normalizeTicketStatus as g, OAuthProvider as ga, RefreshCw as gi, formatApkReleaseDateTime as gn, resolveAdMobUnitId as gr, claimDailyLoginReward as gt, markSupportNotificationRead as h, GoogleAuthProvider as ha, Search as hi, formatApkReleaseDate as hn, recordSmartAdUserActivity as hr, claimDailyCheckInReward as ht, GoogleSignInButton as i, createLucideIcon as ia, TrendingUp as ii, subscribePublishedApkReleases as in, getDefaultMatchBannerImage as ir, DEFAULT_PRIVACY_POLICY as it, UpiMethodPhoto as j, History as ji, fetchUserNotificationStates as jn, App as jr, extractInstagramHandle as jt, AgCoinIcon as k, __toESM as ka, KeyRound as ki, extractTicketIdFromPushInput as kn, resolveApiUrl as kr, ensureUserProfile as kt, SUPPORT_WELCOME_SUBTEXT as l, orderBy$1 as la, Sparkles as li, validatePromoCode as ln, ensureAdMobReady as lr, DEFAULT_TERMS_CONDITIONS as lt, getTicketDisplayNumber as m, FacebookAuthProvider as ma, Send as mi, OFFICIAL_APK_DOWNLOAD_PAGE_URL as mn, preloadRewardedAd as mr, changePlayerPassword as mt, AdminApp as n, ArrowUpRight as na, Trophy as ni, submitUtrPayment as nn, AG_PROMO_BANNER as nr, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as nt, SupportChatThread as o, getDocFromServer as oa, Ticket as oi, updateFullUserProfile as on, AGAdMob as or, DEFAULT_SUPPORT_EMAIL as ot, getSupportStatusMeta as p, doc as pa, ShieldAlert as pi, readCompressedImage as pn, openAdMobPrivacyOptions as pr, cacheProfileLocally as pt, isNativeAndroidScreenCaptureAvailable as q, CircleQuestionMark as qi, markPushPromptDismissed as qn, Zap as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, ArrowLeft as ra, TriangleAlert as ri, submitWithdrawalRequest as rn, MODE_CARD_CONFIG as rr, DEFAULT_PAYMENT_SETTINGS as rt, SUPPORT_SELECTABLE_CATEGORIES as s, limit as sa, Sun as si, updateImportanceNotice as sn, RewardVerificationDeferredError as sr, DEFAULT_TELEGRAM_HANDLE as st, ErrorBoundary as t, BadgeCheck as ta, Upload as ti, sendResetPassword as tn, unsubscribeDevicePush as tr, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as tt, createSupportTicketWithChat as u, query as ua, Smartphone as ui, formatFirestoreTime as un, formatFriendlyAdError as ur, DEFAULT_TOURNAMENT_RULES as ut, subscribeSupportFaqs as v, onAuthStateChanged as va, Play as vi, PROFILE_FRAMES as vn, setSmartAutoAdAppActive as vr, claimPlayGameTask as vt, ScreenRecorderController as w, require_client as wa, MessageCircle as wi, isValidCustomPhotoUrl as wn, clearPendingCapacitorAuth as wr, computeDailyStreakState as wt, uploadSupportAttachmentFile as x, signInWithRedirect as xa, Moon as xi, computePlayerLevel as xn, tickSmartAutoAdTimer as xr, claimWatchAdsBonusTask as xt, subscribeSupportNotifications as y, signInWithCredential as ya, Paperclip as yi, PROFILE_TITLES as yn, showAppOpenIfEligible as yr, claimReferralBonus as yt, isDisplayCapturePolicyBlockedError as z, EyeOff as zi, isNotificationRelevantToUser as zn, facebookProvider as zr, loginPlayerWithEmail as zt };

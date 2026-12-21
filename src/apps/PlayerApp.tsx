@@ -65,6 +65,7 @@ import { ActivityFeedItem, NotificationActivitySheet } from '../components/Notif
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
 import { ToastBar } from '../components/ToastBar';
 import { WatchJoinAdModal } from '../components/WatchJoinAdModal';
+import { useAppPreferences } from '../utils/i18n';
 import {
   app,
   auth,
@@ -3649,71 +3650,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
       </main>
 
       {/* Bottom Thumb Navigation */}
-      <nav
-        className="fixed bottom-0 left-0 right-0 z-30 bg-[#080f22]/95 backdrop-blur-md border-t border-[#18264a]"
-        aria-label="Primary Navigation"
-      >
-        <div
-          className={`max-w-5xl mx-auto grid h-16 ${
-            earnEnabled ? 'grid-cols-3' : 'grid-cols-2'
-          }`}
-        >
-          {earnEnabled ? (
-            <button
-              type="button"
-              onClick={() => {
-                void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_earn');
-                setMatchView((v) => ({ ...v, open: false }));
-                setBottomTab('earn');
-                setEarnSubView('hub');
-              }}
-              className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-                !matchView.open && effectiveBottomTab === 'earn'
-                  ? 'text-[#1ea1ff]'
-                  : 'text-[#94a3b8] hover:text-white'
-              }`}
-            >
-              <IndianRupee className="w-5 h-5" />
-              <span>Earn</span>
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => {
-              void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_home');
-              setMatchView((v) => ({ ...v, open: false }));
-              setBottomTab('home');
-            }}
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-              !matchView.open && effectiveBottomTab === 'home'
-                ? 'text-[#1ea1ff]'
-                : 'text-[#94a3b8] hover:text-white'
-            }`}
-          >
-            <Gamepad2 className="w-5 h-5" />
-            <span>Home</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_account');
-              setMatchView((v) => ({ ...v, open: false }));
-              setBottomTab('account');
-              setAccountSubView('menu');
-            }}
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-              !matchView.open && effectiveBottomTab === 'account'
-                ? 'text-[#1ea1ff]'
-                : 'text-[#94a3b8] hover:text-white'
-            }`}
-          >
-            <UserIcon className="w-5 h-5" />
-            <span>Account</span>
-          </button>
-        </div>
-      </nav>
+      <PlayerBottomNav
+        earnEnabled={earnEnabled}
+        matchViewOpen={matchView.open}
+        effectiveBottomTab={effectiveBottomTab}
+        onSelectEarn={() => {
+          void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_earn');
+          setMatchView((v) => ({ ...v, open: false }));
+          setBottomTab('earn');
+          setEarnSubView('hub');
+        }}
+        onSelectHome={() => {
+          void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_home');
+          setMatchView((v) => ({ ...v, open: false }));
+          setBottomTab('home');
+        }}
+        onSelectAccount={() => {
+          void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_account');
+          setMatchView((v) => ({ ...v, open: false }));
+          setBottomTab('account');
+          setAccountSubView('menu');
+        }}
+      />
 
       {/* Tournament Rules Modal */}
       {rulesModalOpen ? (
@@ -3906,3 +3864,75 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     </div>
   );
 }
+
+function PlayerBottomNav({
+  earnEnabled,
+  matchViewOpen,
+  effectiveBottomTab,
+  onSelectEarn,
+  onSelectHome,
+  onSelectAccount,
+}: {
+  earnEnabled: boolean;
+  matchViewOpen: boolean;
+  effectiveBottomTab: 'earn' | 'home' | 'account';
+  onSelectEarn: () => void;
+  onSelectHome: () => void;
+  onSelectAccount: () => void;
+}) {
+  const { t } = useAppPreferences();
+  return (
+    <nav
+      className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#18264a] transition-colors"
+      aria-label="Primary Navigation"
+    >
+      <div
+        className={`max-w-5xl mx-auto grid h-16 ${
+          earnEnabled ? 'grid-cols-3' : 'grid-cols-2'
+        }`}
+      >
+        {earnEnabled ? (
+          <button
+            type="button"
+            onClick={onSelectEarn}
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
+              !matchViewOpen && effectiveBottomTab === 'earn'
+                ? 'text-[#2563eb] dark:text-[#1ea1ff]'
+                : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <IndianRupee className="w-5 h-5" />
+            <span>{t('nav.earn')}</span>
+          </button>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={onSelectHome}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
+            !matchViewOpen && effectiveBottomTab === 'home'
+              ? 'text-[#2563eb] dark:text-[#1ea1ff]'
+              : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <Gamepad2 className="w-5 h-5" />
+          <span>{t('nav.home')}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onSelectAccount}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
+            !matchViewOpen && effectiveBottomTab === 'account'
+              ? 'text-[#2563eb] dark:text-[#1ea1ff]'
+              : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
+          }`}
+        >
+          <UserIcon className="w-5 h-5" />
+          <span>{t('nav.account')}</span>
+        </button>
+      </div>
+    </nav>
+  );
+}
+

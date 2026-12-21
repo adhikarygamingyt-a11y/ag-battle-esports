@@ -374,6 +374,9 @@ service cloud.firestore {
       return (!('ffuid' in data) || (data.ffuid is string && data.ffuid.size() <= 20))
       && (!('username' in data) || (data.username is string && data.username.size() <= 40))
       && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 300000))
+      && (!('bio' in data) || (data.bio is string && data.bio.size() <= 160))
+      && (!('selectedFrame' in data) || data.selectedFrame in ['classic', 'electric_cyan', 'gold_champion', 'ember_strike', 'royal_violet', 'emerald_pro'])
+      && (!('selectedTitle' in data) || data.selectedTitle in ['competitor', 'sharpshooter', 'squad_leader', 'clutch_specialist', 'rising_star', 'veteran'])
       && (!('refBy' in data) || (data.refBy is string && data.refBy.size() <= 128))
       && (!('lastRefClaimId' in data) || (data.lastRefClaimId is string && data.lastRefClaimId.size() <= 128))
       && (!('authMethod' in data) || data.authMethod in ['google', 'email', 'phone', 'facebook', 'discord'])
@@ -414,7 +417,7 @@ service cloud.firestore {
         'banned', 'accountStatus', 'verified', 'banReason', 'banUntilMs', 'bannedBy', 'sessionRevokedAtMs',
         'forcePasswordReset', 'passwordResetRequestedAtMs', 'deactivatedAtMs', 'deletedAtMs',
         'refCode', 'refBy', 'lastRefClaimId', 'createdAt', 'updatedAt',
-        'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone',
+        'firstName', 'lastName', 'username', 'photoUrl', 'bio', 'selectedFrame', 'selectedTitle', 'mobile', 'registeredPhone',
         'matchesPlayed', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'importanceNotice',
         'loginCount', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
         'currentSessionId', 'currentSessionStartMs', 'sessionStatus',
@@ -1404,7 +1407,7 @@ service cloud.firestore {
       return inc.diff(prev).affectedKeys().hasOnly([
         'uid', 'name', 'ign', 'ffuid', 'email', 'coins', 'winningCoins', 'banned', 'accountStatus', 'verified',
         'banReason', 'banUntilMs', 'bannedBy', 'sessionRevokedAtMs', 'forcePasswordReset', 'passwordResetRequestedAtMs', 'deactivatedAtMs', 'deletedAtMs',
-        'refCode', 'refBy', 'lastRefClaimId', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone', 'authMethod',
+        'refCode', 'refBy', 'lastRefClaimId', 'firstName', 'lastName', 'username', 'photoUrl', 'bio', 'selectedFrame', 'selectedTitle', 'mobile', 'registeredPhone', 'authMethod',
         'matchesPlayed', 'tournamentsWon', 'totalKills', 'rewardsEarned', 'totalCoinsEarned', 'totalCoinsSpent', 'importanceNotice',
         'loginCount', 'lastLoginEventId', 'lastLoginAtMs', 'lastLogoutAtMs', 'lastSeenMs', 'lastActiveAtMs',
         'currentSessionId', 'currentSessionStartMs', 'sessionStatus',
@@ -1433,7 +1436,11 @@ service cloud.firestore {
 
     function isValidUserActiveAction(inc, prev, userId) {
       return isValidUserProfileRepair(inc, prev, userId) ||
-        (inc.diff(prev).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'username', 'photoUrl', 'mobile', 'registeredPhone', 'ign', 'ffuid', 'importanceNotice', 'updatedAt'])
+        (inc.diff(prev).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'username', 'photoUrl', 'bio', 'selectedFrame', 'selectedTitle', 'mobile', 'registeredPhone', 'ign', 'ffuid', 'importanceNotice', 'updatedAt'])
+          && (!('bio' in inc) || (inc.bio is string && inc.bio.size() <= 160))
+          && (!('selectedFrame' in inc) || inc.selectedFrame in ['classic', 'electric_cyan', 'gold_champion', 'ember_strike', 'royal_violet', 'emerald_pro'])
+          && (!('selectedTitle' in inc) || inc.selectedTitle in ['competitor', 'sharpshooter', 'squad_leader', 'clutch_specialist', 'rising_star', 'veteran'])
+          && (!('photoUrl' in inc) || (inc.photoUrl is string && inc.photoUrl.size() <= 300000))
           && 'coins' in prev && inc.coins == prev.coins
           && (!('winningCoins' in inc) || !('winningCoins' in prev) || inc.winningCoins == prev.winningCoins)
           && (!('refBy' in prev) || inc.refBy == prev.refBy)
