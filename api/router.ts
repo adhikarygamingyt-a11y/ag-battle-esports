@@ -32,6 +32,7 @@ import {
   redactSensitiveText,
   SlidingWindowRateLimiter,
 } from '../server/apiSecurity';
+import { fetchAdMobReportingSummary } from '../server/admobReporting';
 
 interface FirebaseAppletConfigFile {
   projectId?: string;
@@ -1838,133 +1839,7 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
       return;
     }
 
-    const pubId = (process.env.ADMOB_PUBLISHER_ID || '').trim();
-    const clientId = (process.env.ADMOB_CLIENT_ID || '').trim();
-    const clientSecret = (process.env.ADMOB_CLIENT_SECRET || '').trim();
-    const refreshToken = (process.env.ADMOB_REFRESH_TOKEN || '').trim();
-
-    let admobReport: {
-      configured: boolean;
-      estimatedEarningsUsd: number;
-      impressions: number;
-      clicks: number;
-      observedEcpmUsd: number;
-      matchRate: number;
-      periodDays: number;
-      error?: string;
-    } = {
-      configured: false,
-      estimatedEarningsUsd: 0,
-      impressions: 0,
-      clicks: 0,
-      observedEcpmUsd: 0,
-      matchRate: 0,
-      periodDays: 30,
-    };
-
-    if (pubId && clientId && clientSecret && refreshToken) {
-      try {
-        const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            client_id: clientId,
-            client_secret: clientSecret,
-            refresh_token: refreshToken,
-            grant_type: 'refresh_token',
-          }).toString(),
-        });
-        const tokenData = (await tokenResp.json()) as {
-          access_token?: string;
-          error_description?: string;
-        };
-        if (!tokenResp.ok || !tokenData.access_token) {
-          throw new Error(tokenData.error_description || 'AdMob OAuth token exchange failed.');
-        }
-
-        const endD = new Date();
-        const startD = new Date(Date.now() - 30 * 86400_000);
-        const toDateObj = (d: Date) => ({
-          year: d.getUTCFullYear(),
-          month: d.getUTCMonth() + 1,
-          day: d.getUTCDate(),
-        });
-
-        const accountName = pubId.startsWith('accounts/') ? pubId : `accounts/${pubId}`;
-        const reportResp = await fetch(
-          `https://admob.googleapis.com/v1/${accountName}/networkReport:generate`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${tokenData.access_token}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              reportSpec: {
-                dateRange: { startDate: toDateObj(startD), endDate: toDateObj(endD) },
-                dimensions: ['FORMAT'],
-                metrics: [
-                  'ESTIMATED_EARNINGS',
-                  'IMPRESSIONS',
-                  'CLICKS',
-                  'OBSERVED_ECPM',
-                  'MATCH_RATE',
-                ],
-              },
-            }),
-          }
-        );
-
-        const rows = (await reportResp.json()) as Array<{
-          row?: {
-            metricValues?: Record<
-              string,
-              { microsValue?: string; integerValue?: string; doubleValue?: number }
-            >;
-          };
-        }>;
-        if (!reportResp.ok || !Array.isArray(rows)) {
-          throw new Error('AdMob Reporting API returned an error.');
-        }
-
-        let earningsMicros = 0;
-        let apiImpr = 0;
-        let apiClicks = 0;
-        let matchSum = 0;
-        let matchCount = 0;
-        for (const entry of rows) {
-          const mv = entry?.row?.metricValues;
-          if (!mv) continue;
-          earningsMicros += Number(mv.ESTIMATED_EARNINGS?.microsValue || 0);
-          apiImpr += Number(mv.IMPRESSIONS?.integerValue || 0);
-          apiClicks += Number(mv.CLICKS?.integerValue || 0);
-          if (typeof mv.MATCH_RATE?.doubleValue === 'number') {
-            matchSum += mv.MATCH_RATE.doubleValue;
-            matchCount += 1;
-          }
-        }
-        const earningsUsd = earningsMicros / 1_000_000;
-        admobReport = {
-          configured: true,
-          estimatedEarningsUsd: Number(earningsUsd.toFixed(4)),
-          impressions: apiImpr,
-          clicks: apiClicks,
-          observedEcpmUsd:
-            apiImpr > 0 ? Number(((earningsUsd / apiImpr) * 1000).toFixed(2)) : 0,
-          matchRate: matchCount > 0 ? Number(((matchSum / matchCount) * 100).toFixed(1)) : 0,
-          periodDays: 30,
-        };
-      } catch (err) {
-        admobReport = {
-          ...admobReport,
-          configured: true,
-          error:
-            err instanceof Error
-              ? redactSensitiveText(err)
-              : 'Unable to query AdMob Reporting API.',
-        };
-      }
-    }
+    const admobReport = await fetchAdMobReportingSummary();
 
     const nowMs = Date.now();
     let pendingVerificationCount = 0;

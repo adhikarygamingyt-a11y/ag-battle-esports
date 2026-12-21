@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Coins,
   DollarSign,
@@ -428,9 +429,13 @@ export function AdminAdMobPanel({
         ) : null}
 
         {report?.admobReport?.error ? (
-          <p className="text-[11px] text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3 py-2">
-            AdMob API Notice: {report.admobReport.error}
-          </p>
+          <div className="text-[11px] leading-relaxed text-amber-200 bg-amber-950/35 border border-amber-500/35 rounded-xl px-3 py-2.5 flex items-start gap-2 break-words">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="font-bold text-amber-300">AdMob API Notice: </span>
+              <span>{report.admobReport.error}</span>
+            </div>
+          </div>
         ) : null}
 
         {report?.tracked?.byFormat && Object.keys(report.tracked.byFormat).length > 0 ? (
