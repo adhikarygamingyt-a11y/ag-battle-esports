@@ -69,7 +69,14 @@ import { AdminUsersPanel } from '../components/AdminUsersPanel';
 import { BrandHeader } from '../components/BrandHeader';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { RedeemCodePhoto, UpiMethodPhoto } from '../components/PaymentMethodArtwork';
-import { ToastBar } from '../components/ToastBar';
+import {
+  ToastBar,
+  ToastState,
+  ToastTone,
+  getToastDurationMs,
+  inferToastTone,
+  normalizeToastMessage,
+} from '../components/ToastBar';
 import { auth, db, googleProvider } from '../firebase';
 import {
   AdminActorMeta,
@@ -194,7 +201,8 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [adminEmailInput, setAdminEmailInput] = useState<string>('');
   const [adminPassInput, setAdminPassInput] = useState('');
   const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<ToastState | null>(null);
+  const toastSeqRef = useRef(0);
   const [previewPayment, setPreviewPayment] = useState<PaymentRequest | null>(null);
 
   // User inspector, Re-auth, Idle lock, and Refund modal state
@@ -267,26 +275,31 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   const [setDraft, setSetDraft] = useState<PublicSettings>(DEFAULT_PUBLIC_SETTINGS);
   const [upiDraft, setUpiDraft] = useState(DEFAULT_PAYMENT_SETTINGS.upi);
 
-  const showToast = useCallback((msg: string) => {
-    let cleanMsg = msg;
-    if (typeof msg === 'string' && msg.trim().startsWith('{')) {
-      try {
-        const parsed = JSON.parse(msg) as { error?: string };
-        if (parsed.error) {
-          cleanMsg = parsed.error;
-        }
-      } catch {
-        // Keep plain text
-      }
-    }
-    setToastMsg(cleanMsg);
+  const dismissToast = useCallback(() => {
+    setToastState(null);
+  }, []);
+
+  const showToast = useCallback((msg: string, tone?: ToastTone, durationMs?: number) => {
+    const cleanMsg = normalizeToastMessage(msg);
+    if (!cleanMsg) return;
+    const resolvedTone: ToastTone = tone ?? inferToastTone(cleanMsg);
+    const resolvedDuration = getToastDurationMs(resolvedTone, durationMs);
+    toastSeqRef.current += 1;
+    setToastState({
+      id: toastSeqRef.current,
+      message: cleanMsg,
+      tone: resolvedTone,
+      durationMs: resolvedDuration,
+    });
   }, []);
 
   useEffect(() => {
-    if (!toastMsg) return undefined;
-    const t = setTimeout(() => setToastMsg(null), 2800);
-    return () => clearTimeout(t);
-  }, [toastMsg]);
+    if (!toastState) return undefined;
+    const timer = window.setTimeout(() => {
+      setToastState((current) => (current?.id === toastState.id ? null : current));
+    }, toastState.durationMs);
+    return () => window.clearTimeout(timer);
+  }, [toastState]);
 
   useEffect(() => {
     document.title = `${pubSet.appName || 'AG BATTLE'} Admin`;
@@ -1651,7 +1664,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           ) : null}
         </div>
 
-        <ToastBar message={toastMsg} />
+        <ToastBar
+          message={toastState?.message ?? null}
+          tone={toastState?.tone}
+          toastKey={toastState?.id}
+          onDismiss={dismissToast}
+        />
       </div>
     );
   }
@@ -3387,7 +3405,12 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         />
       ) : null}
 
-      <ToastBar message={toastMsg} />
+      <ToastBar
+        message={toastState?.message ?? null}
+        tone={toastState?.tone}
+        toastKey={toastState?.id}
+        onDismiss={dismissToast}
+      />
     </div>
   );
 }
