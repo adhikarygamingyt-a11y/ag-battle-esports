@@ -67,6 +67,7 @@ import { readCompressedImage } from '../utils/imageUtils';
 import { RedeemCodePhoto, UpiMethodPhoto } from './PaymentMethodArtwork';
 import { SocialMediaBannerManager } from './AdminBannerManager';
 import { AdminApkAutoPublishPanel } from './AdminApkAutoPublishPanel';
+import { AdminApiSecurityPanel } from './AdminApiSecurityPanel';
 
 type CustomizeSubTab =
   | 'brand'
@@ -1978,6 +1979,9 @@ export function AdminCustomizer({
               </button>
             </div>
           </div>
+
+          {/* Owner-Only API Key & Security Status */}
+          <AdminApiSecurityPanel />
 
           {/* Android APK Connector Setup */}
           <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4">

@@ -54614,6 +54614,22 @@ var Image$1 = createLucideIcon("image", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var KeyRound = createLucideIcon("key-round", [["path", {
+	d: "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
+	key: "1s6t7t"
+}], ["circle", {
+	cx: "16.5",
+	cy: "7.5",
+	r: ".5",
+	fill: "currentColor",
+	key: "w0ekpg"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Layers = createLucideIcon("layers", [
 	["path", {
 		d: "M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z",
@@ -60734,11 +60750,11 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // node_modules/@capacitor/app/dist/esm/index.js
-var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-DI95G2cX.js").then((m) => new m.AppWeb()), []) });
+var App = registerPlugin("App", { web: () => __vitePreload(() => import("./web-gkxJNkbc.js").then((m) => new m.AppWeb()), []) });
 // node_modules/@capacitor/browser/dist/esm/index.js
-var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-Bi4FGzof.js").then((m) => new m.BrowserWeb()), []) });
+var Browser = registerPlugin("Browser", { web: () => __vitePreload(() => import("./web-BcYjcdyH.js").then((m) => new m.BrowserWeb()), []) });
 // node_modules/@capacitor/splash-screen/dist/esm/index.js
-var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-DaGAETTv.js").then((m) => new m.SplashScreenWeb()), []) });
+var SplashScreen = registerPlugin("SplashScreen", { web: () => __vitePreload(() => import("./web-4wZ_pJiJ.js").then((m) => new m.SplashScreenWeb()), []) });
 // node_modules/@capacitor/status-bar/dist/esm/definitions.js
 var Style;
 (function(Style) {
@@ -71804,6 +71820,233 @@ function AdminApkAutoPublishPanel({ setDraft, setSetDraft, onPublished, showToas
 		]
 	});
 }
+// src/components/AdminApiSecurityPanel.tsx
+function AdminApiSecurityPanel() {
+	const isOwner = isOwnerEmail(auth.currentUser?.email || "");
+	const [status, setStatus] = (0, import_react.useState)(null);
+	const [loading, setLoading] = (0, import_react.useState)(false);
+	const [error, setError] = (0, import_react.useState)("");
+	const loadStatus = (0, import_react.useCallback)(async () => {
+		const user = auth.currentUser;
+		if (!user || !isOwnerEmail(user.email)) return;
+		setLoading(true);
+		setError("");
+		try {
+			const token = await user.getIdToken();
+			const resp = await fetch(resolveApiUrl("/api/admin/security-status"), {
+				method: "GET",
+				cache: "no-store",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					Accept: "application/json"
+				}
+			});
+			if (!resp.ok) {
+				const errBody = await resp.json().catch(() => ({}));
+				throw new Error(errBody.error || `Request denied (${resp.status})`);
+			}
+			const data = await resp.json();
+			setStatus(data);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Unable to load API security status.");
+		} finally {
+			setLoading(false);
+		}
+	}, []);
+	(0, import_react.useEffect)(() => {
+		if (isOwner) loadStatus();
+	}, [isOwner, loadStatus]);
+	if (!isOwner) return null;
+	const protectionEntries = status ? [
+		{
+			label: "Strict CORS Allowlist",
+			ok: status.protections.corsAllowlist
+		},
+		{
+			label: "Sliding-Window Rate Limiting",
+			ok: status.protections.rateLimiting
+		},
+		{
+			label: "Security Response Headers",
+			ok: status.protections.securityHeaders
+		},
+		{
+			label: "Owner-Only Access Guard",
+			ok: status.protections.ownerOnlyEndpointGuard
+		},
+		{
+			label: "Secret-Redacted Logging",
+			ok: status.protections.secretRedactedLogging
+		},
+		{
+			label: "Env / CSPRNG HMAC Signing",
+			ok: status.protections.hmacUsesEnvOrCsprng
+		}
+	] : [];
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "rounded-2xl border border-emerald-500/35 bg-[#0b1530] p-5 space-y-4",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex flex-wrap items-start justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "min-w-0 flex-1 space-y-1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h3", {
+						className: "text-sm font-extrabold text-white flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-4 h-4 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Owner-Only API Key & Security Status" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[11.5px] text-[#94a3b8] leading-relaxed",
+						children: "Private credentials live strictly inside backend environment variables (Vercel / Cloud Run / GitHub Secrets). This view only checks whether each variable is set — secret values, prefixes, and lengths are never sent to the browser."
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					disabled: loading,
+					onClick: () => void loadStatus(),
+					className: "ag-btn sm ghost shrink-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 ${loading ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: loading ? "Checking..." : "Re-check Status" })]
+				})]
+			}),
+			error ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "rounded-xl border border-rose-500/40 bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-200 flex items-center gap-2",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+					className: "break-words min-w-0 flex-1",
+					children: error
+				})]
+			}) : null,
+			status ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "grid grid-cols-2 sm:grid-cols-4 gap-2.5",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#1d315c] bg-[#071128] p-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]",
+								children: "Server Secrets Set"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: "mt-1 text-base font-extrabold text-white font-mono",
+								children: [
+									status.summary.serverSecretsConfigured,
+									"/",
+									status.summary.serverSecretsTotal
+								]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#1d315c] bg-[#071128] p-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]",
+								children: "Tracked Env Vars"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-base font-extrabold text-white font-mono",
+								children: status.summary.totalTracked
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#1d315c] bg-[#071128] p-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]",
+								children: "Public Repo Status"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-sm font-extrabold text-emerald-300",
+								children: status.publicRepoSafe ? "Protected" : "Review"
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#1d315c] bg-[#071128] p-3",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[10px] font-bold uppercase tracking-wider text-[#94a3b8]",
+								children: "Backend Runtime"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "mt-1 text-xs font-extrabold text-sky-300 font-mono",
+								children: status.runtime
+							})]
+						})
+					]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2",
+					children: protectionEntries.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "rounded-xl border border-[#1a2f5c] bg-[#081024] px-3 py-2 flex items-center gap-2 text-xs text-slate-200",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: `w-4 h-4 shrink-0 ${item.ok ? "text-emerald-400" : "text-amber-400"}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+							className: "truncate",
+							children: item.label
+						})]
+					}, item.label))
+				}),
+				status.summary.ephemeralFallbacksActive.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-xl border border-amber-500/35 bg-amber-950/25 px-3.5 py-2.5 text-[11.5px] text-amber-200 space-y-1",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "font-bold flex items-center gap-1.5",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Recommended Production Env Variables" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+						className: "leading-relaxed",
+						children: [
+							"Set persistent server secrets for",
+							" ",
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "font-mono text-white",
+								children: status.summary.ephemeralFallbacksActive.join(", ")
+							}),
+							" ",
+							"in your hosting dashboard so signed tokens stay valid across server restarts and serverless instances."
+						]
+					})]
+				}) : null,
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "space-y-2",
+					children: status.credentials.map((cred) => {
+						const isPublicClient = cred.scope === "public_client_restricted";
+						return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "rounded-xl border border-[#1a2f5c] bg-[#081024] p-3 flex flex-wrap items-start justify-between gap-2.5",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "min-w-0 flex-1 space-y-0.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center gap-2",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(KeyRound, { className: "w-3.5 h-3.5 text-sky-400 shrink-0" }),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "text-xs font-extrabold text-white",
+											children: cred.label
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "font-mono text-[10.5px] text-sky-300 bg-sky-950/60 border border-sky-500/30 rounded px-1.5 py-0.5",
+											children: cred.envVar
+										})
+									]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+									className: "text-[11px] text-[#94a3b8] leading-relaxed",
+									children: [
+										cred.requiredFor,
+										". ",
+										cred.runtimeNote
+									]
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "flex items-center gap-1.5 shrink-0",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									className: `inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-bold ${isPublicClient ? "border-sky-500/35 bg-sky-950/40 text-sky-300" : cred.configured ? "border-emerald-500/35 bg-emerald-950/40 text-emerald-300" : "border-amber-500/35 bg-amber-950/35 text-amber-200"}`,
+									children: [isPublicClient ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3 h-3" }) : cred.configured ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3 h-3" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isPublicClient ? "Client ID (Restrict in GCP)" : cred.configured ? "Configured (Hidden)" : "Not Set" })]
+								})
+							})]
+						}, cred.envVar);
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-xl border border-[#1a2f5c] bg-[#071128] p-3.5 space-y-1.5",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[11px] font-extrabold uppercase tracking-wider text-sky-300",
+						children: "External Console Checklist"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", {
+						className: "space-y-1 text-[11px] text-[#94a3b8] list-disc pl-4 leading-relaxed",
+						children: status.manualChecklist.map((item) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("li", { children: item }, item))
+					})]
+				})
+			] }) : loading ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "rounded-xl border border-[#1a2f5c] bg-[#081024] p-4 text-xs text-[#94a3b8]",
+				children: "Verifying owner-only server security configuration..."
+			}) : null
+		]
+	});
+}
 // src/components/AdminCustomizer.tsx
 var ACCENT_PRESETS = [
 	"#2f7bff",
@@ -73537,6 +73780,7 @@ function AdminCustomizer({ setDraft, setSetDraft, upiDraft, setUpiDraft, paySet,
 							]
 						})]
 					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AdminApiSecurityPanel, {}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "rounded-2xl border border-[#1d315c] bg-[#0b1530] p-5 space-y-4",
 						children: [
@@ -119607,4 +119851,4 @@ var ErrorBoundary = class extends import_react.Component {
 		return this.props.children;
 	}
 };
-export { uploadNativeAndroidRecordingChunked as $, signOut as $i, AGAdMob as $n, RefreshCw as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, Camera as Ai, initFcmForegroundIfConfigured as An, handleFirestoreError as Ar, enqueuePendingAdMobReward as At, isCameraHardwareSupported as B, orderBy$1 as Bi, openAppNotificationSettings as Bn, Upload as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, Clock as Ci, fetchUserNotificationStates as Cn, OperationType as Cr, claimWatchAdReward as Ct, uploadManualScreenRecording as D, Check as Di, hasDeliveredNotification as Dn, discordProvider as Dr, confirmForcedPasswordResetViaEmail as Dt, recoverPendingScreenRecordings as E, CircleAlert as Ei, getNotificationPermissionAsync as En, db as Er, clearPendingAdMobReward as Et, openUnknownSourcesSettings as F, createLucideIcon as Fi, markAllInboxNotificationsRead as Fn, Video as Fr, formatAuthError as Ft, openCameraLocalStream as G, FacebookAuthProvider as Gi, scheduleBackgroundTestPush as Gn, Star as Gr, performSpinAndWin as Gt, isDisplayCapturePolicyBlockedError as H, where as Hi, resolvePushDestination as Hn, TriangleAlert as Hr, parseQuickTopupPresets as Ht, startApkDownloadAndInstall as I, getDoc as Ii, markInboxNotificationRead as In, VideoOff as Ir, getTodayKey as It, requestCameraPermissionOnly as J, getRedirectResult as Ji, AG_PROMO_BANNER as Jn, Shield as Jr, recordBlockedLoginAttempt as Jt, openScreenShareStream as K, GoogleAuthProvider as Ki, syncRawPushSubscription as Kn, Sparkles as Kr, readCachedProfileLocally as Kt, subscribeApkDownloadProgress as L, getDocFromServer as Li, markNotificationBaselineInitialized as Ln, Users as Lr, isAdminEmail as Lt, checkForApkUpdate as M, BadgeCheck as Mi, isPushSupported as Mn, Zap as Mr, expireUserCoinsIfDue as Mt, mergeRemoteApkRelease as N, ArrowUpRight as Ni, loadReadNotificationIds as Nn, X as Nr, extractInstagramHandle as Nt, upsertRecordingMetadata as O, CheckCheck as Oi, hasDismissedPushPrompt as On, facebookProvider as Or, createLoginEventId as Ot, openFallbackBrowserDownload as P, ArrowLeft as Pi, loadStoredActivityAlerts as Pn, Wallet as Pr, fetchTournamentCredentials as Pt, stopNativeAndroidScreenRecording as Q, signInWithRedirect as Qi, require_jsx_runtime as Qn, Search as Qr, registerPlayerWithEmail as Qt, CameraPublisherClient as R, limit as Ri, markNotificationDelivered as Rn, User as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, CloudUpload as Si, fetchInboxNotificationsPage as Sn, DEFAULT_LOGO_URL as Sr, claimReferralBonus as St, createScreenRecordingId as T, CircleCheck as Ti, getNotificationPermission as Tn, auth as Tr, clearCachedProfileLocally as Tt, isEmbeddedIframe as U, collection as Ui, saveReadNotificationIds as Un, Trash2 as Ur, parseSpinSlices as Ut, isDisplayCapturePolicyAllowed as V, query as Vi, requestPushPermission as Vn, Trophy as Vr, parseHiddenModes as Vt, isScreenShareSupported as W, doc as Wi, saveStoredActivityAlerts as Wn, Ticket as Wr, parseWithdrawTierOptions as Wt, isNativeAndroidScreenCaptureAvailable as X, signInWithCredential as Xi, getDefaultMatchBannerImage as Xn, ShieldAlert as Xr, recordLogoutEvent as Xt, addNativeScreenStopListener as Y, onAuthStateChanged as Yi, MODE_CARD_CONFIG as Yn, ShieldCheck as Yr, recordLoginSuccess as Yt, startNativeAndroidScreenRecording as Z, signInWithPopup as Zi, getDefaultModeImage as Zn, Send as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, EyeOff as _i, clearInboxHistory as _n, readPendingCapacitorAuth as _r, changePlayerPassword as _t, BrandHeader as a, __toCommonJS as aa, Megaphone as ai, updateCameraSessionState as an, recordSmartAdUserActivity as ar, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as at, subscribeSupportPresence as b, Copy as bi, ensureDevicePushSubscribed as bn, WebPlugin as br, claimJoinMatchTask as bt, SUPPORT_WELCOME_HEADING as c, Lock as ci, updateOnlinePresence as cn, showAppOpenIfEligible as cr, DEFAULT_PUBLIC_SETTINGS as ct, getSupportCategoryLabel as d, Globe as di, formatRelativeTimeAgo as dn, watchJoinAdMobRewardedAd as dr, DEFAULT_TELEGRAM_URL as dt, __vitePreload as ea, Plus as ei, restoreExistingSession as en, ensureAdMobReady as er, TOURNAMENT_MODES as et, getSupportPriorityMeta as f, Gamepad2 as fi, modeToBannerId as fn, watchVerifiedAdMobRewardedAd as fr, DEFAULT_TERMS_CONDITIONS as ft, normalizeTicketStatus as g, Eye as gi, formatApkSizeLabel as gn, openCapacitorAuthBridge as gr, cacheProfileLocally as gt, markSupportNotificationRead as h, FilePlay as hi, formatApkReleaseDateTime as hn, isCapacitorNative as hr, applyReferralCode as ht, GoogleSignInButton as i, __exportAll as ia, MessageCircle as ii, subscribePublishedApkReleases as in, openAdMobPrivacyOptions as ir, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as it, UpiMethodPhoto as j, Bell as ji, isNotificationRelevantToUser as jn, isOwnerEmail as jr, ensureUserProfile as jt, AgCoinIcon as k, ChartColumn as ki, hasInitializedNotificationBaseline as kn, googleProvider as kr, deleteMyPlayerAccount as kt, SUPPORT_WELCOME_SUBTEXT as l, History as li, validatePromoCode as ln, showInterstitialIfEligible as lr, DEFAULT_SUPPORT_EMAIL as lt, getTicketDisplayNumber as m, FileText as mi, formatApkReleaseDate as mn, initCapacitorNativeBridge as mr, DEFAULT_WHATSAPP_CHANNEL_URL as mt, AdminApp as n, require_react as na, Paperclip as ni, submitUtrPayment as nn, isPrivacyOptionsAvailable as nr, DEFAULT_CONTACT_TEXT as nt, SupportChatThread as o, __toESM as oa, Mail as oi, updateFullUserProfile as on, resolveAdMobUnitId as or, DEFAULT_PAYMENT_SETTINGS as ot, getSupportStatusMeta as p, Film as pi, readCompressedImage as pn, clearPendingCapacitorAuth as pr, DEFAULT_TOURNAMENT_RULES as pt, queryCameraPermissionState as q, OAuthProvider as qi, unsubscribeDevicePush as qn, Smartphone as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, __esmMin as ra, Monitor as ri, submitWithdrawalRequest as rn, notifyNaturalScreenTransition as rr, DEFAULT_FAQ_TEXT as rt, SUPPORT_SELECTABLE_CATEGORIES as s, LogOut as si, updateImportanceNotice as sn, setSmartAutoAdAppActive as sr, DEFAULT_PRIVACY_POLICY as st, ErrorBoundary as t, require_client as ta, Play as ti, sendResetPassword as tn, formatFriendlyAdError as tr, DEFAULT_ABOUT_TEXT as tt, createSupportTicketWithChat as u, Headphones as ui, formatFirestoreTime as un, tickSmartAutoAdTimer as ur, DEFAULT_TELEGRAM_HANDLE as ut, subscribeSupportFaqs as v, ExternalLink as vi, deleteInboxNotification as vn, resolveApiUrl as vr, claimDailyCheckInReward as vt, ScreenRecorderController as w, CircleQuestionMark as wi, getDefaultPushDestinationUrl as wn, app as wr, claimWatchAdsBonusTask as wt, uploadSupportAttachmentFile as x, Coins as xi, extractTicketIdFromPushInput as xn, ADMIN_EMAIL as xr, claimPlayGameTask as xt, subscribeSupportNotifications as y, Download as yi, deliverLocalOsNotification as yn, syncCapacitorFcmToken as yr, claimDailyLoginReward as yt, isAndroidDevice as z, onSnapshot as zi, markPushPromptDismissed as zn, UserPlus as zr, loginPlayerWithEmail as zt };
+export { uploadNativeAndroidRecordingChunked as $, signInWithRedirect as $i, AGAdMob as $n, RefreshCw as $r, resolvePublicSettings as $t, RedeemCodePhoto as A, ChartColumn as Ai, initFcmForegroundIfConfigured as An, handleFirestoreError as Ar, enqueuePendingAdMobReward as At, isCameraHardwareSupported as B, onSnapshot as Bi, openAppNotificationSettings as Bn, Upload as Br, normalizeInstagramUrl as Bt, loadMyAdminGrant as C, CloudUpload as Ci, fetchUserNotificationStates as Cn, OperationType as Cr, claimWatchAdReward as Ct, uploadManualScreenRecording as D, CircleAlert as Di, hasDeliveredNotification as Dn, discordProvider as Dr, confirmForcedPasswordResetViaEmail as Dt, recoverPendingScreenRecordings as E, CircleCheck as Ei, getNotificationPermissionAsync as En, db as Er, clearPendingAdMobReward as Et, openUnknownSourcesSettings as F, ArrowLeft as Fi, markAllInboxNotificationsRead as Fn, Video as Fr, formatAuthError as Ft, openCameraLocalStream as G, doc as Gi, scheduleBackgroundTestPush as Gn, Star as Gr, performSpinAndWin as Gt, isDisplayCapturePolicyBlockedError as H, query as Hi, resolvePushDestination as Hn, TriangleAlert as Hr, parseQuickTopupPresets as Ht, startApkDownloadAndInstall as I, createLucideIcon as Ii, markInboxNotificationRead as In, VideoOff as Ir, getTodayKey as It, requestCameraPermissionOnly as J, OAuthProvider as Ji, AG_PROMO_BANNER as Jn, Shield as Jr, recordBlockedLoginAttempt as Jt, openScreenShareStream as K, FacebookAuthProvider as Ki, syncRawPushSubscription as Kn, Sparkles as Kr, readCachedProfileLocally as Kt, subscribeApkDownloadProgress as L, getDoc as Li, markNotificationBaselineInitialized as Ln, Users as Lr, isAdminEmail as Lt, checkForApkUpdate as M, Bell as Mi, isPushSupported as Mn, Zap as Mr, expireUserCoinsIfDue as Mt, mergeRemoteApkRelease as N, BadgeCheck as Ni, loadReadNotificationIds as Nn, X as Nr, extractInstagramHandle as Nt, upsertRecordingMetadata as O, Check as Oi, hasDismissedPushPrompt as On, facebookProvider as Or, createLoginEventId as Ot, openFallbackBrowserDownload as P, ArrowUpRight as Pi, loadStoredActivityAlerts as Pn, Wallet as Pr, fetchTournamentCredentials as Pt, stopNativeAndroidScreenRecording as Q, signInWithPopup as Qi, require_jsx_runtime as Qn, Search as Qr, registerPlayerWithEmail as Qt, CameraPublisherClient as R, getDocFromServer as Ri, markNotificationDelivered as Rn, User as Rr, joinTournamentSlot as Rt, validateSupportAttachmentFile as S, Coins as Si, fetchInboxNotificationsPage as Sn, DEFAULT_LOGO_URL as Sr, claimReferralBonus as St, createScreenRecordingId as T, CircleQuestionMark as Ti, getNotificationPermission as Tn, auth as Tr, clearCachedProfileLocally as Tt, isEmbeddedIframe as U, where as Ui, saveReadNotificationIds as Un, Trash2 as Ur, parseSpinSlices as Ut, isDisplayCapturePolicyAllowed as V, orderBy$1 as Vi, requestPushPermission as Vn, Trophy as Vr, parseHiddenModes as Vt, isScreenShareSupported as W, collection as Wi, saveStoredActivityAlerts as Wn, Ticket as Wr, parseWithdrawTierOptions as Wt, isNativeAndroidScreenCaptureAvailable as X, onAuthStateChanged as Xi, getDefaultMatchBannerImage as Xn, ShieldAlert as Xr, recordLogoutEvent as Xt, addNativeScreenStopListener as Y, getRedirectResult as Yi, MODE_CARD_CONFIG as Yn, ShieldCheck as Yr, recordLoginSuccess as Yt, startNativeAndroidScreenRecording as Z, signInWithCredential as Zi, getDefaultModeImage as Zn, Send as Zr, recordUserActivity as Zt, sendSupportChatMessage as _, Eye as _i, clearInboxHistory as _n, readPendingCapacitorAuth as _r, changePlayerPassword as _t, BrandHeader as a, __exportAll as aa, Megaphone as ai, updateCameraSessionState as an, recordSmartAdUserActivity as ar, DEFAULT_OFFICIAL_ANNOUNCEMENT_TITLE as at, subscribeSupportPresence as b, Download as bi, ensureDevicePushSubscribed as bn, WebPlugin as br, claimJoinMatchTask as bt, SUPPORT_WELCOME_HEADING as c, Lock as ci, updateOnlinePresence as cn, showAppOpenIfEligible as cr, DEFAULT_PUBLIC_SETTINGS as ct, getSupportCategoryLabel as d, Headphones as di, formatRelativeTimeAgo as dn, watchJoinAdMobRewardedAd as dr, DEFAULT_TELEGRAM_URL as dt, signOut as ea, Plus as ei, restoreExistingSession as en, ensureAdMobReady as er, TOURNAMENT_MODES as et, getSupportPriorityMeta as f, Globe as fi, modeToBannerId as fn, watchVerifiedAdMobRewardedAd as fr, DEFAULT_TERMS_CONDITIONS as ft, normalizeTicketStatus as g, FilePlay as gi, formatApkSizeLabel as gn, openCapacitorAuthBridge as gr, cacheProfileLocally as gt, markSupportNotificationRead as h, FileText as hi, formatApkReleaseDateTime as hn, isCapacitorNative as hr, applyReferralCode as ht, GoogleSignInButton as i, __esmMin as ia, MessageCircle as ii, subscribePublishedApkReleases as in, openAdMobPrivacyOptions as ir, DEFAULT_OFFICIAL_ANNOUNCEMENT_BODY as it, UpiMethodPhoto as j, Camera as ji, isNotificationRelevantToUser as jn, isOwnerEmail as jr, ensureUserProfile as jt, AgCoinIcon as k, CheckCheck as ki, hasInitializedNotificationBaseline as kn, googleProvider as kr, deleteMyPlayerAccount as kt, SUPPORT_WELCOME_SUBTEXT as l, KeyRound as li, validatePromoCode as ln, showInterstitialIfEligible as lr, DEFAULT_SUPPORT_EMAIL as lt, getTicketDisplayNumber as m, Film as mi, formatApkReleaseDate as mn, initCapacitorNativeBridge as mr, DEFAULT_WHATSAPP_CHANNEL_URL as mt, AdminApp as n, require_client as na, Paperclip as ni, submitUtrPayment as nn, isPrivacyOptionsAvailable as nr, DEFAULT_CONTACT_TEXT as nt, SupportChatThread as o, __toCommonJS as oa, Mail as oi, updateFullUserProfile as on, resolveAdMobUnitId as or, DEFAULT_PAYMENT_SETTINGS as ot, getSupportStatusMeta as p, Gamepad2 as pi, readCompressedImage as pn, clearPendingCapacitorAuth as pr, DEFAULT_TOURNAMENT_RULES as pt, queryCameraPermissionState as q, GoogleAuthProvider as qi, unsubscribeDevicePush as qn, Smartphone as qr, reconcilePendingAdMobRewards as qt, ToastBar as r, require_react as ra, Monitor as ri, submitWithdrawalRequest as rn, notifyNaturalScreenTransition as rr, DEFAULT_FAQ_TEXT as rt, SUPPORT_SELECTABLE_CATEGORIES as s, __toESM as sa, LogOut as si, updateImportanceNotice as sn, setSmartAutoAdAppActive as sr, DEFAULT_PRIVACY_POLICY as st, ErrorBoundary as t, __vitePreload as ta, Play as ti, sendResetPassword as tn, formatFriendlyAdError as tr, DEFAULT_ABOUT_TEXT as tt, createSupportTicketWithChat as u, History as ui, formatFirestoreTime as un, tickSmartAutoAdTimer as ur, DEFAULT_TELEGRAM_HANDLE as ut, subscribeSupportFaqs as v, EyeOff as vi, deleteInboxNotification as vn, resolveApiUrl as vr, claimDailyCheckInReward as vt, ScreenRecorderController as w, Clock as wi, getDefaultPushDestinationUrl as wn, app as wr, claimWatchAdsBonusTask as wt, uploadSupportAttachmentFile as x, Copy as xi, extractTicketIdFromPushInput as xn, ADMIN_EMAIL as xr, claimPlayGameTask as xt, subscribeSupportNotifications as y, ExternalLink as yi, deliverLocalOsNotification as yn, syncCapacitorFcmToken as yr, claimDailyLoginReward as yt, isAndroidDevice as z, limit as zi, markPushPromptDismissed as zn, UserPlus as zr, loginPlayerWithEmail as zt };

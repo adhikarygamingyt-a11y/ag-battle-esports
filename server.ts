@@ -34,6 +34,17 @@ import {
   validatePublicHttpsUrl,
   verifyHmacSha256Signature,
 } from './server/apkAutomation';
+import {
+  applyApiSecurityHeaders,
+  buildOwnerSecurityStatus,
+  getConfiguredOwnerEmail,
+  getEphemeralHmacKey,
+  isAllowedCorsOrigin,
+  isVerifiedOwnerIdentity,
+  redactSensitiveText,
+  safeLogWarn,
+  SlidingWindowRateLimiter,
+} from './server/apiSecurity';
 
 interface FirebaseAppletConfig {
   projectId: string;
@@ -129,8 +140,9 @@ const FCM_TOKENS_FILE = path.resolve(DATA_DIR, 'fcm-tokens.json');
 const ADMOB_STATE_FILE = path.resolve(DATA_DIR, 'admob-state.json');
 const ADMOB_METRICS_FILE = path.resolve(DATA_DIR, 'admob-metrics.json');
 const ADMOB_SECRET_FILE = path.resolve(DATA_DIR, 'admob-secret.key');
-const SUPER_ADMIN_EMAIL = 'adhikarygamingyt@gmail.com';
+const SUPER_ADMIN_EMAIL = getConfiguredOwnerEmail();
 const SUPER_ADMIN_UID = 'YQyQTr6i04dKU2UritZ22N9GgM13';
+const expressApiRateLimiter = new SlidingWindowRateLimiter(5000);
 const ALLOWED_ADMIN_ROLES = new Set([
   'owner',
   'super_admin',
@@ -531,7 +543,7 @@ function getAdMobHmacSecret(): string {
     fs.writeFileSync(ADMOB_SECRET_FILE, generated, { mode: 0o600 });
     return generated;
   } catch {
-    return crypto.createHash('sha256').update(ROOT_DIR + SUPER_ADMIN_UID).digest('hex');
+    return getEphemeralHmacKey();
   }
 }
 
@@ -1767,7 +1779,7 @@ function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string; subje
       setVapidDetails(subject, envPublic, envPrivate);
       return { publicKey: envPublic, privateKey: envPrivate, subject };
     } catch (err) {
-      console.warn('Invalid VAPID env keys, falling back to local keys:', err);
+      safeLogWarn('Invalid VAPID env keys, falling back to local keys', err);
     }
   }
 
@@ -1776,7 +1788,7 @@ function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string; subje
     setVapidDetails(subject, stored.publicKey, stored.privateKey);
     return { ...stored, subject };
   } catch (err) {
-    console.warn('Stored VAPID keys failed validation, regenerating:', err);
+    safeLogWarn('Stored VAPID keys failed validation, regenerating', err);
     const fresh = generateVAPIDKeys();
     ensureDataDir();
     fs.writeFileSync(
@@ -2776,23 +2788,46 @@ async function startServer(): Promise<void> {
   const httpServer = http.createServer(app);
   app.disable('x-powered-by');
   app.use((req: Request, res: Response, next: NextFunction) => {
-    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-    const isCapacitorOrigin =
-      origin === 'https://localhost' ||
-      origin === 'http://localhost' ||
-      origin === 'capacitor://localhost' ||
-      origin === 'ionic://localhost' ||
-      origin === 'https://ag-battle.vercel.app';
-    if (isCapacitorOrigin && req.path.startsWith('/api/')) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-      res.setHeader(
-        'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-Recording-Id, X-Recording-Mime, X-AG-Publish-Signature'
-      );
+    applyApiSecurityHeaders(res);
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (req.path.startsWith('/api/')) {
+      if (origin && isAllowedCorsOrigin(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        res.setHeader(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-Recording-Id, X-Recording-Mime, X-AG-Publish-Signature'
+        );
+      }
       if (req.method === 'OPTIONS') {
+        if (origin && !isAllowedCorsOrigin(origin)) {
+          res.status(403).json({ error: 'Origin not allowed' });
+          return;
+        }
         res.status(204).end();
         return;
+      }
+      if (req.path !== '/api/health') {
+        const fwd = String(req.headers['x-forwarded-for'] || '');
+        const clientIp = (fwd.split(',')[0] || req.socket?.remoteAddress || 'unknown').trim().slice(0, 64);
+        const isSensitiveRoute =
+          req.path.startsWith('/api/admin/') ||
+          req.path.startsWith('/api/webhooks/') ||
+          req.path.startsWith('/api/admob/reward/') ||
+          req.path === '/api/push/send' ||
+          req.path === '/api/push/test-self';
+        const limitResult = expressApiRateLimiter.check(
+          `${isSensitiveRoute ? 'strict' : 'std'}:${clientIp}:${req.path.split('/').slice(0, 4).join('/')}`,
+          isSensitiveRoute ? 45 : 240,
+          60_000
+        );
+        res.setHeader('X-RateLimit-Remaining', String(limitResult.remaining));
+        if (!limitResult.allowed) {
+          res.setHeader('Retry-After', String(limitResult.retryAfterSec));
+          res.status(429).json({ error: 'Too many requests. Please try again shortly.' });
+          return;
+        }
       }
     }
     next();
@@ -7321,7 +7356,10 @@ async function startServer(): Promise<void> {
         admobReport = {
           ...admobReport,
           configured: true,
-          error: err instanceof Error ? err.message : 'Unable to query AdMob Reporting API.',
+          error:
+            err instanceof Error
+              ? redactSensitiveText(err)
+              : 'Unable to query AdMob Reporting API.',
         };
       }
     }
@@ -7356,6 +7394,27 @@ async function startServer(): Promise<void> {
       uptimeSec: Math.round(process.uptime()),
       timestampMs: Date.now(),
     });
+  });
+
+  // Owner-only API Key & Security Status (boolean flags only — never exposes secret values)
+  app.get('/api/admin/security-status', async (req: Request, res: Response) => {
+    const authResult = await verifyFirebaseUser(req);
+    if (!authResult) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (
+      !isVerifiedOwnerIdentity({
+        uid: authResult.decoded.uid,
+        email: authResult.decoded.email,
+        emailVerified: authResult.decoded.email_verified,
+      })
+    ) {
+      res.status(403).json({ error: 'Owner account verification required' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(buildOwnerSecurityStatus('express'));
   });
 
   app.get('/api/admin/system-health', async (req: Request, res: Response) => {

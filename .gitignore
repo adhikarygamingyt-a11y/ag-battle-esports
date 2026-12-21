@@ -1,9 +1,37 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
 .DS_Store
 *.log
-.env*
+
+# Environment files & local secrets (keep .env.example public with placeholders only)
+.env
+.env.*
 !.env.example
+*.secret
+secrets/
 .data/
+.vercel/
+
+# Private keys, certificates, & cloud service account credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*service-account*.json
+*serviceAccount*.json
+firebase-adminsdk*.json
+google-cloud-credentials*.json
+credentials.json
+
+# Android signing keystores & machine-local SDK config
+*.jks
+*.keystore
+android/local.properties
+android/app/release/
+android/key.properties
+android/signing.properties

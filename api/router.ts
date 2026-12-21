@@ -19,20 +19,40 @@ import {
   validatePublicHttpsUrl,
   verifyHmacSha256Signature,
 } from '../server/apkAutomation';
+import {
+  applyApiSecurityHeaders,
+  buildOwnerSecurityStatus,
+  getConfiguredOwnerEmail,
+  getEphemeralHmacKey,
+  isAllowedCorsOrigin,
+  isVerifiedOwnerIdentity,
+  redactSensitiveText,
+  SlidingWindowRateLimiter,
+} from '../server/apiSecurity';
+import firebaseAppletConfig from '../firebase-applet-config.json';
 
 const FIREBASE_PROJECT_ID =
-  process.env.FIREBASE_PROJECT_ID || 'gen-lang-client-0372029095';
+  process.env.FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId || 'gen-lang-client-0372029095';
 const FIREBASE_DATABASE_ID =
-  process.env.FIREBASE_DATABASE_ID || 'agbattle-india-mumbai';
+  process.env.FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId || 'agbattle-india-mumbai';
 const FIREBASE_WEB_API_KEY =
-  process.env.FIREBASE_WEB_API_KEY ||
-  process.env.VITE_FIREBASE_API_KEY ||
-  'AIzaSyDShiAbrFn5kq3682Wv88lcBjfBr5_noBg';
-const OWNER_EMAIL = 'adhikarygamingyt@gmail.com';
-const ADMOB_REWARD_HMAC_SECRET =
-  process.env.ADMOB_REWARD_HMAC_SECRET ||
-  process.env.ADMOB_SSV_KEY ||
-  'ag_battle_admob_reward_hmac_v1';
+  (process.env.FIREBASE_WEB_API_KEY || '').trim() ||
+  (process.env.VITE_FIREBASE_API_KEY || '').trim() ||
+  firebaseAppletConfig.apiKey ||
+  '';
+const OWNER_EMAIL = getConfiguredOwnerEmail();
+const apiRateLimiter = new SlidingWindowRateLimiter(5000);
+
+function getAdMobRewardHmacSecret(): string {
+  const fromEnv = (
+    process.env.ADMOB_REWARD_HMAC_SECRET ||
+    process.env.ADMOB_SSV_HMAC_SECRET ||
+    process.env.ADMOB_SSV_KEY ||
+    ''
+  ).trim();
+  if (fromEnv.length >= 16) return fromEnv;
+  return getEphemeralHmacKey();
+}
 
 function getServerAdminMessaging() {
   try {
@@ -735,7 +755,15 @@ async function isAuthorizedAdmin(
   caller: VerifiedCaller,
   requiredPermission?: string
 ): Promise<boolean> {
-  if (caller.email === OWNER_EMAIL) return true;
+  if (
+    isVerifiedOwnerIdentity({
+      uid: caller.uid,
+      email: caller.email,
+      emailVerified: caller.emailVerified,
+    })
+  ) {
+    return true;
+  }
   try {
     const docResp = await fetch(
       `${getFirestoreDocsBase()}/admins/${encodeURIComponent(caller.uid)}`,
@@ -862,7 +890,7 @@ function signRewardPayload(
       ? `${uid}:${nonce}:${placement}:${coins}:${expiresAtMs}`
       : `${uid}:${nonce}:${placement}:${coins}:${expiresAtMs}:${purpose}`;
   const rawHmac = crypto
-    .createHmac('sha256', ADMOB_REWARD_HMAC_SECRET)
+    .createHmac('sha256', getAdMobRewardHmacSecret())
     .update(payload)
     .digest('hex');
   return purpose === 'watch_and_earn'
@@ -871,21 +899,52 @@ function signRewardPayload(
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
-  const origin = String(req.headers.origin || '');
-  if (origin) {
+  applyApiSecurityHeaders(res);
+
+  const origin = String(req.headers.origin || '').trim();
+  if (origin && isAllowedCorsOrigin(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version, X-AG-Publish-Signature'
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
   }
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Apk-Filename, X-Apk-Version');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
 
   if (req.method === 'OPTIONS') {
+    if (origin && !isAllowedCorsOrigin(origin)) {
+      sendJson(res, 403, { error: 'Origin not allowed' });
+      return;
+    }
     res.statusCode = 204;
     res.end();
     return;
   }
 
   const pathname = getApiPathname(req).replace(/\/+$/, '') || '/api/health';
+
+  // Sliding-window rate limiting to prevent abuse and brute force attacks
+  if (pathname !== '/api/health') {
+    const clientIp = getClientIp(req);
+    const isSensitiveRoute =
+      pathname.startsWith('/api/admin/') ||
+      pathname.startsWith('/api/webhooks/') ||
+      pathname.startsWith('/api/admob/reward/') ||
+      pathname === '/api/push/send' ||
+      pathname === '/api/push/test-self';
+    const limitResult = apiRateLimiter.check(
+      `${isSensitiveRoute ? 'strict' : 'std'}:${clientIp}:${pathname.split('/').slice(0, 4).join('/')}`,
+      isSensitiveRoute ? 45 : 180,
+      60_000
+    );
+    res.setHeader('X-RateLimit-Remaining', String(limitResult.remaining));
+    if (!limitResult.allowed) {
+      res.setHeader('Retry-After', String(limitResult.retryAfterSec));
+      sendJson(res, 429, { error: 'Too many requests. Please try again shortly.' });
+      return;
+    }
+  }
 
   // 1. Health check
   if (pathname === '/api/health' && req.method === 'GET') {
@@ -896,6 +955,27 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
       uptimeSec: Math.round(process.uptime()),
       timestampMs: Date.now(),
     });
+    return;
+  }
+
+  // 1B. Owner-only API Key & Security Status (returns boolean configured flags only — never secret values)
+  if (pathname === '/api/admin/security-status' && req.method === 'GET') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    if (
+      !isVerifiedOwnerIdentity({
+        uid: caller.uid,
+        email: caller.email,
+        emailVerified: caller.emailVerified,
+      })
+    ) {
+      sendJson(res, 403, { error: 'Owner account verification required' });
+      return;
+    }
+    sendJson(res, 200, buildOwnerSecurityStatus('vercel-serverless'));
     return;
   }
 
@@ -1776,7 +1856,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         admobReport = {
           ...admobReport,
           configured: true,
-          error: err instanceof Error ? err.message : 'Unable to query AdMob Reporting API.',
+          error:
+            err instanceof Error
+              ? redactSensitiveText(err)
+              : 'Unable to query AdMob Reporting API.',
         };
       }
     }

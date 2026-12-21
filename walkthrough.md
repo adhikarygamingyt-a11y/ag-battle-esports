@@ -1,123 +1,124 @@
 # Security Summary
 
-**Reviewed Files**: 9 (`server.ts`, `firestore.rules`, `src/apps/AdminApp.tsx`, `src/apps/PlayerApp.tsx`, `src/components/EarnViews.tsx`, `.env.example`, `.github/workflows/build-android-apk.yml`, `android/app/build.gradle`, `package.json`)
-**Issues Resolved**: 5
+**Reviewed Files**: 14 (`server/apiSecurity.ts`, `api/router.ts`, `server.ts`, `server/apkAutomation.ts`, `src/components/AdminApiSecurityPanel.tsx`, `src/components/AdminCustomizer.tsx`, `src/firebase.ts`, `firestore.rules`, `.gitignore`, `.env.example`, `public/assets/aistudio/*`, `firebase-applet-config.json`, `google-services.json`, `package.json`)
+**Issues Resolved**: 9
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
-| Host & Protocol Header Injection | `server.ts` | 3455 | `/api/app/version`, `/capacitor.config.json`, and `/config.xml` built `liveUrl` directly from unvalidated `x-forwarded-host` / `host` / `x-forwarded-proto` headers. | Medium | Fixed | Added `resolveSafeLiveOrigin(req)` restricting protocols to `http`/`https`, validating hostname syntax via regex + `URL` parsing, and falling back to a trusted origin. |
-| AdMob Reward Integrity & Caps | `server.ts` | 3945, 4111 | `/api/admob/reward/session` trusted client `expectedCoins` bounds loosely, and `/api/admob/reward/verify` allowed rapid claims or omitted daily cap / format match / minimum watch duration enforcement when SSV wasn't forced. | High | Fixed | Synced caps from `settings/public` with a 60s TTL cache, added `MIN_AD_WATCH_MS` (`3000ms`), format matching, per-day claim limits, and optional `ADMOB_REQUIRE_SSV=true` strict server-to-server verification toggle. |
-| Non-Atomic Metric File Writes | `server.ts` | 534 | `recordAdMobMetric` wrote directly to `admob-metrics.json`, risking partial/corrupt reads under concurrent updates. | Low | Fixed | Switched to temp-file (`0o600`) write + atomic `fs.renameSync`. |
-| Unbounded Firestore Field Lengths & Queries | `firestore.rules`, `src/apps/AdminApp.tsx`, `src/apps/PlayerApp.tsx` | `firestore.rules:120` | `PublicSettings` and `UserProfile` optional string/boolean/numeric fields lacked uniform size bounds, and real-time `onSnapshot` listeners had no upper `limit(...)`. | Medium | Fixed | Added modular schema/type/length validation helpers across `PublicSettings` and `UserProfile` fields matching `firebase-blueprint.json`, deployed updated rules, and bounded all Admin & Player Firestore listeners with `limit(...)`. |
-| Admin Render Hook Crash & Spin Timer Leak | `src/apps/AdminApp.tsx`, `src/components/EarnViews.tsx` | `AdminApp.tsx:1445`, `EarnViews.tsx:255` | `AdminApp` placed `useMemo` and `useEffect` hooks after early return gates (`Rendered more hooks than during the previous render`), and `EarnViews` held an uncleaned `setTimeout` during spin animation. | High | Fixed | Hoisted all hooks and derived `useMemo` calculations above every early return in `AdminApp` and added `spinTimerRef` cleanup on unmount in `EarnViews`. |
+| Hardcoded Reward Signing Secret | `api/router.ts` | 32 | `ADMOB_REWARD_HMAC_SECRET` fell back to the public string literal `'ag_battle_admob_reward_hmac_v1'`, letting anyone who clones the repo forge rewarded ad signatures. | High | Fixed | Removed the hardcoded fallback and switched to `process.env` with a per-instance random CSPRNG key (`getEphemeralHmacKey()`). |
+| Predictable HMAC Secret Fallback | `server.ts` | 534 | If `.data/admob-secret.key` could not be read or written, the Express server derived its signing key from `ROOT_DIR + SUPER_ADMIN_UID`, which are guessable values. | High | Fixed | Replaced the deterministic hash fallback with a random in-memory CSPRNG key (`getEphemeralHmacKey()`). |
+| Reflected Cross-Origin Access | `api/router.ts`, `server.ts` | `api/router.ts:874`, `server.ts:2778` | The Vercel API router echoed any incoming `Origin` header into `Access-Control-Allow-Origin`, letting untrusted websites make cross-origin API calls. | High | Fixed | Implemented a strict `isAllowedCorsOrigin()` allowlist in shared `server/apiSecurity.ts` across both runtimes, rejecting untrusted preflight requests with `403`. |
+| Unverified Owner Email Bypass | `api/router.ts` | 738 | Owner check matched `caller.email === OWNER_EMAIL` without requiring `caller.emailVerified === true`. | High | Fixed | Updated both runtimes to use `isVerifiedOwnerIdentity()`, which strictly requires verified email (or pinned owner UID). |
+| Unreferenced Legacy Prototype Password | `public/assets/aistudio/core_e4b2aabd.js` | 5 | Five unused legacy prototype files in `public/assets/aistudio/` (including `ADMIN_PASS: 'admin123'`) were copied verbatim into `dist/` and Android web assets. | Medium | Fixed | Deleted all 5 unreferenced legacy files (`core_e4b2aabd.js`, `admin_a7f6ab33.js`, `app_8047d98c.js`, `admin_7605a5db.html`, `index_d843a97e.html`), rebuilt `dist/`, and re-synced Android assets. |
+| Duplicated Firebase Web Key Literal | `api/router.ts` | 27 | Backend duplicated the Firebase Web API key literal instead of reading environment variables or shared project config. | Low | Fixed | Switched to `process.env.FIREBASE_WEB_API_KEY` (with `VITE_FIREBASE_API_KEY` / `firebase-applet-config.json` fallback) so forks configure their own project cleanly. |
+| Missing Rate Limiting & Response Headers | `api/router.ts`, `server.ts` | `api/router.ts:888`, `server.ts:2777` | No uniform sliding-window rate limiting or standard security response headers (`nosniff`, `Referrer-Policy`, `Permissions-Policy`) across `/api/*` endpoints. | Medium | Fixed | Added `SlidingWindowRateLimiter` (stricter limits on `/api/admin/*`, `/api/webhooks/*`, `/api/admob/reward/*`, `/api/push/send`) returning `429` + `Retry-After`, plus iframe-safe response headers via `applyApiSecurityHeaders()`. |
+| Error Message & Log Secret Leakage | `api/router.ts`, `server.ts` | `api/router.ts:1859`, `server.ts:1770, 7359` | Raw VAPID validation errors and AdMob OAuth error descriptions could echo tokens or credentials into logs or admin API responses. | Medium | Fixed | Added `redactSensitiveText()` and `safeLogWarn()` to scrub Bearer tokens, API keys, OAuth secrets, and private key blocks before logging or returning errors. |
+| Incomplete Git Secret Exclusions & Env Template | `.gitignore`, `.env.example` | 1 | `.gitignore` did not exclude `*.jks`, `*.keystore`, `*.pem`, `*.key`, `*service-account*.json`, `firebase-adminsdk*.json`, `android/local.properties`, or `.vercel/`. `.env.example` omitted several server env vars. | High | Fixed | Hardened `.gitignore` for all credential/keystore/local-config patterns and updated `.env.example` with empty placeholder-only entries for all server variables. |
+| External Key Restrictions & Secret Rotation | Google Cloud / Vercel / GitHub Secrets | External | Firebase Web (`firebase-applet-config.json`) and Android (`google-services.json`) client identifiers are public by design and rely on console restrictions; production signing secrets must be set in host dashboards. | Medium | Needs Follow-Up | Restrict Firebase Web key by HTTP referrer and Android key by `com.agbattle.app` + SHA-1/SHA-256 in Google Cloud Console; set `ADMOB_REWARD_HMAC_SECRET` and other optional secrets in Vercel/Cloud Run/GitHub Secrets. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| Firebase Auth & Admin RBAC | `server.ts`, `firestore.rules` | Privileged `/api/push/*`, `/api/camera/sessions`, and `/api/admob/reporting` endpoints verify Firebase ID tokens and check active admin roles/permissions; `firestore.rules` enforces verified identity, role claims, and immutable owner protection. |
-| Server-Side Secrets & OAuth/AdMob Keys | `server.ts`, `.env.example` | Signing secrets, GitHub tokens, VAPID private keys, and AdMob reporting credentials stay strictly in `process.env` or `0o600` server files and are never exposed in client bundles. |
-| SSRF & Web Push Endpoints | `server.ts` | Push subscription endpoints enforce `https:` only and reject localhost, `.local`/`.internal`, and raw IP addresses (`isPrivateOrDisallowedHost`); IP geo lookup ignores private/loopback IPs. |
-| Dependency Audit (`bun audit`) | `package.json`, `bun.lock` | Audited lockfile dependencies: 0 issues in custom code; 28 upstream advisories sit exclusively inside transitive build/SDK packages (`tar`, `glob`, `minimatch` in Capacitor/ESLint/Vite PWA tooling, and `@grpc/grpc-js` in Firebase SDK). Left unpinned major upgrades untouched to preserve Android Capacitor 7 compatibility. |
+| Owner-Only API Security Status | `server/apiSecurity.ts`, `api/router.ts`, `server.ts`, `src/components/AdminApiSecurityPanel.tsx` | `GET /api/admin/security-status` enforces verified owner identity (`401` unauthenticated, `403` non-owner) and returns boolean configured flags only — never secret values, prefixes, lengths, or hashes. |
+| Server-Side Secrets & Backend Proxy | `server.ts`, `api/router.ts`, `.env.example` | Gemini, GitHub token, Firebase service account, AdMob OAuth/HMAC, VAPID private key, Vercel deploy hook, and APK webhook secret are read solely from backend `process.env` and never bundled into `dist/`. |
+| Public GitHub Clone Simulation | Simulated clone test (clean copy excluding ignored files) | Verified zero private secrets, zero `.env` files, zero `.data/` files, zero keystores, zero `local.properties`, and zero legacy hardcoded passwords in the simulated public clone, built `dist/`, and synced Android assets. |
+| Earlier Hardened Protections | `server.ts`, `server/apkAutomation.ts`, `firestore.rules` | Host/protocol header validation (`resolveSafeLiveOrigin`), SSRF IP blocking on APK URLs & Web Push endpoints, constant-time HMAC webhook verification, AdMob reward duration/daily cap checks, and strict Firestore RBAC remain intact. |
+| Dependency Audit (`bun audit`) | `package.json`, `bun.lock` | Audited lockfile dependencies: 0 issues in custom app code. Existing advisories (22 high, 5 moderate, 1 low) are inside transitive build/SDK packages (`tar`, `glob`, `minimatch` via Capacitor/ESLint/Vite PWA, and `@grpc/grpc-js` via Firebase SDK). Left unpinned major upgrades untouched to preserve Capacitor 7 Android compatibility. |
 
 ---
 
 ## PoC Verification
 
-### 1. Header-Injected `liveUrl` Phishing / Redirect Prevention
-
+### 1. Forged Rewarded Ad HMAC Signature Using Public Fallback Key
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unvalidated Host / Protocol Header Trust |
-| Impact | Medium |
-| Affected File | `server.ts:3455` |
-| Test Scenario | Request `GET /api/app/version` with malicious `X-Forwarded-Host: evil.attacker.com/phish@trusted.com` and `X-Forwarded-Proto: javascript` |
-
-#### How It Was Fixed
-Added `resolveSafeLiveOrigin(req)` in `server.ts:3455-3486` to strictly allowlist `http`/`https` protocols, verify the first host token matches `^[a-zA-Z0-9.-]{1,253}(:[0-9]{1,5})?$` without a leading `.`, and cross-check `parsed.host === rawHost` via `new URL(...)`, falling back to `APP_URL` or `DEFAULT_LIVE_ORIGIN`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Request enters `GET /api/app/version` (`server.ts:3488`) | Calls `resolveSafeLiveOrigin(req)` |
-| 2 | `rawProto` (`javascript`) fails `rawProto === 'http' \|\| rawProto === 'https'` (`server.ts:3460`) | Normalizes protocol to `'https'` |
-| 3 | `rawHost` (`evil.attacker.com/phish@trusted.com`) fails regex `/^[a-zA-Z0-9.-]{1,253}(:[0-9]{1,5})?$/` (`server.ts:3464`) | Skips untrusted host and falls back to `DEFAULT_LIVE_ORIGIN` (`server.ts:3485`) |
-
-#### Conclusion
-**Fix Verified** - Forged path, `@`, whitespace, or non-HTTP scheme headers cannot alter the `liveUrl` returned to mobile clients.
-
----
-
-### 2. Instant AdMob Reward Claim & Format Tampering Prevention
-
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Insufficient Reward Claim & Timing Verification |
+| Issue Type | Hardcoded Signing Secret |
 | Impact | High |
-| Affected File | `server.ts:4111` |
-| Test Scenario | Client opens `/api/admob/reward/session` for `rewarded` (10 coins) and immediately calls `POST /api/admob/reward/verify` 400ms later with tampered `format: "rewarded_interstitial"` or beyond the daily limit |
+| Affected File | `api/router.ts:32` |
+| Test Scenario | Attacker clones public GitHub repo, takes `'ag_battle_admob_reward_hmac_v1'`, and signs a fake rewarded ad token |
 
 #### How It Was Fixed
-Bound `/api/admob/reward/session` and `/api/admob/reward/verify` to cached server-side `settings/public` caps (`getPublicAdMobRewardCaps`, `server.ts:3945`), enforced `body.format === session.format`, checked `prevClaimsToday >= caps.dailyLimit`, required native client completion plus `now - session.createdAtMs >= MIN_AD_WATCH_MS` (`3000ms`), and respected `ADMOB_REQUIRE_SSV=true` when enabled.
+Removed the literal fallback secret and routed signing through `getAdMobRewardHmacSecret()`, reading `process.env.ADMOB_REWARD_HMAC_SECRET` / `ADMOB_SSV_HMAC_SECRET` / `ADMOB_SSV_KEY` or generating a 32-byte random CSPRNG key in memory via `getEphemeralHmacKey()`.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | Tampered verify request reaches `POST /api/admob/reward/verify` (`server.ts:4111`) | Authenticated user & session loaded |
-| 2 | `body.format !== session.format` checked (`server.ts:4143`) | Returns `400 Ad format mismatch` |
-| 3 | If format matches, `now - session.createdAtMs < MIN_AD_WATCH_MS` checked (`server.ts:4192`) and `prevClaimsToday >= caps.dailyLimit` checked (`server.ts:4172`) | Rejects rapid scripted calls (`400`) and excess daily claims (`429`) before setting `session.consumed = true` |
+| 1 | `signRewardPayload()` requests signing key via `getAdMobRewardHmacSecret()` (`api/router.ts:865`) | Calls env lookup, never reads a hardcoded string |
+| 2 | If env var is unset, `getEphemeralHmacKey()` returns a 64-hex random CSPRNG key (`server/apiSecurity.ts:242`) | Forged signature from public repo fails verification |
+| 3 | Unit check confirmed key length is 64 hex chars and does not contain `'ag_battle'` | **Handled Safely** |
 
 #### Conclusion
-**Fix Verified** - Replay, format swapping, premature completion claims, and daily cap bypasses are rejected before coins can be credited.
+**Fix Verified** - Attackers cloning the public repository can no longer reproduce the backend HMAC signing key.
 
 ---
 
-### 3. Oversized Firestore Settings / Profile Payload Rejection
-
+### 2. Untrusted Cross-Origin API Request & Preflight Attack
 #### Summary
 | Field | Value |
 |---|---|
-| Issue Type | Unbounded Schema Field Validation & Uncapped Snapshot Reads |
-| Impact | Medium |
-| Affected File | `firestore.rules:120` |
-| Test Scenario | Compromised client or moderator attempts to write a 20,000-char string into `settings/public.rulesText` or a non-boolean into `admobRewardedEnabled` |
-
-#### How It Was Fixed
-Added explicit type and byte-length guards (`isValidPublicSettingsBranding`, `isValidPublicSettingsContent`, `isValidPublicSettingsAdMob`, and split `UserProfile` field validators) aligned with `firebase-blueprint.json`, linted with `@firebase/eslint-plugin-security-rules`, deployed live, and bounded client `onSnapshot` listeners with `limit(...)`.
-
-#### Step-by-Step Trace
-| Step | What Happens in the Code | Outcome |
-|---|---|---|
-| 1 | Client submits `setDoc` / `updateDoc` on `settings/public` | Evaluated by Firestore rules engine |
-| 2 | `isValidPublicSettingsBranding(data)` evaluates `data.rulesText.size() <= 5000` (`firestore.rules:129`) | Condition evaluates `false` |
-| 3 | Rule write predicate denies mutation | **Blocked with `PERMISSION_DENIED`** |
-
-#### Conclusion
-**Fix Verified** - Malformed types and oversized payloads are rejected at the Firestore security rules layer before reaching storage.
-
----
-
-### 4. React Conditional Hook Order Stability Fix
-
-#### Summary
-| Field | Value |
-|---|---|
-| Issue Type | Client Crash / Conditional Hook Invocation |
+| Issue Type | Permissive / Reflected CORS |
 | Impact | High |
-| Affected File | `src/apps/AdminApp.tsx:1445` |
-| Test Scenario | Admin panel renders initial loading/auth gate (`!authReady \|\| checkingGrant \|\| seeding`), then transitions to authenticated dashboard state in mobile viewport |
+| Affected File | `api/router.ts:874`, `server.ts:2778` |
+| Test Scenario | Malicious website sends `OPTIONS` and `GET /api/admin/security-status` with `Origin: https://evil-attacker.example` |
 
 #### How It Was Fixed
-Moved all derived metrics, `navItems` (`useMemo`), and the active-tab fallback `useEffect` (`src/apps/AdminApp.tsx:1360-1453`) strictly above every conditional `return` gate (`line 1455` and `line 1472`) so every render executes the identical sequence of hooks.
+Enforced `isAllowedCorsOrigin()` allowlisting official AG BATTLE, Capacitor, AI Studio Cloud Run preview, and configured `APP_URL`/`ALLOWED_ORIGINS` origins only.
 
 #### Step-by-Step Trace
 | Step | What Happens in the Code | Outcome |
 |---|---|---|
-| 1 | `AdminApp` mounts with `authReady = false` | Executes all `useState`, `useMemo`, and `useEffect` hooks before returning loading gate |
-| 2 | `onAuthStateChanged` resolves `authReady = true` and `authorizedAdmin = true` | Re-runs exact same hooks before rendering full dashboard |
-| 3 | React reconciler compares hook counts across renders | Hook count & order match 100%, no ErrorBoundary crash |
+| 1 | Live `OPTIONS` request with `Origin: https://evil-attacker.example` enters Express middleware (`server.ts:2786`) | `isAllowedCorsOrigin()` returns `false` |
+| 2 | Middleware rejects preflight immediately | Returned **`403 Forbidden`** with no `Access-Control-Allow-Origin` header |
+| 3 | Live `OPTIONS` request with `Origin: https://ag-battle.vercel.app` enters middleware | Returned **`204 No Content`** with matching origin and `Vary: Origin` |
 
 #### Conclusion
-**Fix Verified** - Auth transitions on mobile and desktop no longer trigger `Rendered more hooks than during the previous render`.
+**Fix Verified** - Untrusted third-party sites are blocked from making cross-origin API calls while official web and mobile origins continue working normally.
+
+---
+
+### 3. Unauthorized Access to Owner-Only API Security Status
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Missing Owner Authorization / Secret Exposure |
+| Impact | High |
+| Affected File | `server.ts:7361`, `api/router.ts:914` |
+| Test Scenario | Unauthenticated caller, regular player, or unverified email matching owner requests `GET /api/admin/security-status` |
+
+#### How It Was Fixed
+Added strict token verification followed by `isVerifiedOwnerIdentity()`, returning `401` when unauthenticated and `403` for non-owners or unverified emails. The response payload is generated by `buildOwnerSecurityStatus()`, which outputs boolean configured flags only.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Live unauthenticated `GET /api/admin/security-status` reaches handler | Returned **`401 Unauthorized`** with `X-Content-Type-Options: nosniff` and `X-RateLimit-Remaining: 44` |
+| 2 | Unverified owner email & regular player passed to `isVerifiedOwnerIdentity()` in automated test | Both rejected (`false`) |
+| 3 | Dummy `GITHUB_TOKEN` set in env and passed through `buildOwnerSecurityStatus()` | JSON response contained `configured: true` only; raw token string absent |
+
+#### Conclusion
+**Fix Verified** - Only the verified owner account can inspect integration status, and raw secret values are never transmitted to the browser.
+
+---
+
+### 4. Abuse / Brute-Force Rate Limiting & Secret Log Redaction
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Missing Rate Limiting & Secret Leakage in Logs |
+| Impact | Medium |
+| Affected File | `server/apiSecurity.ts:154`, `server/apiSecurity.ts:219` |
+| Test Scenario | Burst of requests exceeding per-window quota, and error string containing a Bearer token + `client_secret=...` |
+
+#### How It Was Fixed
+Added memory-bounded `SlidingWindowRateLimiter` returning `429 Too Many Requests` with `Retry-After`, and `redactSensitiveText()` scrubbing token/key patterns before logging or returning OAuth errors.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | 3rd request arrives within a 2-request window in automated test | `allowed: false`, `retryAfterSec >= 1` |
+| 2 | Error string with Bearer JWT and `client_secret=supersecret123` passed to `redactSensitiveText()` | Both values replaced with `[REDACTED]` |
+
+#### Conclusion
+**Fix Verified** - High-frequency abuse is throttled and sensitive values cannot leak through sanitized error responses or warning logs.

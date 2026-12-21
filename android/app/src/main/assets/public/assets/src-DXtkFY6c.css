@@ -5310,6 +5310,16 @@
     }
   }
 
+  .bg-sky-950\/60 {
+    background-color: #052f4a99;
+  }
+
+  @supports (color: color-mix(in lab, red, red)) {
+    .bg-sky-950\/60 {
+      background-color: color-mix(in oklab, var(--color-sky-950) 60%, transparent);
+    }
+  }
+
   .bg-slate-50 {
     background-color: var(--color-slate-50);
   }
