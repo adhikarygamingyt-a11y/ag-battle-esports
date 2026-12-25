@@ -73,7 +73,11 @@ export type RewardLogType =
   | 'watch_ad_bonus'
   | 'spin_win'
   | 'join_task'
-  | 'play_task';
+  | 'play_task'
+  | 'mission_profile'
+  | 'mission_tournaments'
+  | 'mission_announcements'
+  | 'mission_referral';
 
 export interface PublicSettings {
   appName: string;
@@ -132,6 +136,10 @@ export interface PublicSettings {
   watchAdBonusCoins?: number;
   joinTaskCoins?: number;
   playTaskCoins?: number;
+  missionProfileCoins?: number;
+  missionTourCoins?: number;
+  missionAnnCoins?: number;
+  missionReferralCoins?: number;
   spinsDailyLimit?: number;
   spinSlicesCsv?: string;
   adDurationSeconds?: number;

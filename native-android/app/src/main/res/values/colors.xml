@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ag_navy_bg">#FF04060B</color>
+    <color name="ag_navy_surface">#FF0B1530</color>
+    <color name="ag_electric_blue">#FF1EA1FF</color>
+    <color name="ag_ember_red">#FFEF4444</color>
+    <color name="ag_amber">#FFF59E0B</color>
+    <color name="ag_gold">#FFFACC15</color>
+</resources>

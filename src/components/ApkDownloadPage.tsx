@@ -503,7 +503,7 @@ export function ApkDownloadPage() {
   const activeScreen = activeScreenIdx !== null ? PREVIEW_SCREENS[activeScreenIdx] : null;
 
   return (
-    <div className="min-h-screen min-h-dvh bg-[#040711] text-[#f1f5f9] selection:bg-[#1e90ff]/30">
+    <div className="h-dvh w-full overflow-y-auto overflow-x-hidden ag-safe-top ag-safe-bottom bg-[#040711] text-[#f1f5f9] selection:bg-[#1e90ff]/30">
       {/* Subtle Top Atmospheric Field */}
       <div
         className="fixed inset-x-0 top-0 h-[560px] pointer-events-none"

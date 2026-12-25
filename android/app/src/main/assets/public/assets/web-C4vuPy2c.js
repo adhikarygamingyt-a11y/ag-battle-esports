@@ -1,4 +1,4 @@
-import { Kr as WebPlugin } from "./src-CP6O5Z7T.js";
+import { Qr as WebPlugin } from "./src-DFcCPrhJ.js";
 // node_modules/@capacitor/browser/dist/esm/web.js
 var BrowserWeb = class extends WebPlugin {
 	constructor() {

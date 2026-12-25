@@ -204,7 +204,7 @@ export function NotificationActivitySheet({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[70] h-dvh w-full overflow-hidden ag-safe-top bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
@@ -214,13 +214,13 @@ export function NotificationActivitySheet({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 48, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-            className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-[#223564] bg-white dark:bg-[#0a132a] text-slate-900 dark:text-white max-h-[88vh] flex flex-col shadow-2xl overflow-hidden"
+            className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 dark:border-[#223564] bg-white dark:bg-[#0a132a] text-slate-900 dark:text-white max-h-[85dvh] min-h-0 flex flex-col shadow-2xl overflow-hidden ag-safe-bottom"
           >
             {/* Mobile Sheet Drag Handle */}
-            <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/15 mx-auto mt-3 mb-1 sm:hidden" />
+            <div className="shrink-0 w-10 h-1.5 rounded-full bg-slate-300 dark:bg-white/15 mx-auto mt-3 mb-1 sm:hidden" />
 
             {/* Sheet Header */}
-            <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-[#1c2d54] flex items-center justify-between gap-2">
+            <div className="shrink-0 px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-[#1c2d54] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-9 h-9 rounded-2xl bg-amber-500/15 dark:bg-[#132248] text-amber-600 dark:text-amber-300 flex items-center justify-center shrink-0">
                   <Bell className="w-4 h-4" />
@@ -295,7 +295,7 @@ export function NotificationActivitySheet({
             </div>
 
             {/* Category & Read Filter Tabs with per-category unread counts */}
-            <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-[#081024] border-b border-slate-200 dark:border-[#1c2d54] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="shrink-0 px-3.5 py-2.5 bg-slate-50 dark:bg-[#081024] border-b border-slate-200 dark:border-[#1c2d54] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {FILTER_OPTIONS.map((opt) => {
                 const selected = activeFilter === opt.id;
                 const count =
@@ -325,7 +325,7 @@ export function NotificationActivitySheet({
             </div>
 
             {/* Mobile Tray Alert Controls */}
-            <div className="px-4 py-2.5 bg-[#0e1936] border-b border-[#1c2d54] flex flex-wrap items-center justify-between gap-2">
+            <div className="shrink-0 px-4 py-2.5 bg-[#0e1936] border-b border-[#1c2d54] flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <BellRing
                   className={`w-4 h-4 shrink-0 ${
@@ -365,7 +365,7 @@ export function NotificationActivitySheet({
             </div>
 
             {/* Feed List */}
-            <div className="flex-1 overflow-y-auto divide-y divide-[#17254a]">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-[#17254a]">
               {filteredItems.length === 0 ? (
                 <div className="py-12 px-6 text-center space-y-2">
                   <div className="w-12 h-12 rounded-2xl bg-[#132248] text-slate-400 flex items-center justify-center mx-auto">

@@ -12,7 +12,9 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Sparkles,
   Trophy,
+  UserCheck,
   Users,
   X,
   Zap,
@@ -21,25 +23,30 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_LOGO_URL } from '../firebase';
 import { AnimatedAgCoinBalance } from './AgCoinAnimatedBalance';
 import { AgCoinIcon } from './AgCoinIcon';
+import { RewardCelebrationOverlay } from './ArenaEffects';
 import { AdMobBannerSlot, AdMobNativeCard } from './AdMobPlacements';
 import {
   claimDailyCheckInReward,
   claimDailyLoginReward,
+  claimDailyMissionReward,
   claimJoinMatchTask,
   claimPlayGameTask,
   claimWatchAdReward,
   claimWatchAdsBonusTask,
   clearPendingAdMobReward,
   computeDailyStreakState,
+  DailyMissionKind,
   enqueuePendingAdMobReward,
   getEscalatingStreakSchedule,
   getTodayKey,
   getYesterdayKey,
+  hasDailyMissionActivityDone,
+  isPlayerProfileMissionComplete,
   parseSpinSlices,
   performSpinAndWin,
   reconcilePendingAdMobRewards,
 } from '../services/agBattleService';
-import { PublicSettings, RewardLog, UserProfile } from '../types/ag';
+import { PublicSettings, ReferralClaim, RewardLog, UserProfile } from '../types/ag';
 import {
   ADMOB_REWARDED_ONLY_MODE,
   checkRewardedAdReady,
@@ -69,10 +76,15 @@ interface EarnViewsProps {
   profile: UserProfile;
   pubSet: PublicSettings;
   rewardLogs: RewardLog[];
+  referralClaims?: ReferralClaim[];
+  pendingRewardsCoins?: number;
   subView: EarnSubView;
   setSubView: (view: EarnSubView) => void;
   onOpenMatches: () => void;
   onOpenWallet: () => void;
+  onOpenProfile?: () => void;
+  onOpenAnnouncements?: () => void;
+  onOpenRefer?: () => void;
   showToast: (msg: string) => void;
   suppressAds?: boolean;
 }
@@ -81,10 +93,15 @@ export function EarnViews({
   profile,
   pubSet,
   rewardLogs,
+  referralClaims = [],
+  pendingRewardsCoins = 0,
   subView,
   setSubView,
   onOpenMatches,
   onOpenWallet,
+  onOpenProfile,
+  onOpenAnnouncements,
+  onOpenRefer,
   showToast,
   suppressAds = false,
 }: EarnViewsProps) {
@@ -135,6 +152,31 @@ export function EarnViews({
   const joinTaskClaimed = profile.joinTaskClaimDate === today;
   const playTaskClaimed = profile.playTaskClaimDate === today;
 
+  // Daily mission coin configuration (Admin-customizable via PublicSettings)
+  const missionProfileCoins = Math.max(0, Math.min(500, Number(pubSet.missionProfileCoins ?? 10)));
+  const missionTourCoins = Math.max(0, Math.min(500, Number(pubSet.missionTourCoins ?? 5)));
+  const missionAnnCoins = Math.max(0, Math.min(500, Number(pubSet.missionAnnCoins ?? 5)));
+  const missionReferralCoins = Math.max(0, Math.min(500, Number(pubSet.missionReferralCoins ?? 15)));
+
+  const missionProfileDone = isPlayerProfileMissionComplete(profile);
+  const missionTourDone = hasDailyMissionActivityDone(profile.uid, 'tournaments', today);
+  const missionAnnDone = hasDailyMissionActivityDone(profile.uid, 'announcements', today);
+  const missionReferralDone = referralClaims.length >= 1;
+
+  const hasClaimedMission = (kind: DailyMissionKind) =>
+    rewardLogs.some((log) => log.type === kind && log.dayKey === today);
+  const missionProfileClaimed = hasClaimedMission('mission_profile');
+  const missionTourClaimed = hasClaimedMission('mission_tournaments');
+  const missionAnnClaimed = hasClaimedMission('mission_announcements');
+  const missionReferralClaimed = hasClaimedMission('mission_referral');
+
+  const spinHistoryLogs = rewardLogs.filter((l) => l.type === 'spin_win').slice(0, 8);
+  const totalEarnedRewards = Math.max(
+    0,
+    Number(profile.totalCoinsEarned ?? profile.rewardsEarned ?? 0)
+  );
+  const redeemableCoins = Math.max(0, Number(profile.winningCoins ?? 0));
+
   const currentStreak = profile.dailyStreak || 0;
   const displayStreakDay = streakState.nextDay;
   const todayStreakReward = streakSchedule[displayStreakDay - 1] ?? dailyLoginCoins;
@@ -142,6 +184,13 @@ export function EarnViews({
   const tomorrowStreakReward = streakSchedule[tomorrowStreakDay - 1] ?? dailyLoginCoins;
 
   const [busyAction, setBusyAction] = useState(false);
+  const [celebration, setCelebration] = useState<{ key: number; amount: number; label: string }>({
+    key: 0,
+    amount: 0,
+    label: '',
+  });
+  const triggerCelebration = (amount: number, label: string) =>
+    setCelebration((prev) => ({ key: prev.key + 1, amount, label }));
 
   // Spin Wheel animation state
   const [wheelRotation, setWheelRotation] = useState(0);
@@ -327,6 +376,7 @@ export function EarnViews({
     setBusyAction(true);
     try {
       const amt = await claimDailyLoginReward(profile.uid, currentStreak, dailyLoginCoins);
+      triggerCelebration(amt, `Day ${displayStreakDay} Streak`);
       showToast(`Day ${displayStreakDay} Streak claimed! +${amt} 𝐀𝐆 Coins`);
     } catch (err) {
       showToast(toFriendlyError(err, 'Could not claim Daily Streak'));
@@ -340,9 +390,29 @@ export function EarnViews({
     setBusyAction(true);
     try {
       const amt = await claimDailyCheckInReward(profile.uid, dailyCheckInCoins);
+      triggerCelebration(amt, 'Daily Check-In');
       showToast(`Daily Check-in claimed! +${amt} coins`);
     } catch (err) {
       showToast(toFriendlyError(err, 'Could not claim Check-in'));
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleMissionClaim = async (kind: DailyMissionKind, rewardCoins: number, label: string) => {
+    if (busyAction || hasClaimedMission(kind)) return;
+    setBusyAction(true);
+    try {
+      const amt = await claimDailyMissionReward({
+        uid: profile.uid,
+        kind,
+        rewardCoins,
+        label,
+      });
+      triggerCelebration(amt, label);
+      showToast(`${label} claimed! +${amt} AG Coins`);
+    } catch (err) {
+      showToast(toFriendlyError(err, 'Could not claim mission reward'));
     } finally {
       setBusyAction(false);
     }
@@ -436,10 +506,12 @@ export function EarnViews({
         if (outcome.activatedDouble) {
           const msg = '2X Boost Activated! Your next winning spin earns double coins.';
           setLastSpinBanner(msg);
+          triggerCelebration(0, 'Spin & Win · 2X Boost');
           showToast(msg);
         } else if (outcome.awardedCoins > 0) {
           const msg = `You won +${outcome.awardedCoins} coins!`;
           setLastSpinBanner(msg);
+          triggerCelebration(outcome.awardedCoins, 'Spin & Win');
           showToast(msg);
         } else {
           const msg = 'No coins this spin — try another spin!';
@@ -739,8 +811,171 @@ export function EarnViews({
                 </button>
               </div>
             </div>
+
+            {/* Extra Daily Arena Missions */}
+            <div className="pt-2">
+              <div className="flex items-center justify-between mb-2">
+                <h3 className="text-sm font-extrabold text-white flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-emerald-400" />
+                  <span>Arena Missions</span>
+                </h3>
+                <span className="text-[11px] font-bold text-[#94a3b8] tabular-nums">
+                  {[
+                    missionProfileClaimed,
+                    missionTourClaimed,
+                    missionAnnClaimed,
+                    missionReferralClaimed,
+                  ].filter(Boolean).length}
+                  /4 claimed
+                </span>
+              </div>
+              <div className="space-y-3">
+                {/* Complete Profile Mission */}
+                <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center shrink-0">
+                    <UserCheck className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-sm font-bold text-white">Complete Player Profile</h4>
+                    <p className="text-xs text-[#94a3b8]">Add IGN, Free Fire UID &amp; bio/mobile</p>
+                    <div className="mt-2 h-1.5 rounded-full bg-[#152447] overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400 rounded-full transition-all"
+                        style={{ width: missionProfileDone ? '100%' : '45%' }}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <span className="text-sm font-extrabold text-[#f5b727] block tabular-nums">
+                      +{missionProfileCoins}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={missionProfileClaimed || busyAction}
+                      onClick={() =>
+                        missionProfileDone
+                          ? void handleMissionClaim('mission_profile', missionProfileCoins, 'Complete Profile Mission')
+                          : onOpenProfile?.()
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {missionProfileClaimed ? 'Claimed' : missionProfileDone ? 'Claim' : 'Edit'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Visit Tournaments Mission */}
+                <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+                    <Trophy className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-sm font-bold text-white">Explore Tournaments</h4>
+                    <p className="text-xs text-[#94a3b8]">Visit the Tournaments arena today</p>
+                    <div className="mt-2 h-1.5 rounded-full bg-[#152447] overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-400 rounded-full transition-all"
+                        style={{ width: missionTourDone ? '100%' : '0%' }}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <span className="text-sm font-extrabold text-[#f5b727] block tabular-nums">
+                      +{missionTourCoins}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={missionTourClaimed || busyAction}
+                      onClick={() =>
+                        missionTourDone
+                          ? void handleMissionClaim('mission_tournaments', missionTourCoins, 'Explore Tournaments Mission')
+                          : onOpenMatches()
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {missionTourClaimed ? 'Claimed' : missionTourDone ? 'Claim' : 'Visit'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Read Gaming Announcements Mission */}
+                <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-purple-500/20 text-purple-300 flex items-center justify-center shrink-0">
+                    <Info className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-sm font-bold text-white">Read Gaming News</h4>
+                    <p className="text-xs text-[#94a3b8]">Check announcements &amp; patch notices</p>
+                    <div className="mt-2 h-1.5 rounded-full bg-[#152447] overflow-hidden">
+                      <div
+                        className="h-full bg-purple-400 rounded-full transition-all"
+                        style={{ width: missionAnnDone ? '100%' : '0%' }}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <span className="text-sm font-extrabold text-[#f5b727] block tabular-nums">
+                      +{missionAnnCoins}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={missionAnnClaimed || busyAction}
+                      onClick={() =>
+                        missionAnnDone
+                          ? void handleMissionClaim('mission_announcements', missionAnnCoins, 'Read Gaming News Mission')
+                          : onOpenAnnouncements?.()
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-xs font-bold text-white disabled:opacity-50"
+                    >
+                      {missionAnnClaimed ? 'Claimed' : missionAnnDone ? 'Claim' : 'Read'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Referral Activity Mission */}
+                <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0">
+                    <Users className="w-5 h-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h4 className="text-sm font-bold text-white">Invite a Teammate</h4>
+                    <p className="text-xs text-[#94a3b8]">
+                      Have at least 1 verified referral signup ({referralClaims.length}/1)
+                    </p>
+                    <div className="mt-2 h-1.5 rounded-full bg-[#152447] overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400 rounded-full transition-all"
+                        style={{ width: missionReferralDone ? '100%' : '0%' }}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-1">
+                    <span className="text-sm font-extrabold text-[#f5b727] block tabular-nums">
+                      +{missionReferralCoins}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={missionReferralClaimed || busyAction}
+                      onClick={() =>
+                        missionReferralDone
+                          ? void handleMissionClaim('mission_referral', missionReferralCoins, 'Referral Activity Bonus')
+                          : onOpenRefer?.()
+                      }
+                      className="px-3.5 py-2 rounded-xl bg-[#f5b727] hover:bg-[#e5a818] text-xs font-extrabold text-slate-950 disabled:opacity-50"
+                    >
+                      {missionReferralClaimed ? 'Claimed' : missionReferralDone ? 'Claim' : 'Invite'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
+        <RewardCelebrationOverlay
+          amount={celebration.key > 0 ? celebration.amount : null}
+          label={celebration.label}
+          triggerKey={celebration.key}
+        />
       </div>
     );
   }
@@ -942,6 +1177,42 @@ export function EarnViews({
             ))}
           </div>
         </div>
+
+        {/* Recent Spin History */}
+        <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-2.5">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <Clock className="w-4 h-4 text-sky-400" />
+            <span>Recent Spin History</span>
+          </h2>
+          {spinHistoryLogs.length > 0 ? (
+            <div className="space-y-2">
+              {spinHistoryLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="rounded-xl border border-[#1a2d54] bg-[#081024] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-white truncate">{log.label}</p>
+                    <p className="text-[10.5px] text-[#8ea6cf]">
+                      {log.createdAt ? formatFirestoreTime(log.createdAt) : log.dayKey}
+                    </p>
+                  </div>
+                  <span className="font-extrabold text-[#f5b727] tabular-nums shrink-0">
+                    +{log.amount} AG
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-[#8ea6cf]">No spins recorded yet. Try your free spin above!</p>
+          )}
+        </div>
+
+        <RewardCelebrationOverlay
+          amount={celebration.key > 0 ? celebration.amount : null}
+          label={celebration.label}
+          triggerKey={celebration.key}
+        />
 
         {/* Rules Modal */}
         {spinRulesOpen ? (
@@ -1330,13 +1601,13 @@ export function EarnViews({
 
   /* ==================== MAIN EARN HUB TAB ==================== */
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-4 pb-6 ag-page-fade">
       <div className="grid grid-cols-3 gap-2.5">
         {pubSet.dailyTasksEnabled !== false ? (
           <button
             type="button"
             onClick={() => setSubView('daily')}
-            className="rounded-2xl border border-[#1d315c] bg-[#0c1836] p-3.5 text-center hover:border-[#2e4f96] transition-colors"
+            className="rounded-2xl border border-[#1d315c] bg-[#0c1836] p-3.5 text-center hover:border-[#2e4f96] transition-colors ag-card-lift"
           >
             <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto mb-2">
               <Calendar className="w-5 h-5" />
@@ -1443,6 +1714,11 @@ export function EarnViews({
         suppressAds={suppressAds}
       />
       <AdMobBannerSlot pubSet={pubSet} placement="earn" suppressAds={suppressAds} />
+      <RewardCelebrationOverlay
+        amount={celebration.key > 0 ? celebration.amount : null}
+        label={celebration.label}
+        triggerKey={celebration.key}
+      />
     </div>
   );
 }

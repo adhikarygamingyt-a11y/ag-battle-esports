@@ -839,6 +839,10 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   watchAdBonusCoins: 30,
   joinTaskCoins: 10,
   playTaskCoins: 15,
+  missionProfileCoins: 10,
+  missionTourCoins: 5,
+  missionAnnCoins: 5,
+  missionReferralCoins: 15,
   spinsDailyLimit: 3,
   spinSlicesCsv: '100,50,2x,30,5,20,X,10',
   adDurationSeconds: 5,
@@ -1000,6 +1004,10 @@ export function resolvePublicSettings(raw?: Partial<PublicSettings>): PublicSett
   merged.watchAdBonusCoins = Math.max(0, Math.min(1000, Math.floor(Number(merged.watchAdBonusCoins ?? 30))));
   merged.joinTaskCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.joinTaskCoins ?? 10))));
   merged.playTaskCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.playTaskCoins ?? 15))));
+  merged.missionProfileCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.missionProfileCoins ?? 10))));
+  merged.missionTourCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.missionTourCoins ?? 5))));
+  merged.missionAnnCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.missionAnnCoins ?? 5))));
+  merged.missionReferralCoins = Math.max(0, Math.min(500, Math.floor(Number(merged.missionReferralCoins ?? 15))));
   merged.spinsDailyLimit = Math.max(1, Math.min(50, Math.floor(Number(merged.spinsDailyLimit ?? 3))));
   merged.adDurationSeconds = Math.max(3, Math.min(30, Math.floor(Number(merged.adDurationSeconds ?? 5))));
 
@@ -2172,6 +2180,7 @@ function buildUserRepairPayload(
     ['mobile', 20],
     ['registeredPhone', 20],
     ['photoUrl', 300000],
+    ['bio', 160],
     ['lastDailyLoginDate', 16],
     ['lastCheckInDate', 16],
     ['lastSpinDate', 16],
@@ -2207,6 +2216,14 @@ function buildUserRepairPayload(
         repair[key] = typeof val === 'string' ? val.slice(0, maxLen) : '';
       }
     }
+  }
+  const allowedFrames = ['classic', 'electric_cyan', 'gold_champion', 'ember_strike', 'royal_violet', 'emerald_pro'];
+  if ('selectedFrame' in existing && (typeof existing.selectedFrame !== 'string' || !allowedFrames.includes(existing.selectedFrame))) {
+    repair.selectedFrame = 'classic';
+  }
+  const allowedTitles = ['competitor', 'sharpshooter', 'squad_leader', 'clutch_specialist', 'rising_star', 'veteran'];
+  if ('selectedTitle' in existing && (typeof existing.selectedTitle !== 'string' || !allowedTitles.includes(existing.selectedTitle))) {
+    repair.selectedTitle = 'competitor';
   }
 
   const optionalNumberLimits: Array<[keyof UserProfile, number]> = [
@@ -2907,6 +2924,70 @@ export async function claimPlayGameTask(uid: string, rewardCoins = 15): Promise<
   });
 }
 
+export type DailyMissionKind =
+  | 'mission_profile'
+  | 'mission_tournaments'
+  | 'mission_announcements'
+  | 'mission_referral';
+
+const MISSION_FLAG_PREFIX = 'ag_daily_mission_done_v1_';
+
+export function buildDailyMissionLogId(kind: DailyMissionKind, dayKey: string): string {
+  return `${kind}_${dayKey}`;
+}
+
+export function markDailyMissionActivityDone(
+  uid: string,
+  activity: 'tournaments' | 'announcements',
+  dayKey = getTodayKey()
+): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(`${MISSION_FLAG_PREFIX}${uid}_${activity}_${dayKey}`, '1');
+  } catch {
+    // Non-fatal if storage unavailable
+  }
+}
+
+export function hasDailyMissionActivityDone(
+  uid: string,
+  activity: 'tournaments' | 'announcements',
+  dayKey = getTodayKey()
+): boolean {
+  if (!uid || typeof localStorage === 'undefined') return false;
+  try {
+    return localStorage.getItem(`${MISSION_FLAG_PREFIX}${uid}_${activity}_${dayKey}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function isPlayerProfileMissionComplete(profile: Pick<UserProfile, 'ign' | 'ffuid' | 'mobile' | 'bio'>): boolean {
+  const hasIgn = Boolean(profile.ign?.trim() && profile.ign.trim().length >= 2);
+  const hasFfuid = Boolean(profile.ffuid?.trim() && profile.ffuid.trim().length >= 5);
+  const hasExtra = Boolean((profile.mobile?.trim() && profile.mobile.trim().length >= 8) || (profile.bio?.trim() && profile.bio.trim().length >= 5));
+  return hasIgn && hasFfuid && hasExtra;
+}
+
+export async function claimDailyMissionReward(params: {
+  uid: string;
+  kind: DailyMissionKind;
+  rewardCoins: number;
+  label: string;
+}): Promise<number> {
+  const dayKey = getTodayKey();
+  const amount = Math.max(0, Math.min(500, Math.floor(Number(params.rewardCoins) || 0)));
+  return executeDailyRewardClaim({
+    uid: params.uid,
+    logId: buildDailyMissionLogId(params.kind, dayKey),
+    type: params.kind,
+    amount,
+    label: params.label.trim().slice(0, 80) || 'Daily Mission Bonus',
+    dayKey,
+    buildUserUpdates: () => ({}),
+  });
+}
+
 export interface SpinOutcome {
   sliceIndex: number;
   label: string;
@@ -3053,20 +3134,102 @@ export async function performSpinAndWin(
 
 /* ==================== TOURNAMENTS & PAYMENTS ==================== */
 
+export interface SlotTeamPosition {
+  team: number;
+  position: string;
+  label: string;
+}
+
+const POSITION_LETTERS = ['A', 'B', 'C', 'D'] as const;
+
+export function getSlotTeamPosition(
+  slotNumber: number,
+  matchType?: string
+): SlotTeamPosition {
+  const safeSlot = Math.max(1, Math.floor(Number(slotNumber) || 1));
+  const normType = (matchType || 'Solo').toLowerCase();
+  const teamSize = normType === 'squad' ? 4 : normType === 'duo' ? 2 : 1;
+  const team = Math.ceil(safeSlot / teamSize);
+  const posIndex = (safeSlot - 1) % teamSize;
+  const position = POSITION_LETTERS[posIndex] || 'A';
+  return {
+    team,
+    position,
+    label: `Team ${team} · Pos ${position}`,
+  };
+}
+
+export function parseTournamentStartMs(timeStr?: string): number | null {
+  const raw = (timeStr || '').trim();
+  if (!raw) return null;
+
+  // Direct native parse for ISO / standard date-time strings
+  const direct = Date.parse(raw);
+  if (Number.isFinite(direct) && direct > 1_600_000_000_000) {
+    return direct;
+  }
+
+  const now = new Date();
+  // Match DD/MM/YYYY or DD-MM-YYYY with optional HH:mm [AM/PM]
+  const dmy = raw.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s+|,\s*|\s*@\s*)?(?:(\d{1,2}):(\d{2})(?:\s*(AM|PM))?)?$/i
+  );
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]) - 1;
+    const yearRaw = Number(dmy[3]);
+    const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
+    let hours = dmy[4] ? Number(dmy[4]) : 0;
+    const mins = dmy[5] ? Number(dmy[5]) : 0;
+    const ampm = dmy[6]?.toUpperCase();
+    if (ampm === 'PM' && hours < 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+    const candidate = new Date(year, month, day, hours, mins, 0, 0).getTime();
+    if (Number.isFinite(candidate)) return candidate;
+  }
+
+  // Match "Today 8:00 PM" / "Tomorrow 18:30" / "8:00 PM"
+  const rel = raw.match(/^(today|tomorrow)?[\s,@]*(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/i);
+  if (rel) {
+    const keyword = rel[1]?.toLowerCase();
+    let hours = Number(rel[2]);
+    const mins = Number(rel[3]);
+    const ampm = rel[4]?.toUpperCase();
+    if (ampm === 'PM' && hours < 12) hours += 12;
+    if (ampm === 'AM' && hours === 12) hours = 0;
+    const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, mins, 0, 0);
+    if (keyword === 'tomorrow') {
+      dt.setDate(dt.getDate() + 1);
+    } else if (!keyword && dt.getTime() < now.getTime()) {
+      dt.setDate(dt.getDate() + 1);
+    }
+    if (Number.isFinite(dt.getTime())) return dt.getTime();
+  }
+
+  return null;
+}
+
 export async function joinTournamentSlot(
   user: UserProfile,
   tournament: Tournament,
-  slotNumber: number
+  slotNumber: number,
+  overrideIgn?: string
 ): Promise<void> {
-  const path = `tournaments/${tournament.id}/slots/${slotNumber}`;
+  const activeUid = auth.currentUser?.uid || user.uid;
+  const safeSlotNum = Math.floor(Number(slotNumber));
+  const path = `tournaments/${tournament.id}/slots/${safeSlotNum}`;
+  const cleanedOverride = (overrideIgn || '').trim().slice(0, 60);
+  if (!Number.isFinite(safeSlotNum) || safeSlotNum < 1 || safeSlotNum > 100) {
+    throw new Error('Select a valid slot number.');
+  }
   try {
-    await expireUserCoinsIfDue(user.uid);
-    await runWithUserRepair(user.uid, () =>
+    await expireUserCoinsIfDue(activeUid);
+    await runWithUserRepair(activeUid, () =>
       runTransaction(db, async (tx) => {
-        const userRef = doc(db, 'users', user.uid);
+        const userRef = doc(db, 'users', activeUid);
         const trnRef = doc(db, 'tournaments', tournament.id);
-        const slotRef = doc(db, 'tournaments', tournament.id, 'slots', String(slotNumber));
-        const regRef = doc(db, 'tournaments', tournament.id, 'registrations', user.uid);
+        const slotRef = doc(db, 'tournaments', tournament.id, 'slots', String(safeSlotNum));
+        const regRef = doc(db, 'tournaments', tournament.id, 'registrations', activeUid);
 
         const [userSnap, trnSnap, slotSnap, regSnap] = await Promise.all([
           tx.get(userRef),
@@ -3079,29 +3242,40 @@ export async function joinTournamentSlot(
         if (!trnSnap.exists()) throw new Error('Tournament not found.');
         const uData = userSnap.data() as UserProfile;
         const tData = trnSnap.data() as Tournament;
+        const cleanFfuid = String(uData.ffuid || '').trim();
+        const safeFee = Math.max(0, Math.min(100000, Number(tData.fee) || 0));
+        const safeSlots = Math.max(2, Math.min(100, Math.floor(Number(tData.slots) || 0)));
+        const safeFilled = Math.max(0, Math.floor(Number(tData.filledSlots) || 0));
 
         if (uData.banned) throw new Error('Your account is banned.');
         if (uData.accountStatus === 'restricted') throw new Error('Your account is temporarily restricted from joining tournaments.');
-        if (!/^\d{6,14}$/.test(uData.ffuid)) throw new Error('Add a valid Free Fire UID in Profile first.');
+        if (!/^\d{6,14}$/.test(cleanFfuid)) throw new Error('Add a valid Free Fire UID in Profile first.');
         if (tData.status !== 'open') throw new Error('Tournament registration is closed.');
         if (regSnap.exists()) throw new Error('You are already registered in this match.');
         if (slotSnap.exists()) throw new Error('Slot just taken. Pick another slot.');
-        if (tData.filledSlots >= tData.slots) throw new Error('Match is full.');
+        if (safeSlotNum > safeSlots) throw new Error('Selected slot exceeds available match slots.');
+        if (safeFilled >= safeSlots) throw new Error('Match is full.');
         if (isUserCoinBalanceExpired(uData)) {
           throw new Error('Not enough coins. Your AG Coins expired after 24 hours.');
         }
-        if (uData.coins < tData.fee) throw new Error('Not enough coins. Add coins in Wallet.');
 
-        const curCoins = Number(uData.coins) || 0;
+        const curCoins = Math.max(0, Number(uData.coins) || 0);
+        if (curCoins < safeFee) throw new Error('Not enough coins. Add coins in Wallet.');
+
+        const finalIgn = (cleanedOverride || uData.ign || uData.name || 'Player').trim().slice(0, 60);
+        if (!finalIgn) throw new Error('Enter a valid in-game name.');
+
         const curWinning = Math.min(curCoins, Math.max(0, Number(uData.winningCoins) || 0));
-        const nextCoins = curCoins - tData.fee;
+        const nextCoins = Math.max(0, Math.min(10000000, curCoins - safeFee));
         const nextWinning = Math.min(curWinning, nextCoins);
+        const nextMatches = Math.max(0, Math.min(100000, Math.floor(Number(uData.matchesPlayed) || 0) + 1));
+        const nextSpent = Math.max(0, (Number(uData.totalCoinsSpent) || 0) + safeFee);
 
         const userUpdates: Record<string, unknown> = {
           coins: nextCoins,
           winningCoins: nextWinning,
-          matchesPlayed: (uData.matchesPlayed || 0) + 1,
-          totalCoinsSpent: (Number(uData.totalCoinsSpent) || 0) + tData.fee,
+          matchesPlayed: nextMatches,
+          totalCoinsSpent: nextSpent,
           updatedAt: serverTimestamp(),
         };
         if (nextCoins === 0) {
@@ -3111,22 +3285,22 @@ export async function joinTournamentSlot(
 
         tx.update(userRef, userUpdates);
         tx.update(trnRef, {
-          filledSlots: tData.filledSlots + 1,
+          filledSlots: Math.min(safeSlots, safeFilled + 1),
           updatedAt: serverTimestamp(),
         });
-        tx.set(slotRef, {
-          slot: slotNumber,
+        tx.set(regRef, {
+          userId: activeUid,
           tournamentId: tournament.id,
-          userId: user.uid,
-          ign: uData.ign,
-          ffuid: uData.ffuid,
-          feePaid: tData.fee,
+          slot: safeSlotNum,
           createdAt: serverTimestamp(),
         });
-        tx.set(regRef, {
-          userId: user.uid,
+        tx.set(slotRef, {
+          slot: safeSlotNum,
           tournamentId: tournament.id,
-          slot: slotNumber,
+          userId: activeUid,
+          ign: finalIgn,
+          ffuid: cleanFfuid,
+          feePaid: safeFee,
           createdAt: serverTimestamp(),
         });
       })
@@ -3135,7 +3309,7 @@ export async function joinTournamentSlot(
     // Non-blocking leaderboard sync
     void (async () => {
       try {
-        const lbRef = doc(db, 'leaderboard', user.uid);
+        const lbRef = doc(db, 'leaderboard', activeUid);
         const lbSnap = await getDoc(lbRef);
         if (lbSnap.exists()) {
           const curLbMatches = Number(lbSnap.data().matchesPlayed) || 0;
@@ -3149,17 +3323,17 @@ export async function joinTournamentSlot(
       }
     })();
     void recordUserActivity({
-      userId: user.uid,
+      userId: activeUid,
       username: user.ign || user.name || 'Player',
       email: user.email,
       eventType: 'tournament_joined',
       title: `Joined ${tournament.title}`,
-      details: `Booked Slot #${slotNumber} · Entry fee ${tournament.fee} AG coins`,
+      details: `Booked Slot #${safeSlotNum} · Entry fee ${tournament.fee} AG coins`,
     });
-    void upsertUserInboxNotification(user.uid, {
-      notificationId: `reg_${tournament.id}_${user.uid}`,
+    void upsertUserInboxNotification(activeUid, {
+      notificationId: `reg_${tournament.id}_${activeUid}`,
       title: 'Registration Confirmed',
-      message: `Slot #${slotNumber} booked in ${tournament.title} (${tournament.mode}). Open My Contests before match time for room credentials.`,
+      message: `Slot #${safeSlotNum} booked in ${tournament.title} (${tournament.mode}). Open My Contests before match time for room credentials.`,
       category: 'tournament',
       priority: 'normal',
       actionLabel: 'View Contests',
@@ -3177,9 +3351,47 @@ export async function joinTournamentSlot(
         error.message.includes('registration is closed') ||
         error.message.includes('Free Fire UID') ||
         error.message.includes('Match is full') ||
+        error.message.includes('valid slot') ||
         error.message.includes('banned'))
     ) {
       throw error;
+    }
+    if (isPermissionDeniedError(error)) {
+      try {
+        const [uDiagSnap, tDiagSnap] = await Promise.all([
+          getDoc(doc(db, 'users', activeUid)),
+          getDoc(doc(db, 'tournaments', tournament.id)),
+        ]);
+        const issues: string[] = [];
+        if (tDiagSnap.exists()) {
+          const td = tDiagSnap.data() as Record<string, unknown>;
+          const allowedTKeys = new Set([
+            'title', 'mode', 'map', 'fee', 'prize', 'slots', 'filledSlots', 'time', 'banner',
+            'card_image_url', 'match_banner_url', 'status',
+            'perKill', 'matchType', 'version', 'rules', 'shortId',
+            'winnerUid', 'winnerIgn', 'createdAt', 'updatedAt',
+          ]);
+          const extraKeys = Object.keys(td).filter((k) => !allowedTKeys.has(k));
+          if (extraKeys.length) issues.push(`tournament extra fields: ${extraKeys.join(', ')}`);
+          if (td.status !== 'open') issues.push(`tournament status is "${String(td.status)}"`);
+          if (typeof td.slots !== 'number' || td.slots < 2 || td.slots > 100) issues.push('invalid tournament slots count');
+          if (typeof td.banner === 'string' && td.banner.length > 500000) issues.push('tournament banner exceeds size limit');
+          if (typeof td.rules === 'string' && td.rules.length > 1000) issues.push('tournament rules exceed 1000 chars');
+        }
+        if (uDiagSnap.exists()) {
+          const ud = uDiagSnap.data() as Record<string, unknown>;
+          if (typeof ud.photoUrl === 'string' && ud.photoUrl.length > 300000) issues.push('profile photo exceeds size limit');
+          if (typeof ud.bio === 'string' && ud.bio.length > 160) issues.push('profile bio exceeds 160 chars');
+          if (typeof ud.refCode !== 'string' || !/^[A-Z0-9]{4,16}$/.test(ud.refCode)) issues.push('invalid profile refCode');
+        }
+        if (issues.length > 0) {
+          throw new Error(`Could not join match due to data validation (${issues.join('; ')}).`);
+        }
+      } catch (diagErr) {
+        if (diagErr instanceof Error && diagErr.message.startsWith('Could not join match due to data validation')) {
+          throw diagErr;
+        }
+      }
     }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -3722,6 +3934,7 @@ const ALLOWED_PUBLIC_SETTINGS_KEYS = new Set<string>([
   'leaderboardEnabled', 'referralEnabled', 'rulesCardEnabled', 'myContestsEnabled',
   'dailyLoginCoins', 'dailyCheckInCoins', 'watchAdCoins', 'watchAdsDailyLimit',
   'watchAdBonusCoins', 'joinTaskCoins', 'playTaskCoins', 'spinsDailyLimit',
+  'missionProfileCoins', 'missionTourCoins', 'missionAnnCoins', 'missionReferralCoins',
   'spinSlicesCsv', 'adDurationSeconds', 'maintenanceMessage', 'promoBannerUrl',
   'homeSectionTitle', 'hiddenModesCsv', 'quickTopupPresets', 'withdrawNoticeText',
   'appVersion', 'latestVersionCode', 'minSupportedVersion', 'minSupportedVersionCode',
@@ -3889,6 +4102,10 @@ export async function saveAppSettings(
     clampNum('watchAdBonusCoins', 0, 1000, 30);
     clampNum('joinTaskCoins', 0, 500, 10);
     clampNum('playTaskCoins', 0, 500, 15);
+    clampNum('missionProfileCoins', 0, 500, 10);
+    clampNum('missionTourCoins', 0, 500, 5);
+    clampNum('missionAnnCoins', 0, 500, 5);
+    clampNum('missionReferralCoins', 0, 500, 15);
     clampNum('spinsDailyLimit', 1, 50, 3);
     clampNum('adDurationSeconds', 3, 30, 5);
     clampNum('adminIdleTimeoutMinutes', 5, 240, 30);

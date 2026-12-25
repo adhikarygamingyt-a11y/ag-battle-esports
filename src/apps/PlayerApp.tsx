@@ -58,14 +58,15 @@ import {
   HeadsUpKind,
 } from '../components/HeadsUpNotificationBanner';
 import { HomeBannerCarousel } from '../components/HomeBannerCarousel';
+import { JoinMatchFlowModal } from '../components/JoinMatchFlowModal';
 import { LoginSplashAnimation } from '../components/LoginSplashAnimation';
 import { MaintenanceScreen } from '../components/MaintenanceScreen';
 import { MatchBrowser, MatchFilterTab } from '../components/MatchBrowser';
+import { MatchDetailSection, MatchDetailView } from '../components/MatchDetailView';
 import { ActivityFeedItem, NotificationActivitySheet } from '../components/NotificationActivitySheet';
 import { OfflineIndicator, PWAInstallButton } from '../components/PWAInstallButton';
 import { ToastBar } from '../components/ToastBar';
 import { WatchJoinAdModal } from '../components/WatchJoinAdModal';
-import { useAppPreferences } from '../utils/i18n';
 import {
   app,
   auth,
@@ -92,9 +93,10 @@ import {
   expireUserCoinsIfDue,
   fetchTournamentCredentials,
   formatAuthError,
+  getTodayKey,
   isAdminEmail,
-  joinTournamentSlot,
   loginPlayerWithEmail,
+  markDailyMissionActivityDone,
   parseHiddenModes,
   readCachedProfileLocally,
   recordBlockedLoginAttempt,
@@ -195,6 +197,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const [introDone, setIntroDone] = useState(false);
   const [enteringArena, setEnteringArena] = useState(false);
   const wasSignedOutRef = useRef(true);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
   const sessionStartRef = useRef(Date.now());
   const sessionIdRef = useRef<string | undefined>(undefined);
   const pendingExplicitLoginEventIdRef = useRef<string | null>(null);
@@ -323,13 +326,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   // Modals
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
-  // Slot picker & Watch & Join modal state
+  // Slot picker, Match Detail & Watch & Join modal state
   const [slotModalTournament, setSlotModalTournament] = useState<Tournament | null>(null);
+  const [detailTournament, setDetailTournament] = useState<Tournament | null>(null);
+  const [detailInitialSection, setDetailInitialSection] =
+    useState<MatchDetailSection>('view_match');
   const [watchJoinModalTournament, setWatchJoinModalTournament] = useState<Tournament | null>(null);
   const [joinViaAdVerified, setJoinViaAdVerified] = useState<boolean>(false);
   const [takenSlots, setTakenSlots] = useState<TournamentSlot[]>([]);
-  const [selectedSlot, setSelectedSlot] = useState<number>(0);
-  const [joiningSlot, setJoiningSlot] = useState(false);
 
   // Forced Password Reset modal state
   const [resetCurPass, setResetCurPass] = useState('');
@@ -1350,30 +1354,17 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const openSlotPicker = (t: Tournament, viaAdVerified = false) => {
     if (!canOpenJoinSlotPicker(t)) return;
     setJoinViaAdVerified(viaAdVerified);
-    setSelectedSlot(0);
     setSlotModalTournament(t);
+  };
+
+  const openMatchDetail = (t: Tournament, section: MatchDetailSection = 'view_match') => {
+    setDetailInitialSection(section);
+    setDetailTournament(t);
   };
 
   const openWatchJoinFlow = (t: Tournament) => {
     if (!canOpenJoinSlotPicker(t)) return;
     setWatchJoinModalTournament(t);
-  };
-
-  const handleConfirmJoin = async () => {
-    if (!profile || !slotModalTournament || !selectedSlot) return;
-    setJoiningSlot(true);
-    try {
-      await joinTournamentSlot(profile, slotModalTournament, selectedSlot);
-      showToast(`Registered in slot ${selectedSlot}`);
-      setSlotModalTournament(null);
-      setJoinViaAdVerified(false);
-      setSelectedSlot(0);
-      await refreshMyRegistrations();
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not book slot');
-    } finally {
-      setJoiningSlot(false);
-    }
   };
 
   const copyText = async (text: string, label: string) => {
@@ -1386,12 +1377,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   };
 
   const openWalletDirect = () => {
+    setDetailTournament(null);
     setMatchView((v) => ({ ...v, open: false }));
     setBottomTab('account');
     setAccountSubView('wallet');
   };
 
   const openLeaderboardDirect = () => {
+    setDetailTournament(null);
     setMatchView((v) => ({ ...v, open: false }));
     setBottomTab('account');
     setAccountSubView('leaderboard');
@@ -2400,6 +2393,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     cameraControl.streaming ||
     cameraControl.recordingStatus === 'Recording' ||
     Boolean(slotModalTournament) ||
+    Boolean(detailTournament) ||
     Boolean(watchJoinModalTournament) ||
     rulesModalOpen ||
     activitySheetOpen ||
@@ -2792,6 +2786,12 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
   const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
 
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [bottomTab, detailTournament?.id, matchView.open, accountSubView]);
+
   if (!introDone || !authReady) {
     return (
       <LoginSplashAnimation
@@ -2885,7 +2885,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         ? 'Discord'
         : 'Google';
     return (
-      <div className="min-h-screen bg-[#040917] text-[#f1f5f9] flex flex-col items-center justify-center px-5 py-10">
+      <div className="ag-app-shell overflow-y-auto ag-safe-top ag-safe-bottom bg-[#040917] text-[#f1f5f9] items-center justify-center px-5 py-10">
         <div className="w-full max-w-[420px] rounded-2xl border border-[#1d2d53] bg-[#0b142b] p-6 text-center space-y-5 shadow-[0_20px_50px_rgba(0,0,0,0.65)]">
           <div className="flex flex-col items-center">
             <img
@@ -2998,7 +2998,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     isDeletedAcc
   ) {
     return (
-      <div className="ag-wrap">
+      <div className="ag-app-shell overflow-y-auto ag-safe-top ag-safe-bottom">
+        <div className="ag-wrap">
         <div className="ag-top">
           <BrandHeader appName={pubSet.appName} logoUrl={pubSet.logoUrl} />
         </div>
@@ -3030,6 +3031,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           </button>
         </div>
         <ToastBar message={toastMsg} />
+        </div>
       </div>
     );
   }
@@ -3038,7 +3040,8 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
   const usesEmailPasswordProvider = fbUser.providerData.some((p) => p.providerId === 'password');
   if (profile.forcePasswordReset && usesEmailPasswordProvider) {
     return (
-      <div className="ag-wrap">
+      <div className="ag-app-shell overflow-y-auto ag-safe-top ag-safe-bottom">
+        <div className="ag-wrap">
         <div className="ag-top">
           <BrandHeader appName={pubSet.appName} logoUrl={pubSet.logoUrl} />
         </div>
@@ -3118,6 +3121,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
           </div>
         </div>
         <ToastBar message={toastMsg} />
+        </div>
       </div>
     );
   }
@@ -3146,6 +3150,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
     cameraControl.streaming ||
     cameraControl.recordingStatus === 'Recording' ||
     Boolean(slotModalTournament) ||
+    Boolean(detailTournament) ||
     Boolean(watchJoinModalTournament) ||
     rulesModalOpen ||
     activitySheetOpen ||
@@ -3158,61 +3163,62 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         accountSubView === 'announcements'));
 
   return (
-    <div className="min-h-screen bg-[#070d1d] text-[#f1f5f9] pb-20">
-      {/* Sticky App Header (Single-Row Compact Top Bar) */}
-      <header className="sticky top-0 z-30 bg-[#091126]/95 backdrop-blur-md border-b border-[#162344]">
-        <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="ag-app-shell ag-bg-ambient text-[#f1f5f9]">
+      {/* Fixed App Header (Single-Row Compact Top Bar — Bell Always Visible) */}
+      <header className="shrink-0 z-30 ag-safe-top bg-[#091126]/95 backdrop-blur-md border-b border-[#162344]">
+        <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 h-15 sm:h-16 flex items-center justify-between gap-2 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 overflow-hidden">
             <img
               src={logoSrc}
               alt={pubSet.appName}
-              className="w-10 h-10 rounded-full border border-[#28427a] object-cover shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border border-[#28427a] object-cover shrink-0"
               referrerPolicy="no-referrer"
             />
-            <div className="min-w-0">
-              <p className="text-[11px] text-[#94a3b8] leading-none">Welcome Back,</p>
-              <p className="text-sm font-extrabold tracking-wide text-white uppercase truncate mt-0.5">
+            <div className="min-w-0 overflow-hidden">
+              <p className="text-[10px] sm:text-[11px] text-[#94a3b8] leading-none truncate">Welcome Back,</p>
+              <p className="text-xs sm:text-sm font-extrabold tracking-wide text-white uppercase truncate mt-0.5">
                 {pubSet.appName}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {(canAccessAdmin || isAdminEmail(profile.email)) && onOpenAdmin ? (
               <button
                 type="button"
                 onClick={onOpenAdmin}
-                className="flex items-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-400/50 px-3 h-10 text-xs font-extrabold text-sky-300 hover:bg-sky-500/25 transition-colors"
+                className="flex items-center justify-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-400/50 w-9 h-9 sm:w-auto sm:h-10 sm:px-3 text-xs font-extrabold text-sky-300 hover:bg-sky-500/25 transition-colors shrink-0"
                 aria-label="Open Admin Panel"
+                title="Admin Panel"
               >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Admin</span>
+                <Shield className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Admin</span>
               </button>
             ) : null}
             <button
               type="button"
               onClick={openWalletDirect}
-              className="flex items-center gap-2 rounded-full bg-[#122042] border border-[#22396e] pl-2.5 pr-3 h-10 hover:bg-[#172954] transition-colors"
+              className="flex items-center gap-1.5 sm:gap-2 rounded-full bg-[#122042] border border-[#22396e] pl-2 pr-2 sm:pl-2.5 sm:pr-3 h-9 sm:h-10 hover:bg-[#172954] transition-colors shrink-0"
               aria-label="Open Wallet"
             >
               <AgCoinIcon size="sm" />
               <AnimatedAgCoinBalance
                 value={profile.coins}
                 particleAnchor="right"
-                className="font-extrabold text-sm text-white"
+                className="font-extrabold text-xs sm:text-sm text-white"
               />
-              <Plus className="w-4 h-4 text-white stroke-[2.5]" />
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white stroke-[2.5] shrink-0" />
             </button>
 
             <button
               type="button"
               onClick={() => setActivitySheetOpen(true)}
-              className="relative w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-[#122042] transition-colors"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-white hover:bg-[#122042] transition-colors shrink-0"
               aria-label="Activity & Notifications"
             >
               <Bell className="w-5 h-5" />
               {unreadNoticeCount > 0 ? (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#facc15] text-slate-950 text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                <span className="absolute top-0 right-0 min-w-[16px] h-[16px] px-1 rounded-full bg-[#facc15] text-slate-950 text-[9.5px] font-extrabold flex items-center justify-center tabular-nums">
                   {unreadNoticeCount > 99 ? '99+' : unreadNoticeCount}
                 </span>
               ) : null}
@@ -3221,9 +3227,28 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="max-w-5xl mx-auto px-4 pt-4">
-        {matchView.open ? (
+      {/* Scrollable Main Content Area (ONLY scrolling region) */}
+      <main ref={mainScrollRef} className="ag-app-scroll">
+        <div className="w-full max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-6 min-w-0">
+        {detailTournament ? (
+          <MatchDetailView
+            tournament={
+              tournaments.find((item) => item.id === detailTournament.id) || detailTournament
+            }
+            profile={profile}
+            modeBanners={modeMatchBanners}
+            myRegistration={myRegistrations[detailTournament.id]}
+            credentials={myCredentials[detailTournament.id]}
+            joinedTournaments={myJoinedTournaments}
+            myRegistrations={myRegistrations}
+            pubSet={pubSet}
+            initialSection={detailInitialSection}
+            onBack={() => setDetailTournament(null)}
+            onJoinMatch={(t) => openSlotPicker(t, false)}
+            onSelectTournament={(t) => openMatchDetail(t, 'view_match')}
+            onCopy={copyText}
+          />
+        ) : matchView.open ? (
           <MatchBrowser
             title={matchView.title}
             onlyMine={matchView.onlyMine}
@@ -3244,13 +3269,14 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
               setMatchView((v) => ({ ...v, open: false }));
             }}
             onJoinMatch={(t) => openSlotPicker(t, false)}
+            onViewMore={openMatchDetail}
             onWatchJoinMatch={openWatchJoinFlow}
             onCopyRoom={copyText}
             onOpenLeaderboard={openLeaderboardDirect}
             suppressAds={suppressAds}
           />
         ) : effectiveBottomTab === 'home' ? (
-          <div className="space-y-4 pb-6">
+          <div className="space-y-4 pb-6 ag-page-fade">
             {profile.accountStatus === 'restricted' ? (
               <div className="rounded-2xl border border-orange-500/40 bg-orange-950/40 px-4 py-3 flex items-start gap-2.5 text-xs text-orange-200">
                 <ShieldAlert className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
@@ -3580,18 +3606,37 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             profile={profile}
             pubSet={pubSet}
             rewardLogs={rewardLogs}
+            referralClaims={referralClaims}
+            pendingRewardsCoins={myWithdrawals
+              .filter((w) => w.status === 'pending')
+              .reduce((acc, w) => acc + (Number(w.coinsRequested) || 0), 0)}
             subView={earnSubView}
             setSubView={setEarnSubView}
-            onOpenMatches={() =>
+            onOpenMatches={() => {
+              markDailyMissionActivityDone(profile.uid, 'tournaments');
               setMatchView({
                 open: true,
                 mode: 'All',
                 title: 'ALL MATCHES',
                 onlyMine: false,
                 tab: 'upcoming',
-              })
-            }
+              });
+            }}
             onOpenWallet={openWalletDirect}
+            onOpenProfile={() => {
+              setBottomTab('account');
+              setAccountSubView('edit_profile');
+            }}
+            onOpenAnnouncements={() => {
+              markDailyMissionActivityDone(profile.uid, 'announcements');
+              markAllFeedRead();
+              setBottomTab('account');
+              setAccountSubView('announcements');
+            }}
+            onOpenRefer={() => {
+              setBottomTab('account');
+              setAccountSubView('refer');
+            }}
             showToast={showToast}
             suppressAds={suppressAds}
           />
@@ -3631,6 +3676,7 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             initialSupportTicketId={initialSupportTicketId}
             onClearInitialSupportTicket={() => setInitialSupportTicketId('')}
             onOpenAnnouncement={() => {
+              markDailyMissionActivityDone(profile.uid, 'announcements');
               markAllFeedRead();
               setAccountSubView('announcements');
             }}
@@ -3647,26 +3693,32 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
             showToast={showToast}
           />
         )}
+        </div>
       </main>
 
-      {/* Bottom Thumb Navigation */}
+      {/* Restored Original 3-Tab Bottom Navigation: Earn | Home | Account */}
       <PlayerBottomNav
         earnEnabled={earnEnabled}
+        detailOpen={Boolean(detailTournament)}
         matchViewOpen={matchView.open}
         effectiveBottomTab={effectiveBottomTab}
+        unreadCount={unreadNoticeCount}
         onSelectEarn={() => {
           void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_earn');
+          setDetailTournament(null);
           setMatchView((v) => ({ ...v, open: false }));
           setBottomTab('earn');
           setEarnSubView('hub');
         }}
         onSelectHome={() => {
           void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_home');
+          setDetailTournament(null);
           setMatchView((v) => ({ ...v, open: false }));
           setBottomTab('home');
         }}
         onSelectAccount={() => {
           void notifyNaturalScreenTransition(pubSet, suppressAds, 'tab_account');
+          setDetailTournament(null);
           setMatchView((v) => ({ ...v, open: false }));
           setBottomTab('account');
           setAccountSubView('menu');
@@ -3761,95 +3813,25 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
         }}
       />
 
-      {/* Slot Selector Bottom Sheet */}
-      {slotModalTournament ? (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setSlotModalTournament(null);
-              setJoinViaAdVerified(false);
-            }
-          }}
-        >
-          <div className="bg-[#0a0f1b] border border-[#22345c] rounded-t-3xl w-full max-w-[540px] max-h-[88vh] overflow-auto p-5">
-            <div className="w-10 h-1 bg-slate-700 rounded-full mx-auto mb-3" />
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[15px] font-bold">{slotModalTournament.title}</h3>
-              <button
-                type="button"
-                className="ag-btn sm ghost"
-                onClick={() => {
-                  setSlotModalTournament(null);
-                  setJoinViaAdVerified(false);
-                }}
-              >
-                Close
-              </button>
-            </div>
-            <p className="text-[12.5px] text-[#7d8db0] mt-1">
-              {slotModalTournament.mode} · {slotModalTournament.time} · Entry{' '}
-              {slotModalTournament.fee} coins
-            </p>
-            {joinViaAdVerified ? (
-              <div className="mt-2.5 rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-3 py-2 text-[11px] font-semibold text-emerald-200">
-                Rewarded Ad Verified · Choose your tournament slot below
-                {slotModalTournament.fee > 0
-                  ? ` (Entry fee ${slotModalTournament.fee} AG Coins applies).`
-                  : '.'}
-              </div>
-            ) : null}
-
-            <h2 className="ag-h2 mt-3.5">Choose your slot</h2>
-            <div className="ag-slots">
-              {Array.from({ length: slotModalTournament.slots }, (_, idx) => {
-                const n = idx + 1;
-                const isTaken = takenSlots.some((s) => s.slot === n);
-                const isSelected = selectedSlot === n;
-                return (
-                  <button
-                    key={n}
-                    type="button"
-                    disabled={isTaken}
-                    className={isTaken ? 'taken' : isSelected ? 'sel' : ''}
-                    onClick={() => setSelectedSlot(n)}
-                  >
-                    {n}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex gap-3.5 text-[11px] text-[#7d8db0] my-2">
-              <span className="inline-flex items-center gap-1.5">
-                <i className="inline-block w-2.5 h-2.5 rounded-sm border border-[#22345c]" />
-                Available
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <i className="inline-block w-2.5 h-2.5 rounded-sm bg-[#2f7bff] border border-[#2f7bff]" />
-                Selected
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <i className="inline-block w-2.5 h-2.5 rounded-sm border border-dashed border-[#22345c]" />
-                Taken
-              </span>
-            </div>
-
-            <button
-              type="button"
-              className="ag-btn"
-              disabled={!selectedSlot || joiningSlot}
-              onClick={handleConfirmJoin}
-            >
-              {joiningSlot
-                ? 'Booking slot...'
-                : selectedSlot
-                ? `Confirm slot ${selectedSlot} | Pay ${slotModalTournament.fee} coins`
-                : 'Select a slot'}
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {/* 3-Step Join Match Flow Modal (Select Position -> Joining Match -> Success Popup) */}
+      <JoinMatchFlowModal
+        tournament={slotModalTournament}
+        profile={profile}
+        takenSlots={takenSlots}
+        pubSet={pubSet}
+        joinViaAdVerified={joinViaAdVerified}
+        onClose={() => {
+          setSlotModalTournament(null);
+          setJoinViaAdVerified(false);
+        }}
+        onJoinedComplete={refreshMyRegistrations}
+        onJoinSuccess={(joinedT) => {
+          setSlotModalTournament(null);
+          setJoinViaAdVerified(false);
+          openMatchDetail(joinedT, 'view_match');
+        }}
+        onOpenWallet={openWalletDirect}
+      />
 
       <FloatingCameraPreviewBar
         camera={cameraControl}
@@ -3867,69 +3849,91 @@ export default function PlayerApp({ onOpenAdmin }: PlayerAppProps = {}) {
 
 function PlayerBottomNav({
   earnEnabled,
+  detailOpen,
   matchViewOpen,
   effectiveBottomTab,
+  unreadCount,
   onSelectEarn,
   onSelectHome,
   onSelectAccount,
 }: {
   earnEnabled: boolean;
+  detailOpen: boolean;
   matchViewOpen: boolean;
-  effectiveBottomTab: 'earn' | 'home' | 'account';
+  effectiveBottomTab: BottomTab;
+  unreadCount: number;
   onSelectEarn: () => void;
   onSelectHome: () => void;
   onSelectAccount: () => void;
 }) {
-  const { t } = useAppPreferences();
+  const isHomeActive = detailOpen || matchViewOpen || effectiveBottomTab === 'home';
+  const isEarnActive = !detailOpen && !matchViewOpen && effectiveBottomTab === 'earn';
+  const isAccountActive = !detailOpen && !matchViewOpen && effectiveBottomTab === 'account';
+
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-md border-t border-slate-200 dark:border-[#18264a] transition-colors"
+      className="shrink-0 z-30 ag-safe-bottom bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-lg border-t border-slate-200 dark:border-[#1a2b52] transition-colors"
       aria-label="Primary Navigation"
     >
-      <div
-        className={`max-w-5xl mx-auto grid h-16 ${
-          earnEnabled ? 'grid-cols-3' : 'grid-cols-2'
-        }`}
-      >
+      <div className={`max-w-5xl mx-auto grid h-16 ${earnEnabled ? 'grid-cols-3' : 'grid-cols-2'} px-2`}>
         {earnEnabled ? (
           <button
             type="button"
             onClick={onSelectEarn}
-            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-              !matchViewOpen && effectiveBottomTab === 'earn'
+            aria-current={isEarnActive ? 'page' : undefined}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-transform active:scale-95 min-h-[44px] ${
+              isEarnActive
                 ? 'text-[#2563eb] dark:text-[#1ea1ff]'
                 : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
             }`}
           >
+            {isEarnActive ? (
+              <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-[#2563eb] dark:bg-[#1ea1ff] shadow-[0_0_10px_rgba(30,161,255,0.65)]" />
+            ) : null}
             <IndianRupee className="w-5 h-5" />
-            <span>{t('nav.earn')}</span>
+            <span>Earn</span>
           </button>
         ) : null}
 
         <button
           type="button"
           onClick={onSelectHome}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-            !matchViewOpen && effectiveBottomTab === 'home'
+          aria-current={isHomeActive ? 'page' : undefined}
+          className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-transform active:scale-95 min-h-[44px] ${
+            isHomeActive
               ? 'text-[#2563eb] dark:text-[#1ea1ff]'
               : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
+          {isHomeActive ? (
+            <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-[#2563eb] dark:bg-[#1ea1ff] shadow-[0_0_10px_rgba(30,161,255,0.65)]" />
+          ) : null}
           <Gamepad2 className="w-5 h-5" />
-          <span>{t('nav.home')}</span>
+          <span>Home</span>
         </button>
 
         <button
           type="button"
           onClick={onSelectAccount}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors ${
-            !matchViewOpen && effectiveBottomTab === 'account'
+          aria-current={isAccountActive ? 'page' : undefined}
+          className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-transform active:scale-95 min-h-[44px] ${
+            isAccountActive
               ? 'text-[#2563eb] dark:text-[#1ea1ff]'
               : 'text-slate-500 dark:text-[#94a3b8] hover:text-slate-900 dark:hover:text-white'
           }`}
         >
-          <UserIcon className="w-5 h-5" />
-          <span>{t('nav.account')}</span>
+          {isAccountActive ? (
+            <span className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-0.5 rounded-full bg-[#2563eb] dark:bg-[#1ea1ff] shadow-[0_0_10px_rgba(30,161,255,0.65)]" />
+          ) : null}
+          <span className="relative">
+            <UserIcon className="w-5 h-5" />
+            {unreadCount > 0 ? (
+              <span className="ag-badge-pulse absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#facc15] text-slate-950 text-[8.5px] font-black flex items-center justify-center tabular-nums">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            ) : null}
+          </span>
+          <span>Account</span>
         </button>
       </div>
     </nav>

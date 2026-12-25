@@ -78,7 +78,7 @@ export function StandaloneLegalPage({ mode }: StandaloneLegalPageProps) {
   }, [pageMeta.title, appName]);
 
   return (
-    <div className="min-h-screen bg-[#040917] text-white">
+    <div className="h-dvh w-full overflow-y-auto overflow-x-hidden ag-safe-top ag-safe-bottom bg-[#040917] text-white">
       <header className="sticky top-0 z-20 border-b border-[#16264a] bg-[#070f24]/95 backdrop-blur-md">
         <div className="max-w-3xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

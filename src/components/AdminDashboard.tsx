@@ -1959,6 +1959,64 @@ export function AdminDashboard({
         )}
       </section>
 
+      {/* Top Arena Leaderboard Snapshot (Live Firestore Player Records) */}
+      <section className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-4 h-4 text-[#facc15]" />
+            <h2 className="text-sm font-extrabold text-white">Top Arena Leaderboard</h2>
+          </div>
+          {allowTab('users') ? (
+            <button
+              type="button"
+              onClick={() => navigateIfAllowed('users')}
+              className="text-xs font-bold text-[#38bdf8] hover:underline"
+            >
+              View All Players
+            </button>
+          ) : null}
+        </div>
+        {nonAdminPlayers.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            {[...nonAdminPlayers]
+              .sort(
+                (a, b) =>
+                  (Number(b.rewardsEarned) || 0) - (Number(a.rewardsEarned) || 0) ||
+                  (Number(b.totalKills) || 0) - (Number(a.totalKills) || 0)
+              )
+              .slice(0, 5)
+              .map((p, idx) => (
+                <div
+                  key={p.uid}
+                  className="rounded-xl border border-[#1d315c] bg-[#081024] p-3 flex items-center gap-2.5 min-w-0"
+                >
+                  <span
+                    className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+                      idx === 0
+                        ? 'bg-[#facc15] text-slate-950'
+                        : idx === 1
+                        ? 'bg-slate-300 text-slate-900'
+                        : idx === 2
+                        ? 'bg-amber-700 text-white'
+                        : 'bg-[#152447] text-sky-300'
+                    }`}
+                  >
+                    #{idx + 1}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-extrabold text-white truncate">{p.ign || p.name}</p>
+                    <p className="text-[10.5px] text-[#facc15] font-bold tabular-nums">
+                      {Number(p.rewardsEarned) || 0} AG · {Number(p.totalKills) || 0} kills
+                    </p>
+                  </div>
+                </div>
+              ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[#7d8db0]">No player rankings recorded yet.</p>
+        )}
+      </section>
+
       {previewProof?.screenshotUrl ? (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"

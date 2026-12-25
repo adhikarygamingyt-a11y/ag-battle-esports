@@ -1010,9 +1010,9 @@ export function PlayerSupportHub({
                         >
                           <X className="w-3 h-3" />
                         </button>
-                        {item.kind === 'image' ? (
+                        {item.kind === 'image' && item.previewUrl?.trim() ? (
                           <img
-                            src={item.previewUrl}
+                            src={item.previewUrl.trim()}
                             alt={item.file.name}
                             className="w-full h-16 object-cover rounded-lg"
                           />

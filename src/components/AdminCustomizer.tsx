@@ -1155,6 +1155,78 @@ export function AdminCustomizer({
                   }
                 />
               </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Mission: Complete Profile Coins (0–500)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono"
+                  value={setDraft.missionProfileCoins ?? 10}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      missionProfileCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Mission: Visit Tournaments Coins (0–500)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono"
+                  value={setDraft.missionTourCoins ?? 5}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      missionTourCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Mission: Read News Coins (0–500)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono"
+                  value={setDraft.missionAnnCoins ?? 5}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      missionAnnCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </div>
+              <div>
+                <span className="ag-lbl" style={{ marginTop: 0 }}>
+                  Mission: Referral Activity Coins (0–500)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={500}
+                  className="ag-input font-mono"
+                  value={setDraft.missionReferralCoins ?? 15}
+                  onChange={(e) =>
+                    setSetDraft((s) => ({
+                      ...s,
+                      missionReferralCoins: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
+                    }))
+                  }
+                />
+              </div>
             </div>
           </div>
 

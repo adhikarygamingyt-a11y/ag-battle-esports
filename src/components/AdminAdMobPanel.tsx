@@ -2,9 +2,12 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  CheckCircle2,
   Coins,
+  Copy,
   DollarSign,
   Eye,
+  Link2,
   Megaphone,
   MousePointerClick,
   RefreshCw,
@@ -12,8 +15,9 @@ import {
   ShieldCheck,
   Sparkles,
   Tv,
+  XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { auth } from '../firebase';
 import { PublicSettings } from '../types/ag';
 import {
@@ -81,6 +85,22 @@ interface AdMobReportingResponse {
   };
   admobReport: {
     configured: boolean;
+    connected?: boolean;
+    authStatus?: 'unconfigured' | 'connected' | 'reauth_required' | 'error';
+    requiresReauth?: boolean;
+    errorCode?: string;
+    clientMatchHint?: 'matched' | 'mismatch_possible' | 'missing_credentials' | 'unknown';
+    tokenSource?: 'oauth_reconnect' | 'env' | 'none';
+    scope?: string;
+    redirectUri?: string;
+    envStatus?: {
+      publisherId: boolean;
+      clientId: boolean;
+      clientSecret: boolean;
+      refreshToken: boolean;
+    };
+    lastSuccessAtMs?: number;
+    lastCheckedAtMs?: number;
     estimatedEarningsUsd: number;
     impressions: number;
     clicks: number;
@@ -88,6 +108,11 @@ interface AdMobReportingResponse {
     matchRate: number;
     periodDays: number;
     error?: string;
+  };
+  rewardVerification?: {
+    ssvRequired: boolean;
+    mode: string;
+    ssvEndpointPath: string;
   };
 }
 
@@ -116,6 +141,11 @@ export function AdminAdMobPanel({
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState('');
   const [rewardFilterUid, setRewardFilterUid] = useState('');
+  const [reconnecting, setReconnecting] = useState(false);
+  const [testingConnection, setTestingConnection] = useState(false);
+  const [oauthNotice, setOauthNotice] = useState('');
+  const oauthPopupRef = useRef<Window | null>(null);
+  const oauthPollRef = useRef<number | null>(null);
 
   const loadReporting = useCallback(async () => {
     const user = auth.currentUser;
@@ -173,6 +203,147 @@ export function AdminAdMobPanel({
   useEffect(() => {
     void loadReporting();
   }, [loadReporting]);
+
+  const stopOAuthPolling = useCallback(() => {
+    if (oauthPollRef.current !== null) {
+      window.clearInterval(oauthPollRef.current);
+      oauthPollRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (oauthPopupRef.current && event.source !== oauthPopupRef.current) return;
+      const payload = event.data as { type?: string; error?: string; warning?: string } | null;
+      if (!payload || typeof payload !== 'object') return;
+      if (payload.type === 'ADMOB_OAUTH_SUCCESS') {
+        stopOAuthPolling();
+        oauthPopupRef.current = null;
+        setReconnecting(false);
+        setOauthNotice(
+          payload.warning || 'AdMob reauthorized! Verifying live AdMob Reporting API...'
+        );
+        void loadReporting();
+        showToast(payload.warning ? 'AdMob token saved with notice.' : 'AdMob connected successfully.');
+      } else if (payload.type === 'ADMOB_OAUTH_ERROR') {
+        stopOAuthPolling();
+        oauthPopupRef.current = null;
+        setReconnecting(false);
+        const errMsg = payload.error || 'AdMob OAuth authorization failed.';
+        setOauthNotice(errMsg);
+        showToast(errMsg);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      stopOAuthPolling();
+    };
+  }, [loadReporting, showToast, stopOAuthPolling]);
+
+  const handleTestConnection = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setTestingConnection(true);
+    setOauthNotice('');
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch(resolveApiUrl('/api/admob/oauth/test'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      const data = await safeParseJsonResponse<{
+        admobReport?: AdMobReportingResponse['admobReport'];
+        error?: string;
+      }>(resp);
+      if (!resp.ok || !data?.admobReport) {
+        const msg = data?.error || 'Connection test failed.';
+        setOauthNotice(msg);
+        showToast(msg);
+        return;
+      }
+      setReport((prev) =>
+        prev
+          ? { ...prev, admobReport: data.admobReport! }
+          : {
+              tracked: {
+                impressions: 0,
+                clicks: 0,
+                loaded: 0,
+                failed: 0,
+                rewardedCompletions: 0,
+                coinsDistributed: 0,
+                byFormat: {},
+                updatedAtMs: Date.now(),
+              },
+              admobReport: data.admobReport!,
+            }
+      );
+      if (data.admobReport.connected && !data.admobReport.error) {
+        setOauthNotice('Live AdMob Reporting API connection verified.');
+        showToast('AdMob API Connected.');
+      } else {
+        setOauthNotice(data.admobReport.error || 'AdMob Reporting API is not connected.');
+      }
+    } catch {
+      setOauthNotice('Network error while testing AdMob API connection.');
+    } finally {
+      setTestingConnection(false);
+    }
+  }, [showToast]);
+
+  const handleReconnectAdMob = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setReconnecting(true);
+    setOauthNotice('');
+    try {
+      const token = await user.getIdToken();
+      const resp = await fetch(resolveApiUrl('/api/admob/oauth/url'), {
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const data = await safeParseJsonResponse<{
+        url?: string;
+        redirectUri?: string;
+        error?: string;
+      }>(resp);
+      if (!resp.ok || !data?.url) {
+        setReconnecting(false);
+        const msg = data?.error || 'Could not start AdMob OAuth reauthorization.';
+        setOauthNotice(msg);
+        showToast(msg);
+        return;
+      }
+      const popup = window.open(
+        data.url,
+        'admob_oauth_popup',
+        'width=560,height=700,noopener=no,noreferrer=no'
+      );
+      if (!popup) {
+        setReconnecting(false);
+        setOauthNotice('Popup was blocked by the browser. Allow popups for this site and click Reconnect AdMob again.');
+        showToast('Popup blocked — allow popups and retry.');
+        return;
+      }
+      oauthPopupRef.current = popup;
+      stopOAuthPolling();
+      oauthPollRef.current = window.setInterval(() => {
+        if (!oauthPopupRef.current || oauthPopupRef.current.closed) {
+          stopOAuthPolling();
+          oauthPopupRef.current = null;
+          setReconnecting(false);
+          void loadReporting();
+        }
+      }, 600);
+    } catch {
+      setReconnecting(false);
+      setOauthNotice('Network error while preparing AdMob OAuth authorization.');
+    }
+  }, [loadReporting, showToast, stopOAuthPolling]);
 
   useEffect(() => {
     if (!ADMOB_REWARDED_ONLY_MODE) return;
@@ -321,13 +492,24 @@ export function AdminAdMobPanel({
             <BarChart3 className="w-4 h-4 text-[#38bdf8]" />
             <span>Ad Performance &amp; Monetization Summary</span>
           </h3>
-          {report?.admobReport?.configured ? (
-            <span className="text-[11px] font-bold text-emerald-300">
-              AdMob Reporting Linked (Last {report.admobReport.periodDays || 30} Days)
+          {report?.admobReport?.connected && !report?.admobReport?.error ? (
+            <span className="text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Connected (Last {report.admobReport.periodDays || 30} Days)</span>
+            </span>
+          ) : report?.admobReport?.requiresReauth || report?.admobReport?.authStatus === 'reauth_required' ? (
+            <span className="text-[11px] font-bold text-amber-300 inline-flex items-center gap-1">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Reauthorization Required</span>
+            </span>
+          ) : report?.admobReport?.configured ? (
+            <span className="text-[11px] font-bold text-rose-300 inline-flex items-center gap-1">
+              <XCircle className="w-3.5 h-3.5" />
+              <span>Connection Error</span>
             </span>
           ) : (
             <span className="text-[11px] font-semibold text-[#94a3b8]">
-              In-App Impression &amp; Reward Summary
+              Not Connected · In-App Summary Only
             </span>
           )}
         </div>
@@ -428,11 +610,120 @@ export function AdminAdMobPanel({
           </p>
         ) : null}
 
+        {/* AdMob Reporting API & Reward Verification Status Bar (kept strictly separate) */}
+        <div className="rounded-xl border border-[#1a2f5c] bg-[#081024] p-3 space-y-2.5 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
+              <span className="text-[#94a3b8]">
+                <strong className="text-slate-200">AdMob API:</strong>{' '}
+                {report?.admobReport?.connected && !report?.admobReport?.error ? (
+                  <span className="text-emerald-300 font-bold">Connected</span>
+                ) : report?.admobReport?.requiresReauth ? (
+                  <span className="text-amber-300 font-bold">Reauth Required</span>
+                ) : report?.admobReport?.configured ? (
+                  <span className="text-rose-300 font-bold">Disconnected</span>
+                ) : (
+                  <span className="text-slate-400 font-semibold">Not Configured</span>
+                )}
+              </span>
+              <span className="text-[#94a3b8]">
+                <strong className="text-slate-200">Last Sync:</strong>{' '}
+                {report?.admobReport?.lastSuccessAtMs
+                  ? new Date(report.admobReport.lastSuccessAtMs).toLocaleString('en-IN')
+                  : 'Never'}
+              </span>
+              <span className="text-[#94a3b8]">
+                <strong className="text-slate-200">Reward Verification:</strong>{' '}
+                <span className="text-sky-300 font-bold">
+                  {report?.rewardVerification?.ssvRequired
+                    ? 'Strict Google SSV'
+                    : 'Active (SSV + Signed Session)'}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={testingConnection || loadingReport}
+                onClick={() => void handleTestConnection()}
+                className="h-8 px-2.5 rounded-lg border border-[#243d75] bg-[#0f1d3e] hover:bg-[#162957] text-[11px] font-bold text-sky-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${testingConnection ? 'animate-spin' : ''}`} />
+                <span>{testingConnection ? 'Testing...' : 'Test Connection'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={reconnecting}
+                onClick={() => void handleReconnectAdMob()}
+                className="h-8 px-3 rounded-lg bg-[#1ea1ff] hover:bg-[#168ce0] text-[11px] font-extrabold text-white inline-flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{reconnecting ? 'Authorizing...' : 'Reconnect AdMob'}</span>
+              </button>
+            </div>
+          </div>
+
+          {report?.admobReport?.envStatus ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[#94a3b8] pt-1 border-t border-[#16274d]">
+              {[
+                ['Publisher ID', report.admobReport.envStatus.publisherId],
+                ['Client ID', report.admobReport.envStatus.clientId],
+                ['Client Secret', report.admobReport.envStatus.clientSecret],
+                ['Refresh Token', report.admobReport.envStatus.refreshToken],
+              ].map(([label, ok]) => (
+                <span key={String(label)} className="inline-flex items-center gap-1">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${ok ? 'bg-emerald-400' : 'bg-rose-400'}`}
+                  />
+                  <span>{label}</span>
+                </span>
+              ))}
+              {report.admobReport.clientMatchHint === 'mismatch_possible' ? (
+                <span className="text-amber-300 font-semibold">
+                  · OAuth Client mismatch detected
+                </span>
+              ) : null}
+              {report.admobReport.tokenSource === 'oauth_reconnect' ? (
+                <span className="text-sky-300">· Active token from OAuth Reconnect</span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {report?.admobReport?.redirectUri &&
+          (!report.admobReport.connected || report.admobReport.requiresReauth) ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#16274d] text-[10.5px] text-slate-300">
+              <span className="min-w-0 break-all">
+                OAuth Callback URI:{' '}
+                <code className="font-mono text-sky-300">{report.admobReport.redirectUri}</code>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const uri = report.admobReport.redirectUri || `${window.location.origin}/api/admob/oauth/callback`;
+                  void navigator.clipboard?.writeText(uri);
+                  showToast('OAuth Callback URI copied.');
+                }}
+                className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded border border-[#243d75] bg-[#0f1d3e] hover:bg-[#162957] text-[10px] font-bold text-sky-200"
+              >
+                <Copy className="w-3 h-3" />
+                <span>Copy</span>
+              </button>
+            </div>
+          ) : null}
+
+          {oauthNotice ? (
+            <p className="text-[11px] text-sky-200 bg-sky-950/40 border border-sky-500/30 rounded-lg px-2.5 py-1.5 break-words">
+              {oauthNotice}
+            </p>
+          ) : null}
+        </div>
+
         {report?.admobReport?.error ? (
           <div className="text-[11px] leading-relaxed text-amber-200 bg-amber-950/35 border border-amber-500/35 rounded-xl px-3 py-2.5 flex items-start gap-2 break-words">
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <span className="font-bold text-amber-300">AdMob API Notice: </span>
+              <span className="font-bold text-amber-300">Last API Error: </span>
               <span>{report.admobReport.error}</span>
             </div>
           </div>

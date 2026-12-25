@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AG-BATTLE</string>
+    <string name="default_notification_channel_id">agbattle_matches</string>
+    <string name="default_notification_channel_name">Matches &amp; Rewards</string>
+    <string name="default_notification_channel_desc">Room IDs, match start alerts, payment approvals, and reward notifications.</string>
+</resources>

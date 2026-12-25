@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Copy,
+  Crown,
   Gamepad2,
   Gift,
   Minus,
@@ -44,6 +45,7 @@ import { useAppPreferences } from '../utils/i18n';
 import { formatFirestoreTime } from '../utils/imageUtils';
 import { computePlayerLevel } from '../utils/profileCosmetics';
 import { AgCoinIcon } from './AgCoinIcon';
+import { AnimatedNumber } from './ArenaEffects';
 import { PlayerSupportHub } from './PlayerSupportHub';
 
 /* ==================== 1. SUPPORT CENTER VIEW ==================== */
@@ -253,6 +255,62 @@ export function ReferEarnView({
           </>
         )}
       </div>
+
+      {/* Referral Progress & History */}
+      <div className="rounded-2xl border border-[#1d315c] bg-[#0b1530] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold text-white">Referral Milestone Progress</h2>
+          <span className="text-xs font-bold text-amber-300 tabular-nums">
+            {referralClaims.length} / {Math.max(5, Math.ceil((referralClaims.length + 1) / 5) * 5)}
+          </span>
+        </div>
+        <div className="h-2 rounded-full bg-[#152447] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-[#22c55e] via-[#38bdf8] to-[#7c3aed] transition-all duration-500"
+            style={{
+              width: `${Math.min(
+                100,
+                (referralClaims.length / Math.max(5, Math.ceil((referralClaims.length + 1) / 5) * 5)) * 100
+              )}%`,
+            }}
+          />
+        </div>
+        {referralClaims.length > 0 ? (
+          <div className="space-y-2 pt-1 max-h-56 overflow-y-auto">
+            {referralClaims.slice(0, 20).map((rc) => (
+              <div
+                key={rc.id}
+                className="rounded-xl border border-[#1a2d54] bg-[#081024] px-3 py-2.5 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate font-mono">
+                    Ref #{rc.claimerUid.slice(0, 8)}
+                  </p>
+                  <p className="text-[11px] text-[#8ea6cf]">
+                    {rc.createdAt ? formatFirestoreTime(rc.createdAt) : 'Verified signup'}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="text-xs font-extrabold text-[#facc15] tabular-nums block">
+                    +{rc.referrerBonus} AG
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold uppercase ${
+                      rc.claimedByReferrer ? 'text-emerald-400' : 'text-amber-300'
+                    }`}
+                  >
+                    {rc.claimedByReferrer ? 'Credited' : 'Pending'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs text-[#8ea6cf]">
+            No referrals yet. Share your code above to start earning referral bonuses.
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -263,10 +321,12 @@ const LB_PREV_RANKS_KEY = 'ag_lb_prev_ranks_v1';
 export function LeaderboardView({
   leaderboard,
   tournaments = [],
+  currentUserUid,
   onBack,
 }: {
   leaderboard: LeaderboardEntry[];
   tournaments?: Tournament[];
+  currentUserUid?: string;
   onBack: () => void;
 }) {
   const { t } = useAppPreferences();
@@ -389,10 +449,10 @@ export function LeaderboardView({
         </button>
         <div className="text-center">
           <h1 className="text-lg font-black tracking-wide text-slate-900 dark:text-white uppercase">
-            {t('leaderboard.title')}
+            {t('lb.title')}
           </h1>
           <p className="text-xs text-slate-500 dark:text-[#94a3b8]">
-            {t('leaderboard.subtitle')}
+            {t('lb.subtitle')}
           </p>
         </div>
         <div className="w-11" />
@@ -402,10 +462,10 @@ export function LeaderboardView({
       <div className="grid grid-cols-4 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#111e3e] border border-slate-300/70 dark:border-[#1d315c] gap-1">
         {(
           [
-            { id: 'fulltime', label: t('leaderboard.overall') },
-            { id: 'weekly', label: t('leaderboard.weekly') },
-            { id: 'monthly', label: t('leaderboard.monthly') },
-            { id: 'tournament', label: t('leaderboard.tournament') },
+            { id: 'fulltime', label: t('lb.overall') },
+            { id: 'weekly', label: t('lb.weekly') },
+            { id: 'monthly', label: t('lb.monthly') },
+            { id: 'tournament', label: t('lb.tournament') },
           ] as const
         ).map((tab) => (
           <button
@@ -417,7 +477,7 @@ export function LeaderboardView({
             }}
             className={`h-9 rounded-xl text-[11px] font-bold transition-all px-1 truncate ${
               period === tab.id
-                ? 'bg-[#2563eb] text-white shadow'
+                ? 'bg-gradient-to-r from-[#2563eb] to-[#7c3aed] text-white shadow'
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -467,7 +527,7 @@ export function LeaderboardView({
       {ranked.length === 0 ? (
         <div className="rounded-3xl border border-slate-200 dark:border-[#1d315c] bg-white dark:bg-[#0b1530] text-slate-700 dark:text-[#cbd5e1] p-8 text-center space-y-1.5">
           <Trophy className="w-8 h-8 text-slate-400 dark:text-[#5c76a8] mx-auto" />
-          <p className="text-sm font-bold">{t('leaderboard.empty')}</p>
+          <p className="text-sm font-bold">{t('lb.empty')}</p>
         </div>
       ) : (
         <div className="rounded-3xl overflow-hidden bg-slate-100 dark:bg-[#091226] border border-slate-200 dark:border-[#1c2e59] shadow-xl dark:shadow-none">
@@ -519,7 +579,8 @@ export function LeaderboardView({
                   {top1 ? (
                     <>
                       <div className="relative mb-2">
-                        <div className="w-20 h-20 rounded-full bg-amber-100 dark:bg-amber-900/50 border-4 border-[#facc15] flex items-center justify-center text-xl font-black text-amber-900 dark:text-amber-200 shadow-md">
+                        <Crown className="w-5 h-5 text-[#facc15] mx-auto mb-0.5 drop-shadow-[0_0_8px_rgba(250,204,21,0.65)]" />
+                        <div className="w-20 h-20 rounded-full bg-amber-100 dark:bg-amber-900/50 border-4 border-[#facc15] flex items-center justify-center text-xl font-black text-amber-900 dark:text-amber-200 shadow-[0_0_24px_rgba(250,204,21,0.35)]">
                           {(top1.ign || 'P').slice(0, 2).toUpperCase()}
                         </div>
                         <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-[#facc15] text-slate-950 text-xs font-black flex items-center justify-center shadow">
@@ -531,7 +592,7 @@ export function LeaderboardView({
                       </p>
                       <p className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 dark:text-[#facc15] mt-0.5 tabular-nums">
                         <AgCoinIcon size="xs" />
-                        {top1.rewardsEarned} 𝐀𝐆
+                        <AnimatedNumber value={top1.rewardsEarned} suffix=" AG" />
                       </p>
                       {getMovementBadge(top1.uid, 1)}
                     </>
@@ -582,12 +643,17 @@ export function LeaderboardView({
                 </div>
                 {rest.map((row, idx) => {
                   const rankNum = idx + 4;
+                  const isMe = Boolean(currentUserUid && row.uid === currentUserUid);
                   return (
                     <button
                       key={row.uid}
                       type="button"
                       onClick={() => setSelectedPlayer({ ...row, rank: rankNum })}
-                      className="w-full rounded-2xl bg-white dark:bg-[#0e1a36] border border-slate-200/80 dark:border-[#1d315c] text-slate-900 dark:text-white px-3.5 py-3 flex items-center justify-between gap-3 text-left shadow-sm dark:shadow-none hover:border-[#2f6bff]/60 transition-colors"
+                      className={`w-full rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 text-left shadow-sm dark:shadow-none transition-colors ${
+                        isMe
+                          ? 'bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-400/60 text-slate-900 dark:text-white'
+                          : 'bg-white dark:bg-[#0e1a36] border border-slate-200/80 dark:border-[#1d315c] text-slate-900 dark:text-white hover:border-[#2f6bff]/60'
+                      }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="flex flex-col items-center w-8 shrink-0">
@@ -600,7 +666,9 @@ export function LeaderboardView({
                           {(row.ign || 'P').slice(0, 2).toUpperCase()}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-bold truncate">{row.ign}</p>
+                          <p className="text-sm font-bold truncate">
+                            {row.ign} {isMe ? '(You)' : ''}
+                          </p>
                           <p className="text-[11px] text-slate-500 dark:text-[#8ba2cc] tabular-nums">
                             {row.matchesPlayed} matches · {row.totalKills} kills
                           </p>

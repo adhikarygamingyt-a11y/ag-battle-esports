@@ -1,4 +1,4 @@
-import { Gr as require_jsx_runtime, n as AdminApp, t as ErrorBoundary, wa as require_client } from "./src-CP6O5Z7T.js";
+import { Ma as require_client, Zr as require_jsx_runtime, n as AdminApp, t as ErrorBoundary } from "./src-DFcCPrhJ.js";
 // src/admin-main.tsx
 var import_client = require_client();
 var import_jsx_runtime = require_jsx_runtime();

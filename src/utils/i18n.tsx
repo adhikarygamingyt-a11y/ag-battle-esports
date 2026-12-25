@@ -27,6 +27,10 @@ type TranslationDict = Record<string, string>;
 
 const EN: TranslationDict = {
   'nav.home': 'Home',
+  'nav.tournaments': 'Matches',
+  'nav.rewards': 'Rewards',
+  'nav.leaderboard': 'Rank',
+  'nav.profile': 'Profile',
   'nav.earn': 'Earn',
   'nav.account': 'Account',
   'nav.matches': 'Matches',
@@ -162,6 +166,10 @@ const EN: TranslationDict = {
 const BN: TranslationDict = {
   ...EN,
   'nav.home': 'হোম',
+  'nav.tournaments': 'ম্যাচ',
+  'nav.rewards': 'রিওয়ার্ড',
+  'nav.leaderboard': 'র‍্যাংক',
+  'nav.profile': 'প্রোফাইল',
   'nav.earn': 'আর্ন',
   'nav.account': 'অ্যাকাউন্ট',
   'nav.matches': 'ম্যাচ',
@@ -297,6 +305,10 @@ const BN: TranslationDict = {
 const HI: TranslationDict = {
   ...EN,
   'nav.home': 'होम',
+  'nav.tournaments': 'मैच',
+  'nav.rewards': 'रिवॉर्ड',
+  'nav.leaderboard': 'रैंक',
+  'nav.profile': 'प्रोफ़ाइल',
   'nav.earn': 'कमाएँ',
   'nav.account': 'अकाउंट',
   'nav.matches': 'मैच',

@@ -118,6 +118,7 @@ import {
   deleteTournamentWithRefunds,
   ensureAdminRecord,
   formatAuthError,
+  getSlotTeamPosition,
   isAdminEmail,
   loginPlayerWithEmail,
   payTournamentWinner,
@@ -1553,16 +1554,18 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
 
   if (!authReady || checkingGrant || seeding) {
     return (
-      <div className="ag-wrap" style={{ paddingTop: 64, textAlign: 'center' }}>
-        <BrandHeader
-          appName={pubSet.appName}
-          logoUrl={pubSet.logoUrl}
-          subtitle="ADMIN PANEL"
-          size="lg"
-        />
-        <p className="mt-6 text-xs uppercase tracking-widest text-[#7d8db0]">
-          {seeding ? 'Initializing Firebase database...' : 'Checking admin session...'}
-        </p>
+      <div className="ag-app-shell overflow-y-auto ag-safe-top ag-safe-bottom">
+        <div className="ag-wrap" style={{ paddingTop: 64, textAlign: 'center' }}>
+          <BrandHeader
+            appName={pubSet.appName}
+            logoUrl={pubSet.logoUrl}
+            subtitle="ADMIN PANEL"
+            size="lg"
+          />
+          <p className="mt-6 text-xs uppercase tracking-widest text-[#7d8db0]">
+            {seeding ? 'Initializing Firebase database...' : 'Checking admin session...'}
+          </p>
+        </div>
       </div>
     );
   }
@@ -1570,6 +1573,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
   // Admin Login / Unauthorized Gate
   if (!fbUser || !authorizedAdmin) {
     return (
+      <div className="ag-app-shell overflow-y-auto ag-safe-top ag-safe-bottom">
       <div className="ag-wrap">
         <div className="pt-8 pb-5 text-center">
           <BrandHeader
@@ -1676,14 +1680,15 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
           onDismiss={dismissToast}
         />
       </div>
+      </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] dark:bg-[#050914] text-slate-900 dark:text-[#e9eefb] relative z-10 transition-colors">
+    <div className="ag-app-shell bg-[#f4f7fb] dark:bg-[#050914] text-slate-900 dark:text-[#e9eefb] relative z-10 transition-colors">
       {/* Top SaaS Console Header */}
-      <header className="sticky top-0 z-30 h-16 bg-white/95 dark:bg-[#080e20]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#18264a] transition-colors">
-        <div className="max-w-[1440px] mx-auto h-full px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3">
+      <header className="shrink-0 z-30 ag-safe-top bg-white/95 dark:bg-[#080e20]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#18264a] transition-colors">
+        <div className="max-w-[1440px] mx-auto h-16 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <BrandHeader
               appName={pubSet.appName}
@@ -1745,9 +1750,10 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         </div>
       </header>
 
-      <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-5 lg:flex lg:gap-6 items-start">
+      <div className="ag-app-scroll ag-safe-bottom">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-5 lg:flex lg:gap-6 items-start min-w-0">
         {/* Desktop Left Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col w-60 shrink-0 sticky top-20 rounded-2xl border border-[#1a2b54] bg-[#091127] p-3 space-y-1 shadow-lg">
+        <aside className="hidden lg:flex lg:flex-col w-60 shrink-0 sticky top-4 rounded-2xl border border-[#1a2b54] bg-[#091127] p-3 space-y-1 shadow-lg">
           <p className="px-3 pt-1 pb-2 text-[10px] font-extrabold tracking-[0.2em] text-[#7d8db0] uppercase">
             Management
           </p>
@@ -2420,6 +2426,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                           <thead>
                             <tr className="border-b border-[#18243f] text-[10px] uppercase tracking-wider text-[#7d8db0]">
                               <th className="py-1.5 px-1 text-left">Slot</th>
+                              <th className="py-1.5 px-1 text-left">Team / Pos</th>
                               <th className="py-1.5 px-1 text-left">Player</th>
                               <th className="py-1.5 px-1 text-left">UID</th>
                               <th className="py-1.5 px-1 text-right" />
@@ -2427,9 +2434,16 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                           </thead>
                           <tbody>
                             {slotsList.length > 0 ? (
-                              slotsList.map((s) => (
+                              slotsList.map((s) => {
+                                const tp = getSlotTeamPosition(s.slot, t.matchType);
+                                return (
                                 <tr key={s.id} className="border-b border-[#18243f]">
-                                  <td className="py-1.5 px-1 font-mono">{s.slot}</td>
+                                  <td className="py-1.5 px-1 font-mono">#{s.slot}</td>
+                                  <td className="py-1.5 px-1">
+                                    <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-[10px] font-bold text-sky-300 whitespace-nowrap">
+                                      Team {tp.team} · {tp.position}
+                                    </span>
+                                  </td>
                                   <td className="py-1.5 px-1">
                                     <span>{s.ign}</span>
                                     <span
@@ -2472,10 +2486,11 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
                                     ) : null}
                                   </td>
                                 </tr>
-                              ))
+                                );
+                              })
                             ) : (
                               <tr>
-                                <td colSpan={4} className="py-2 text-[#7d8db0]">
+                                <td colSpan={5} className="py-2 text-[#7d8db0]">
                                   No players yet
                                 </td>
                               </tr>
@@ -3417,6 +3432,7 @@ export default function AdminApp({ onOpenPlayer }: AdminAppProps = {}) {
         toastKey={toastState?.id}
         onDismiss={dismissToast}
       />
+      </div>
     </div>
   );
 }

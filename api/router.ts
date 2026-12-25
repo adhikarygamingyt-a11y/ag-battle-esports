@@ -32,7 +32,27 @@ import {
   redactSensitiveText,
   SlidingWindowRateLimiter,
 } from '../server/apiSecurity';
-import { fetchAdMobReportingSummary } from '../server/admobReporting';
+import {
+  fetchAdMobReportingSummary,
+  formatAdMobOAuthError,
+  getAdMobOAuthStatusSnapshot,
+  normalizeAdMobEnvValue,
+  normalizeAdMobPublisherId,
+  verifyAdMobAccessTokenReport,
+} from '../server/admobReporting';
+import {
+  ADMOB_OAUTH_CALLBACK_PATH,
+  ADMOB_OAUTH_STATE_COOKIE_NAME,
+  buildAdMobOAuthStateCookie,
+  buildClearAdMobOAuthStateCookie,
+  clearAuthorizedAdMobRefreshToken,
+  consumeAdMobOAuthState,
+  createAdMobOAuthAuthorizationUrl,
+  getAdMobOAuthRedirectUri,
+  parseCookieValue,
+  renderAdMobOAuthCallbackHtml,
+  saveAuthorizedAdMobRefreshToken,
+} from '../server/admobOAuth';
 
 interface FirebaseAppletConfigFile {
   projectId?: string;
@@ -1826,7 +1846,249 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
     return;
   }
 
-  // 5. AdMob Reporting & Events
+  // 5. AdMob OAuth 2.0 Reauthorization, Reporting & Events
+  if (pathname === '/api/admob/oauth/status' && req.method === 'GET') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'admob');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'AdMob management permission required' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, {
+      ...getAdMobOAuthStatusSnapshot(),
+      rewardVerification: {
+        ssvRequired: process.env.ADMOB_REQUIRE_SSV === 'true',
+        mode:
+          process.env.ADMOB_REQUIRE_SSV === 'true'
+            ? 'strict_admob_ssv'
+            : 'ssv_plus_signed_native_session',
+        ssvEndpointPath: '/api/admob/ssv',
+      },
+    });
+    return;
+  }
+
+  if (pathname === '/api/admob/oauth/url' && req.method === 'GET') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'admob');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'AdMob management permission required' });
+      return;
+    }
+    const clientId = normalizeAdMobEnvValue(process.env.ADMOB_CLIENT_ID);
+    const clientSecret = normalizeAdMobEnvValue(process.env.ADMOB_CLIENT_SECRET);
+    if (!clientId || !clientSecret) {
+      sendJson(res, 400, {
+        error:
+          'ADMOB_CLIENT_ID and ADMOB_CLIENT_SECRET must be set in server environment secrets before reconnecting AdMob.',
+      });
+      return;
+    }
+    const redirectUri = getAdMobOAuthRedirectUri();
+    const { url, nonce, scope } = createAdMobOAuthAuthorizationUrl({
+      clientId,
+      adminUid: caller.uid,
+      redirectUri,
+    });
+    res.setHeader('Set-Cookie', buildAdMobOAuthStateCookie(nonce));
+    res.setHeader('Cache-Control', 'no-store');
+    sendJson(res, 200, { url, redirectUri, scope });
+    return;
+  }
+
+  if (
+    (pathname === ADMOB_OAUTH_CALLBACK_PATH || pathname === `${ADMOB_OAUTH_CALLBACK_PATH}/`) &&
+    req.method === 'GET'
+  ) {
+    res.setHeader('Set-Cookie', buildClearAdMobOAuthStateCookie());
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+
+    const sendHtml = (status: number, html: string) => {
+      res.statusCode = status;
+      res.end(html);
+    };
+
+    const oauthErr = getQueryParam(req, 'error').trim();
+    if (oauthErr) {
+      const oauthDesc = getQueryParam(req, 'error_description').trim();
+      sendHtml(
+        400,
+        renderAdMobOAuthCallbackHtml(false, `Google OAuth denied: ${redactSensitiveText(oauthDesc || oauthErr)}`)
+      );
+      return;
+    }
+
+    const code = getQueryParam(req, 'code').trim();
+    const state = getQueryParam(req, 'state').trim();
+    const cookieNonce = parseCookieValue(req.headers.cookie, ADMOB_OAUTH_STATE_COOKIE_NAME);
+
+    const consumed = consumeAdMobOAuthState(state, cookieNonce);
+    if (!consumed || !code) {
+      sendHtml(
+        400,
+        renderAdMobOAuthCallbackHtml(
+          false,
+          'Invalid or expired OAuth state. Please click Reconnect AdMob again in a browser that allows cookies.'
+        )
+      );
+      return;
+    }
+
+    const clientId = normalizeAdMobEnvValue(process.env.ADMOB_CLIENT_ID);
+    const clientSecret = normalizeAdMobEnvValue(process.env.ADMOB_CLIENT_SECRET);
+    if (!clientId || !clientSecret) {
+      sendHtml(
+        500,
+        renderAdMobOAuthCallbackHtml(
+          false,
+          'Server is missing ADMOB_CLIENT_ID or ADMOB_CLIENT_SECRET in environment secrets.'
+        )
+      );
+      return;
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12_000);
+      let tokenResp: Response;
+      try {
+        tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            code,
+            client_id: clientId,
+            client_secret: clientSecret,
+            redirect_uri: consumed.redirectUri,
+            code_verifier: consumed.codeVerifier,
+            grant_type: 'authorization_code',
+          }).toString(),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const rawText = await tokenResp.text();
+      let tokenData: {
+        access_token?: string;
+        refresh_token?: string;
+        scope?: string;
+        error?: string;
+        error_description?: string;
+      } = {};
+      try {
+        tokenData = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        tokenData = {};
+      }
+
+      if (!tokenResp.ok || !tokenData.access_token) {
+        sendHtml(
+          400,
+          renderAdMobOAuthCallbackHtml(
+            false,
+            formatAdMobOAuthError(tokenData.error, tokenData.error_description, tokenResp.status, [clientSecret])
+          )
+        );
+        return;
+      }
+
+      if (!tokenData.refresh_token) {
+        sendHtml(
+          400,
+          renderAdMobOAuthCallbackHtml(
+            false,
+            'Google did not return a refresh token. Remove previous app access at https://myaccount.google.com/permissions and click Reconnect AdMob again.'
+          )
+        );
+        return;
+      }
+
+      const pubResult = normalizeAdMobPublisherId(process.env.ADMOB_PUBLISHER_ID);
+      let verifyWarning: string | undefined;
+      let lastSuccessAtMs: number | undefined;
+      if (pubResult.accountName) {
+        const check = await verifyAdMobAccessTokenReport({
+          accessToken: tokenData.access_token,
+          accountName: pubResult.accountName,
+          knownSecrets: [clientSecret, tokenData.refresh_token],
+        });
+        if (check.ok) {
+          lastSuccessAtMs = Date.now();
+        } else {
+          verifyWarning = `Token saved, but live AdMob API check failed: ${check.error || 'Unknown error'}`;
+        }
+      } else {
+        verifyWarning =
+          'Token saved. Set ADMOB_PUBLISHER_ID (pub-XXXXXXXXXXXXXXXX) in server secrets to fetch live reports.';
+      }
+
+      saveAuthorizedAdMobRefreshToken({
+        refreshToken: tokenData.refresh_token,
+        clientId,
+        clientSecret,
+        scope: tokenData.scope,
+        authorizedByUid: consumed.adminUid,
+        lastSuccessAtMs,
+      });
+
+      sendHtml(200, renderAdMobOAuthCallbackHtml(true, undefined, verifyWarning));
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Google OAuth token exchange timed out. Please try again.'
+          : redactSensitiveText(
+              err instanceof Error ? err.message : 'Unable to exchange OAuth authorization code.'
+            );
+      sendHtml(500, renderAdMobOAuthCallbackHtml(false, msg));
+    }
+    return;
+  }
+
+  if (pathname === '/api/admob/oauth/test' && req.method === 'POST') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'admob');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'AdMob management permission required' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    const summary = await fetchAdMobReportingSummary(fetch, { bypassAccessTokenCache: true });
+    sendJson(res, 200, { admobReport: summary });
+    return;
+  }
+
+  if (pathname === '/api/admob/oauth/disconnect' && req.method === 'POST') {
+    const caller = await verifyCaller(req);
+    if (!caller) {
+      sendJson(res, 401, { error: 'Authentication required' });
+      return;
+    }
+    const allowed = await isAuthorizedAdmin(caller, 'admob');
+    if (!allowed) {
+      sendJson(res, 403, { error: 'AdMob management permission required' });
+      return;
+    }
+    clearAuthorizedAdMobRefreshToken();
+    sendJson(res, 200, { ok: true, status: getAdMobOAuthStatusSnapshot() });
+    return;
+  }
+
   if (pathname === '/api/admob/reporting' && req.method === 'GET') {
     const caller = await verifyCaller(req);
     if (!caller) {
@@ -1972,9 +2234,18 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
       // Non-blocking fallback
     }
 
+    res.setHeader('Cache-Control', 'no-store');
     sendJson(res, 200, {
       tracked: trackedSummary,
       admobReport,
+      rewardVerification: {
+        ssvRequired: process.env.ADMOB_REQUIRE_SSV === 'true',
+        mode:
+          process.env.ADMOB_REQUIRE_SSV === 'true'
+            ? 'strict_admob_ssv'
+            : 'ssv_plus_signed_native_session',
+        ssvEndpointPath: '/api/admob/ssv',
+      },
     });
     return;
   }
@@ -2283,7 +2554,8 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
         return;
       }
 
-      const contentToVerify = decodeURIComponent(rawQuery.slice(0, sigIdx));
+      const rawContentToVerify = rawQuery.slice(0, sigIdx);
+      const decodedContentToVerify = decodeURIComponent(rawContentToVerify);
       const signatureB64 = getQueryParam(req, 'signature').trim();
       const keyId = getQueryParam(req, 'key_id').trim();
       const transactionId = getQueryParam(req, 'transaction_id').trim();
@@ -2306,10 +2578,14 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
         return;
       }
 
-      const verifier = crypto.createVerify('SHA256');
-      verifier.update(Buffer.from(contentToVerify, 'utf8'));
       const sigNorm = signatureB64.replace(/-/g, '+').replace(/_/g, '/');
-      if (!verifier.verify(pem, Buffer.from(sigNorm, 'base64'))) {
+      const sigBuf = Buffer.from(sigNorm, 'base64');
+      const verifyBytes = (payload: string) => {
+        const verifier = crypto.createVerify('SHA256');
+        verifier.update(Buffer.from(payload, 'utf8'));
+        return verifier.verify(pem, sigBuf);
+      };
+      if (!verifyBytes(rawContentToVerify) && !(decodedContentToVerify !== rawContentToVerify && verifyBytes(decodedContentToVerify))) {
         res.statusCode = 400;
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.end('Invalid AdMob SSV signature.');
@@ -2325,7 +2601,7 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
 
       const [nonce] = customData.split(':');
       const session = nonce ? rewardedSessions.get(nonce) : undefined;
-      if (session && (!userId || session.uid === userId)) {
+      if (session && !session.used && (!userId || session.uid === userId)) {
         session.ssvVerified = true;
         session.ssvTransactionId = transactionId;
         usedSsvTransactionIds.set(transactionId, Date.now());

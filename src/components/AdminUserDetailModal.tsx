@@ -335,9 +335,9 @@ export function AdminUserDetailModal({
         <div className="p-4 sm:p-5 border-b border-[#18274d] flex items-start justify-between gap-3 shrink-0 bg-[#0b1530]">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-12 h-12 rounded-full bg-[#152447] border border-[#2d4a8a] flex items-center justify-center text-base font-black text-sky-300 shrink-0 overflow-hidden">
-              {user.photoUrl ? (
+              {user.photoUrl?.trim() ? (
                 <img
-                  src={user.photoUrl}
+                  src={user.photoUrl.trim()}
                   alt={user.ign}
                   className="w-full h-full object-cover"
                   referrerPolicy="no-referrer"

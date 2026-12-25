@@ -133,7 +133,7 @@ export function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen bg-[#040917] text-[#f1f5f9] flex flex-col items-center justify-center px-4 py-8 relative overflow-hidden">
+    <div className="h-dvh w-full overflow-y-auto overflow-x-hidden ag-safe-top ag-safe-bottom bg-[#040917] text-[#f1f5f9] flex flex-col items-center justify-center px-4 py-8 relative">
       <div
         className="absolute inset-0 pointer-events-none"
         style={{

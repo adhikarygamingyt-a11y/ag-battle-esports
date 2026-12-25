@@ -249,9 +249,9 @@ export function AdminUsersPanel({
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="relative w-11 h-11 rounded-full bg-[#152447] border border-[#243d75] flex items-center justify-center text-sm font-black text-sky-300 shrink-0 overflow-hidden">
-                        {u.photoUrl ? (
+                        {u.photoUrl?.trim() ? (
                           <img
-                            src={u.photoUrl}
+                            src={u.photoUrl.trim()}
                             alt={u.ign}
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"

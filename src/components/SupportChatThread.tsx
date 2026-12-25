@@ -493,14 +493,16 @@ export function SupportChatThread({
 
                   {Array.isArray(m.attachments) && m.attachments.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                      {m.attachments.map((att) =>
-                        att.kind === 'video' ? (
+                      {m.attachments.map((att) => {
+                        const attUrl = (att.url || '').trim();
+                        if (!attUrl) return null;
+                        return att.kind === 'video' ? (
                           <div
                             key={att.id}
                             className="rounded-xl overflow-hidden border border-[#243d75] bg-black"
                           >
                             <video
-                              src={att.url}
+                              src={attUrl}
                               controls
                               playsInline
                               preload="metadata"
@@ -515,11 +517,11 @@ export function SupportChatThread({
                           <button
                             key={att.id}
                             type="button"
-                            onClick={() => setLightboxImage(att.url)}
+                            onClick={() => setLightboxImage(attUrl)}
                             className="rounded-xl overflow-hidden border border-[#243d75] bg-black/50 text-left group"
                           >
                             <img
-                              src={att.url}
+                              src={attUrl}
                               alt={att.fileName}
                               loading="lazy"
                               className="w-full max-h-52 object-cover group-hover:opacity-90 transition-opacity"
@@ -528,8 +530,8 @@ export function SupportChatThread({
                               {att.fileName}
                             </div>
                           </button>
-                        )
-                      )}
+                        );
+                      })}
                     </div>
                   ) : null}
 
@@ -701,13 +703,13 @@ export function SupportChatThread({
                   <FileVideo className="w-4 h-4 mb-0.5" />
                   <span className="truncate w-full">{att.file.name}</span>
                 </div>
-              ) : (
+              ) : att.previewUrl?.trim() ? (
                 <img
-                  src={att.previewUrl}
+                  src={att.previewUrl.trim()}
                   alt={att.file.name}
                   className="w-full h-full object-cover"
                 />
-              )}
+              ) : null}
               <button
                 type="button"
                 onClick={() => removePendingAttachment(att.id)}
@@ -825,7 +827,7 @@ export function SupportChatThread({
       )}
 
       {/* Fullscreen Image Lightbox */}
-      {lightboxImage ? (
+      {lightboxImage?.trim() ? (
         <div
           className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4"
           onClick={() => setLightboxImage(null)}
@@ -839,7 +841,7 @@ export function SupportChatThread({
             <X className="w-5 h-5" />
           </button>
           <img
-            src={lightboxImage}
+            src={lightboxImage.trim()}
             alt="Support attachment preview"
             className="max-w-full max-h-[88vh] rounded-xl object-contain"
             onClick={(e) => e.stopPropagation()}

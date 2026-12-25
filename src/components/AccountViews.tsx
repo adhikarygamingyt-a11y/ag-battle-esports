@@ -189,9 +189,10 @@ export function AccountViews({
   showToast,
 }: AccountViewsProps) {
   const { t, resolvedTheme } = useAppPreferences();
-  const logoSrc = pubSet.logoUrl || DEFAULT_LOGO_URL;
+  const logoSrc = pubSet.logoUrl?.trim() || DEFAULT_LOGO_URL;
+  const cleanProfilePhoto = (profile.photoUrl || '').trim();
   const activeAvatarSrc =
-    profile.photoUrl && isValidCustomPhotoUrl(profile.photoUrl) ? profile.photoUrl : logoSrc;
+    cleanProfilePhoto && isValidCustomPhotoUrl(cleanProfilePhoto) ? cleanProfilePhoto : logoSrc;
   const activeFrame = getProfileFrame(profile.selectedFrame);
   const activeTitle = getProfileTitle(profile.selectedTitle);
   const levelInfo = computePlayerLevel(profile);
@@ -505,8 +506,11 @@ export function AccountViews({
   if (subView === 'edit_profile') {
     const previewFrame = getProfileFrame(selectedFrame);
     const previewTitle = getProfileTitle(selectedTitle);
+    const cleanCustomPhoto = (customPhoto || '').trim();
     const previewPhoto =
-      !photoCleared && isValidCustomPhotoUrl(customPhoto) ? customPhoto : logoSrc;
+      !photoCleared && cleanCustomPhoto && isValidCustomPhotoUrl(cleanCustomPhoto)
+        ? cleanCustomPhoto
+        : logoSrc;
     const memberSince = profile.createdAt
       ? formatFirestoreTime(profile.createdAt)
       : '—';

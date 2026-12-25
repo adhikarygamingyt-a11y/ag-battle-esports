@@ -33,7 +33,7 @@ export function MaintenanceScreen({
   };
 
   return (
-    <div className="relative min-h-[100dvh] w-full overflow-hidden bg-[#04060b] text-[#e9eefb] flex flex-col items-center justify-center px-4 py-10">
+    <div className="relative h-dvh w-full overflow-y-auto overflow-x-hidden ag-safe-top ag-safe-bottom bg-[#04060b] text-[#e9eefb] flex flex-col items-center justify-center px-4 py-10">
       {/* Animated Architectural Background */}
       <div className="fixed inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
         {/* Base atmospheric luminance */}
