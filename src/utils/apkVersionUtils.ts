@@ -1,4 +1,4 @@
-import type { ApkReleaseStorageProvider, UnifiedApkReleaseItem } from '../types/ag';
+import type { ApkReleaseStorageProvider, UnifiedApkReleaseItem } from '../types/ag.js';
 export type { ApkReleaseStorageProvider, UnifiedApkReleaseItem };
 
 function parseVersionParts(raw?: string): number[] {

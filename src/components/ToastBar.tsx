@@ -140,25 +140,29 @@ export function ToastBar({ message, tone, toastKey, onDismiss }: ToastBarProps) 
   return (
     <div
       key={toastKey ?? `${resolvedTone}:${cleanMessage}`}
-      id="toast"
-      data-tone={resolvedTone}
-      role={isAssertive ? 'alert' : 'status'}
-      aria-live={isAssertive ? 'assertive' : 'polite'}
-      aria-atomic="true"
-      className={`ag-toast-enter fixed left-1/2 z-[120] flex w-max max-w-[min(92vw,460px)] -translate-x-1/2 items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] font-semibold leading-snug backdrop-blur-md top-[calc(env(safe-area-inset-top,0px)+16px)] ${containerClass}`}
+      className="pointer-events-none fixed inset-x-3 z-[120] flex justify-center top-[calc(env(safe-area-inset-top,0px)+14px)]"
     >
-      <Icon className={`h-4 w-4 shrink-0 ${iconClass}`} aria-hidden="true" />
-      <span className="min-w-0 break-words">{cleanMessage}</span>
-      {onDismiss ? (
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label="Dismiss notification"
-          className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-current/70 transition-colors hover:bg-white/10 hover:text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-        >
-          <X className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      ) : null}
+      <div
+        id="toast"
+        data-tone={resolvedTone}
+        role={isAssertive ? 'alert' : 'status'}
+        aria-live={isAssertive ? 'assertive' : 'polite'}
+        aria-atomic="true"
+        className={`ag-toast-enter pointer-events-auto flex w-auto max-w-[min(100%,460px)] items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] font-semibold leading-snug backdrop-blur-md ${containerClass}`}
+      >
+        <Icon className={`h-4 w-4 shrink-0 ${iconClass}`} aria-hidden="true" />
+        <span className="min-w-0 break-words">{cleanMessage}</span>
+        {onDismiss ? (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss notification"
+            className="ml-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-current/70 transition-colors hover:bg-white/10 hover:text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

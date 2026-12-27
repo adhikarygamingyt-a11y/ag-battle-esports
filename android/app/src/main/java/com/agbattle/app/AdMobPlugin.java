@@ -72,7 +72,7 @@ public class AdMobPlugin extends Plugin {
     private static final long REWARDED_MAX_AGE_MS = 3600_000L; // 1 hour Google AdMob expiration
     private static final long NO_FILL_PRELOAD_COOLDOWN_MS = 30_000L;
     private static final int MAX_REWARDED_TRANSIENT_RETRIES = 2;
-    private static final String DEFAULT_REWARDED_AD_UNIT_ID = "ca-app-pub-1024293863647092/2458044195";
+    private static final String DEFAULT_REWARDED_AD_UNIT_ID = "ca-app-pub-1024293863647092/2840532007";
 
     private boolean sdkInitialized = false;
     private boolean sdkTestMode = true;

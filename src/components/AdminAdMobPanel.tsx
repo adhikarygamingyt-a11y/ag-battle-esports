@@ -160,7 +160,10 @@ export function AdminAdMobPanel({
       });
       const data = await safeParseJsonResponse<AdMobReportingResponse & { error?: string }>(resp);
       if (!resp.ok || !data) {
-        setReportError(data?.error || 'Could not load AdMob reporting metrics right now.');
+        setReportError(
+          data?.error ||
+            `Could not load AdMob reporting metrics right now (HTTP ${resp.status}).`
+        );
         setReport((prev) =>
           prev || {
             tracked: {
@@ -259,7 +262,7 @@ export function AdminAdMobPanel({
         error?: string;
       }>(resp);
       if (!resp.ok || !data?.admobReport) {
-        const msg = data?.error || 'Connection test failed.';
+        const msg = data?.error || `Connection test failed (HTTP ${resp.status}).`;
         setOauthNotice(msg);
         showToast(msg);
         return;
@@ -313,7 +316,9 @@ export function AdminAdMobPanel({
       }>(resp);
       if (!resp.ok || !data?.url) {
         setReconnecting(false);
-        const msg = data?.error || 'Could not start AdMob OAuth reauthorization.';
+        const msg =
+          data?.error ||
+          `Could not start AdMob OAuth reauthorization (HTTP ${resp.status}).`;
         setOauthNotice(msg);
         showToast(msg);
         return;

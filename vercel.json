@@ -5,7 +5,15 @@
       "destination": "/api/router?__apiPath=/api/$1"
     },
     {
-      "source": "/((?!api/|admin\\.html|app-ads\\.txt|\\.well-known/).*)",
+      "source": "/__/auth/(.*)",
+      "destination": "https://gen-lang-client-0372029095.firebaseapp.com/__/auth/$1"
+    },
+    {
+      "source": "/__/firebase/(.*)",
+      "destination": "https://gen-lang-client-0372029095.firebaseapp.com/__/firebase/$1"
+    },
+    {
+      "source": "/((?!api/|__/auth/|__/firebase/|admin\\.html|app-ads\\.txt|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ]

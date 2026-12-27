@@ -44,7 +44,7 @@ val apiBaseUrl: String = (
 ).trim().trimEnd('/')
 
 val prodAdmobAppId = "ca-app-pub-1024293863647092~1122755107"
-val prodRewardedUnitId = "ca-app-pub-1024293863647092/2458044195"
+val prodRewardedUnitId = "ca-app-pub-1024293863647092/2840532007"
 val testRewardedUnitId = "ca-app-pub-3940256099942544/5224354917"
 
 val keystorePath = System.getenv("AG_KEYSTORE_PATH") ?: localProps.getProperty("ag.keystorePath")

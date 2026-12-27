@@ -1,4 +1,4 @@
-import { redactSensitiveText } from './apiSecurity';
+import { redactSensitiveText } from './apiSecurity.js';
 import {
   ADMOB_REPORT_SCOPE,
   clearAdMobAccessTokenCache,
@@ -10,7 +10,7 @@ import {
   recordAdMobReportingSuccess,
   resolveActiveAdMobRefreshToken,
   setCachedAdMobAccessToken,
-} from './admobOAuth';
+} from './admobOAuth.js';
 
 export type AdMobAuthStatus = 'unconfigured' | 'connected' | 'reauth_required' | 'error';
 

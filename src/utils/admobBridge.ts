@@ -16,7 +16,7 @@ export type AdMobPlacement = 'home' | 'tournaments' | 'results' | 'free_match' |
 
 export const ADMOB_TEST_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
 export const ADMOB_PROD_APP_ID = 'ca-app-pub-1024293863647092~1122755107';
-export const ADMOB_PROD_REWARDED_UNIT_ID = 'ca-app-pub-1024293863647092/2458044195';
+export const ADMOB_PROD_REWARDED_UNIT_ID = 'ca-app-pub-1024293863647092/2840532007';
 export const ADMOB_REWARDED_ONLY_MODE = true;
 
 export const ADMOB_TEST_UNIT_IDS: Record<AdMobFormat, string> = {

@@ -49,7 +49,7 @@ For **Firebase Cloud Messaging (FCM)** and **Google Sign-In SHA-1 verification**
 3. Let Gradle sync (AGP `8.7.3`, Gradle `8.10.2`, `compileSdk = 35`).
 4. Run on an Android device or emulator (`minSdk = 24`, `targetSdk = 35`).
    - **Debug builds** automatically use Google's **test rewarded ad unit ID** (`ca-app-pub-3940256099942544/5224354917`).
-   - **Release builds** use the production **AG-BATTLE AdMob App ID** (`ca-app-pub-1024293863647092~1122755107`) and rewarded unit (`ca-app-pub-1024293863647092/2458044195`, overridable from Firestore `settings/public.admobRewardedUnitId`).
+   - **Release builds** use the production **AG-BATTLE AdMob App ID** (`ca-app-pub-1024293863647092~1122755107`) and rewarded unit (`ca-app-pub-1024293863647092/2840532007`, overridable from Firestore `settings/public.admobRewardedUnitId`).
 
 ---
 

@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { sendNotification as sendWebPushNotification, setVapidDetails } from 'web-push';
-import type { UnifiedApkReleaseItem } from '../src/utils/apkVersionUtils';
+import type { UnifiedApkReleaseItem } from '../src/utils/apkVersionUtils.js';
 import {
   compareSemverVersions,
   isValidApkDownloadTarget,
@@ -13,7 +13,7 @@ import {
   normalizeUnifiedApkRelease,
   OFFICIAL_APK_DOWNLOAD_PAGE_URL,
   sanitizeApkFileName,
-} from '../src/utils/apkVersionUtils';
+} from '../src/utils/apkVersionUtils.js';
 import {
   isValidVercelDeployHookUrl,
   normalizeCertFingerprint,
@@ -21,7 +21,7 @@ import {
   triggerVercelDeployHook,
   validatePublicHttpsUrl,
   verifyHmacSha256Signature,
-} from '../server/apkAutomation';
+} from '../server/apkAutomation.js';
 import {
   applyApiSecurityHeaders,
   buildOwnerSecurityStatus,
@@ -31,7 +31,7 @@ import {
   isVerifiedOwnerIdentity,
   redactSensitiveText,
   SlidingWindowRateLimiter,
-} from '../server/apiSecurity';
+} from '../server/apiSecurity.js';
 import {
   fetchAdMobReportingSummary,
   formatAdMobOAuthError,
@@ -39,7 +39,7 @@ import {
   normalizeAdMobEnvValue,
   normalizeAdMobPublisherId,
   verifyAdMobAccessTokenReport,
-} from '../server/admobReporting';
+} from '../server/admobReporting.js';
 import {
   ADMOB_OAUTH_CALLBACK_PATH,
   ADMOB_OAUTH_STATE_COOKIE_NAME,
@@ -52,7 +52,7 @@ import {
   parseCookieValue,
   renderAdMobOAuthCallbackHtml,
   saveAuthorizedAdMobRefreshToken,
-} from '../server/admobOAuth';
+} from '../server/admobOAuth.js';
 
 interface FirebaseAppletConfigFile {
   projectId?: string;

@@ -298,7 +298,9 @@ fun AuthScreen(
                         }
                     }
 
-                    if (googleEnabled && BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()) {
+                    val webClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+                    val hasValidWebClientId = webClientId.endsWith(".apps.googleusercontent.com")
+                    if (googleEnabled && hasValidWebClientId) {
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = {
@@ -309,7 +311,7 @@ fun AuthScreen(
                                         val credentialManager = CredentialManager.create(activity)
                                         val googleOption = GetGoogleIdOption.Builder()
                                             .setFilterByAuthorizedAccounts(false)
-                                            .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                                            .setServerClientId(webClientId)
                                             .build()
                                         val request = GetCredentialRequest.Builder()
                                             .addCredentialOption(googleOption)
@@ -319,8 +321,10 @@ fun AuthScreen(
                                         val cred = GoogleAuthProvider.getCredential(googleIdToken, null)
                                         val authRes = FirebaseProvider.auth.signInWithCredential(cred).await()
                                         authRes.user?.let { repository.ensureUserProfile(it) }
+                                    } catch (e: androidx.credentials.exceptions.GetCredentialCancellationException) {
+                                        errorMsg = "Google Sign-In cancelled."
                                     } catch (e: GetCredentialException) {
-                                        errorMsg = e.message ?: "Google Sign-In cancelled."
+                                        errorMsg = e.message ?: "Google Sign-In failed. Check SHA-1 and Web OAuth Client ID."
                                     } catch (e: Exception) {
                                         errorMsg = e.message ?: "Google Sign-In failed."
                                     } finally {
