@@ -2562,7 +2562,7 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
       const customData = getQueryParam(req, 'custom_data').trim();
       const userId = getQueryParam(req, 'user_id').trim();
 
-      if (!signatureB64 || !keyId || !transactionId || !customData) {
+      if (!signatureB64 || !keyId || !transactionId) {
         res.statusCode = 400;
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.end('Incomplete AdMob SSV callback parameters.');
@@ -2589,6 +2589,14 @@ async function handleApiRequest(req: ApiRequest, res: ApiResponse): Promise<void
         res.statusCode = 400;
         res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.end('Invalid AdMob SSV signature.');
+        return;
+      }
+
+      if (!customData) {
+        // AdMob "Verify URL" test ping with optional custom_data omitted: signature is valid.
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.end('OK');
         return;
       }
 

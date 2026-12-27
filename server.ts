@@ -6854,7 +6854,7 @@ async function startServer(): Promise<void> {
       const customData = String(req.query.custom_data || '').trim();
       const userId = String(req.query.user_id || '').trim();
 
-      if (!signatureB64 || !keyId || !transactionId || !customData) {
+      if (!signatureB64 || !keyId || !transactionId) {
         res.status(400).send('Incomplete AdMob SSV callback parameters.');
         return;
       }
@@ -6878,6 +6878,12 @@ async function startServer(): Promise<void> {
         (decodedContentToVerify !== rawContentToVerify && verifyBytes(decodedContentToVerify));
       if (!sigValid) {
         res.status(400).send('Invalid AdMob SSV signature.');
+        return;
+      }
+
+      if (!customData) {
+        // AdMob "Verify URL" test ping with optional custom_data omitted: signature is valid.
+        res.status(200).send('OK');
         return;
       }
 
